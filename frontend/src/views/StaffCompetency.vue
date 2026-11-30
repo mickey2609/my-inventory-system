@@ -143,6 +143,13 @@
           >
             📸 立即備份{{ backupButtonScopeSuffix }}
           </el-button>
+          <el-button
+            size="mini"
+            type="danger"
+            @click="openAiWorkforceModal"
+          >
+            🤖 AI 人力值分析報表
+          </el-button>
           <el-button size="mini" type="info" icon="el-icon-refresh" @click="resetWarehouseSkillsToLatest">重新整理</el-button>
         </div>
 
@@ -755,6 +762,124 @@
         </div>
       </div>
     </el-dialog>
+
+    <!-- 5. 🤖 AI 各組各班人力值分析報表 Modal -->
+    <el-dialog
+      v-model="showAiReportModal"
+      :title="`🤖 AI 各組各班人力值與戰力分析報表（${currentWarehouse}）`"
+      width="92%"
+      top="4vh"
+      append-to-body
+      custom-class="dark-dialog"
+    >
+      <div class="ai-report-body" v-loading="aiReportLoading">
+        <div class="ai-report-toolbar">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <span class="f-lbl" style="margin: 0;">分析範圍：</span>
+            <el-select v-model="aiReportTargetGroup" size="mini" style="width: 170px;" @change="generateAiWorkforceReport">
+              <el-option :label="`全倉所有組別 (${currentEmployees.length}人)`" value="all" />
+              <el-option v-for="(cnt, grp) in staffGroupCounts" :key="'ai_' + grp" :label="`${grp} (${cnt}人)`" :value="grp" />
+            </el-select>
+            <el-button size="mini" type="primary" icon="el-icon-refresh" @click="generateAiWorkforceReport">
+              重新分析
+            </el-button>
+            <span v-if="aiReportData" class="text-dim" style="font-size: 11px;">
+              分析引擎：{{ aiReportData.engine === 'gemini-2.5-flash' ? '✨ Gemini AI 深度診斷' : '🧠 智慧戰力精算引擎' }} ｜ 產出時間：{{ aiReportData.generatedAt }}
+            </span>
+          </div>
+
+          <div v-if="aiReportData" style="display: flex; gap: 8px;">
+            <el-button size="mini" type="info" plain @click="copyAiNarrativeText">📋 複製 AI 報告文字</el-button>
+            <el-button size="mini" type="success" icon="el-icon-download" @click="exportAiReportExcel">匯出人力分析 Excel</el-button>
+          </div>
+        </div>
+
+        <template v-if="aiReportData">
+          <!-- 頂部 5 大人力 KPI -->
+          <div class="ai-kpi-grid">
+            <div class="ai-kpi-card">
+              <div class="ai-kpi-lbl">編制總人數</div>
+              <div class="ai-kpi-val text-blue">{{ aiReportData.summary.totalHeadcount }} 人</div>
+            </div>
+            <div class="ai-kpi-card">
+              <div class="ai-kpi-lbl">留停 / 長假折損</div>
+              <div class="ai-kpi-val text-red">-{{ aiReportData.summary.totalLeaveCount }} 人</div>
+            </div>
+            <div class="ai-kpi-card">
+              <div class="ai-kpi-lbl">實際有效可排班人力</div>
+              <div class="ai-kpi-val text-green">{{ aiReportData.summary.totalEffectiveCount }} 人</div>
+            </div>
+            <div class="ai-kpi-card">
+              <div class="ai-kpi-lbl">有效人力組平均掌握度</div>
+              <div class="ai-kpi-val text-cyan">{{ aiReportData.summary.overallActiveMasteryPct }}%</div>
+            </div>
+            <div class="ai-kpi-card">
+              <div class="ai-kpi-lbl">全倉有效人力戰力值</div>
+              <div class="ai-kpi-val text-yellow">{{ aiReportData.summary.totalPowerScore }} 分</div>
+            </div>
+          </div>
+
+          <!-- 左右雙欄：左側 AI 診斷報告、右側各組各班戰力矩陣表 -->
+          <div class="ai-report-split">
+            <div class="ai-narrative-panel">
+              <div class="ai-panel-head">🧠 AI 顧問戰力診斷與排班調度建議</div>
+              <pre class="ai-narrative-pre">{{ aiReportData.aiNarrative }}</pre>
+            </div>
+
+            <div class="ai-table-panel">
+              <div class="ai-panel-head">📊 各組各班有效人力與單點斷層風險明細（共 {{ aiReportData.breakdown.length }} 個班組）</div>
+              <div class="ai-table-scroll">
+                <table class="ai-dark-table">
+                  <thead>
+                    <tr>
+                      <th>組別</th>
+                      <th>班別</th>
+                      <th>編制</th>
+                      <th>留停/假</th>
+                      <th>有效人力</th>
+                      <th>有效掌握度</th>
+                      <th>人力戰力值</th>
+                      <th>風險等級</th>
+                      <th>單點斷層 / 無人會做技能預警</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="(row, idx) in aiReportData.breakdown" :key="idx">
+                      <td class="font-bold text-blue">{{ row.staffGroup }}</td>
+                      <td><span class="shift-badge">{{ row.shiftName }}</span></td>
+                      <td>{{ row.headcount }}</td>
+                      <td :class="row.leaveCount > 0 ? 'text-red font-bold' : 'text-dim'">{{ row.leaveCount }}</td>
+                      <td class="text-green font-bold">{{ row.effectiveCount }}</td>
+                      <td class="text-cyan font-bold">{{ row.avgActiveMasteryPct }}%</td>
+                      <td class="text-yellow font-bold">{{ row.powerIndex }}</td>
+                      <td>
+                        <span class="risk-pill" :class="row.riskLevel === '高風險' ? 'risk-high' : (row.riskLevel === '中風險' ? 'risk-mid' : 'risk-ok')">
+                          {{ row.riskLevel }}
+                        </span>
+                      </td>
+                      <td style="text-align: left; font-size: 11px; line-height: 1.45;">
+                        <div v-if="row.zeroSkills.length > 0" class="text-red">
+                          🚫 無人會做：{{ row.zeroSkills.slice(0, 4).join('、') }}<span v-if="row.zeroSkills.length > 4"> 等{{ row.zeroSkills.length }}項</span>
+                        </div>
+                        <div v-if="row.singleSkills.length > 0" class="text-yellow">
+                          ⚠️ 僅1人會做：{{ row.singleSkills.slice(0, 4).join('、') }}<span v-if="row.singleSkills.length > 4"> 等{{ row.singleSkills.length }}項</span>
+                        </div>
+                        <div v-if="row.zeroSkills.length === 0 && row.singleSkills.length === 0" class="text-green">
+                          ✅ 技能備援充足
+                        </div>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </template>
+      </div>
+      <template #footer>
+        <el-button size="mini" type="primary" @click="showAiReportModal = false">關閉報表</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -813,6 +938,11 @@ export default {
 
       remarkPresets: ['留職停薪', '育嬰假', '跨組支援', '新進訓練中', '長假/病假'],
       remarkDraft: '',
+
+      showAiReportModal: false,
+      aiReportLoading: false,
+      aiReportTargetGroup: 'all',
+      aiReportData: null,
 
       showEmpModal: false,
       editingOriginalEmp: null,
@@ -1171,7 +1301,7 @@ export default {
       }
       return Math.round(sumGroupPct / rows.length);
     },
-    
+
     avgMasteryPct() {
       void this.renderTick;
       const staffCnt = this.currentEmployees.length;
@@ -1262,6 +1392,7 @@ export default {
         (this._rawPendingMap && this._rawPendingMap.size > 0) ||
         this.showEmpModal ||
         this.showSkillsModal ||
+        this.showAiReportModal ||
         this.loading
       );
     },
@@ -2460,6 +2591,71 @@ export default {
       const tag = this.viewingSnapshotId ? `備份快照_${this.viewingSnapshotId}` : new Date().toISOString().slice(0, 10);
       XLSX.writeFile(wb, `人員綜合能力表_${tag}.xlsx`);
       ElMessage.success('🎉 已成功匯出人員綜合能力表！');
+    },
+
+    // ==================== 🤖 AI 各組各班人力值分析報表 ====================
+    openAiWorkforceModal() {
+      this.aiReportTargetGroup = this.staffGroupFilter !== 'all' ? this.staffGroupFilter : 'all';
+      this.showAiReportModal = true;
+      this.generateAiWorkforceReport();
+    },
+    async generateAiWorkforceReport() {
+      this.aiReportLoading = true;
+      try {
+        const res = await axios.post('/api/staff-competency/ai-workforce-report', {
+          warehouse: this.currentWarehouse,
+          targetGroup: this.aiReportTargetGroup
+        });
+        if (res.data?.success) {
+          this.aiReportData = res.data;
+        }
+      } catch (e) {
+        ElMessage.error('產生 AI 人力值分析報表失敗：' + (e.response?.data?.message || e.message));
+      } finally {
+        this.aiReportLoading = false;
+      }
+    },
+    copyAiNarrativeText() {
+      if (!this.aiReportData?.aiNarrative) return;
+      navigator.clipboard.writeText(this.aiReportData.aiNarrative)
+        .then(() => ElMessage.success('📋 已複製 AI 人力值分析報告文字！'))
+        .catch(() => ElMessage.warning('瀏覽器未允許自動複製，請手動選取複製'));
+    },
+    exportAiReportExcel() {
+      if (!this.aiReportData) return;
+      const wb = XLSX.utils.book_new();
+      const rows = [
+        ['組別', '班別', '編制人數', '留停/請假人數', '留停/請假明細', '實際有效人力', '有效人力組平均掌握度(%)', '人力戰力值', '風險等級', '無人會做技能', '僅1人會做單點斷層', '建議交叉訓練對象']
+      ];
+      this.aiReportData.breakdown.forEach(r => {
+        rows.push([
+          r.staffGroup,
+          r.shiftName,
+          r.headcount,
+          r.leaveCount,
+          (r.leaveNames || []).join('、'),
+          r.effectiveCount,
+          r.avgActiveMasteryPct,
+          r.powerIndex,
+          r.riskLevel,
+          (r.zeroSkills || []).join('、'),
+          (r.singleSkills || []).join('、'),
+          (r.crossTrainCandidates || []).map(c => `${c.name}(${c.pct}%):補學[${c.missingPriority.join('/')}]`).join('；')
+        ]);
+      });
+      const wsTable = XLSX.utils.aoa_to_sheet(rows);
+      XLSX.utils.book_append_sheet(wb, wsTable, '各組各班人力戰力表');
+
+      const aiRows = [
+        ['AI 人力戰力與排班風險分析報告'],
+        [this.aiReportData.aiNarrative]
+      ];
+      const wsAi = XLSX.utils.aoa_to_sheet(aiRows);
+      XLSX.utils.book_append_sheet(wb, wsAi, 'AI診斷報告');
+
+      const today = new Date().toISOString().slice(0, 10);
+      XLSX.writeFile(wb, `AI人力值分析報表_${this.currentWarehouse}_${today}.xlsx`);
+      ElMessage.success('🎉 已匯出 AI 人力值分析報表 Excel！');
     }
   }
 }
@@ -3073,6 +3269,76 @@ tfoot .sticky-col-1 { z-index: 25; border-right: 2px solid #64748b !important; }
 .edit-x:hover { background: #0284c7; color: #ffffff; border-color: #38bdf8; }
 .del-x { color: #f87171; }
 .del-x:hover { background: #dc2626; color: #ffffff; border-color: #f87171; }
+
+/* AI 人力值分析報表樣式 */
+.ai-report-body { display: flex; flex-direction: column; gap: 10px; min-height: 420px; }
+.ai-report-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  padding: 8px 12px;
+  border-radius: 6px;
+}
+.ai-kpi-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.ai-kpi-card { background: #1e293b; border: 1px solid #334155; border-radius: 6px; padding: 8px 12px; }
+.ai-kpi-lbl { font-size: 11px; color: #94a3b8; margin-bottom: 3px; }
+.ai-kpi-val { font-size: 18px; font-weight: 800; }
+.ai-report-split { display: grid; grid-template-columns: 1fr 1.35fr; gap: 10px; height: 54vh; }
+.ai-narrative-panel, .ai-table-panel {
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ai-panel-head {
+  background: #0f172a;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: bold;
+  color: #38bdf8;
+  border-bottom: 1px solid #334155;
+}
+.ai-narrative-pre {
+  margin: 0;
+  padding: 12px;
+  flex: 1;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: #f1f5f9;
+  user-select: text;
+}
+.ai-table-scroll { flex: 1; overflow: auto; }
+.ai-dark-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.ai-dark-table th {
+  position: sticky;
+  top: 0;
+  background: #0f172a;
+  color: #cbd5e1;
+  padding: 7px 6px;
+  border-bottom: 1px solid #475569;
+  border-right: 1px solid #334155;
+  white-space: nowrap;
+}
+.ai-dark-table td {
+  padding: 6px;
+  border-bottom: 1px solid #334155;
+  border-right: 1px solid #334155;
+  text-align: center;
+}
+.risk-pill { padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: bold; white-space: nowrap; }
+.risk-high { background: rgba(239, 68, 68, 0.22); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.45); }
+.risk-mid { background: rgba(250, 204, 21, 0.2); color: #facc15; border: 1px solid rgba(250, 204, 21, 0.45); }
+.risk-ok { background: rgba(74, 222, 128, 0.18); color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.4); }
 
 .empty-cell { padding: 36px; color: #64748b; font-weight: bold; }
 .text-blue { color: #38bdf8; }

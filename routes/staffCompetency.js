@@ -1,5 +1,9 @@
 // routes/staffCompetency.js
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const https = require('https');
+const sqlite3 = require('sqlite3');
 
 module.exports = function(db) {
   const router = express.Router();
@@ -35,6 +39,88 @@ module.exports = function(db) {
         if (err) reject(err);
         else resolve(rows || []);
       });
+    });
+  }
+
+  function getGeminiApiKey() {
+    return new Promise((resolve) => {
+      if (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim()) {
+        return resolve(process.env.GEMINI_API_KEY.trim());
+      }
+      try {
+        const envPath = path.join(__dirname, '..', '.env');
+        if (fs.existsSync(envPath)) {
+          const content = fs.readFileSync(envPath, 'utf8');
+          const match = content.match(/^\s*GEMINI_API_KEY\s*=\s*["']?([^"'\r\n]+)["']?/m);
+          if (match && match[1]) {
+            return resolve(match[1].trim());
+          }
+        }
+      } catch (e) {}
+
+      // 從主庫 inventory_local.sqlite 唯讀查詢 system_config 中的 gemini_api_key
+      try {
+        const mainDbPath = path.join(__dirname, '..', 'inventory_local.sqlite');
+        if (fs.existsSync(mainDbPath)) {
+          const mainDb = new sqlite3.Database(mainDbPath, sqlite3.OPEN_READONLY, (err) => {
+            if (err) return resolve('');
+            mainDb.get(`SELECT config_value FROM system_config WHERE config_key = 'gemini_api_key'`, [], (qErr, row) => {
+              mainDb.close(() => {});
+              resolve(row && row.config_value ? row.config_value.trim() : '');
+            });
+          });
+          return;
+        }
+      } catch (e) {}
+      resolve('');
+    });
+  }
+
+  function callGeminiTextApi(apiKey, promptText) {
+    return new Promise((resolve, reject) => {
+      const payload = JSON.stringify({
+        contents: [{ parts: [{ text: promptText }] }],
+        generationConfig: {
+          temperature: 0.35,
+          maxOutputTokens: 2048
+        }
+      });
+
+      const options = {
+        hostname: 'generativelanguage.googleapis.com',
+        path: `/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload)
+        },
+        timeout: 25000
+      };
+
+      const req = https.request(options, (res) => {
+        let data = '';
+        res.on('data', chunk => { data += chunk; });
+        res.on('end', () => {
+          try {
+            const parsed = JSON.parse(data);
+            if (res.statusCode >= 200 && res.statusCode < 300) {
+              const text = parsed?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+              if (text.trim()) return resolve(text.trim());
+            }
+            reject(new Error(parsed?.error?.message || `HTTP ${res.statusCode}`));
+          } catch (e) {
+            reject(e);
+          }
+        });
+      });
+
+      req.on('timeout', () => {
+        req.destroy();
+        reject(new Error('Gemini API 連線逾時'));
+      });
+      req.on('error', reject);
+      req.write(payload);
+      req.end();
     });
   }
 
@@ -149,7 +235,6 @@ module.exports = function(db) {
        ORDER BY sort_order ASC, id ASC`
     );
 
-    // 依倉別先保留群組出現順序，同一組別內固定將「現場人員 (field)」排在「異動單 (special)」與「幹部 (cadre)」左邊
     WAREHOUSES.forEach(wh => {
       const whRows = skillRows.filter(r => r.wh_name === wh);
       const groupOrder = [];
@@ -209,7 +294,6 @@ module.exports = function(db) {
     return result;
   }
 
-  // 🌟 每日自動備份快照（供清晨 02:00 排程與每日首次異動前呼叫，保留最近 60 份自動快照，手動備份永久保留）
   async function ensureDailyAutoSnapshot(existingData = null, forceOverwriteToday = false) {
     try {
       await ensureTables();
@@ -249,7 +333,6 @@ module.exports = function(db) {
         savedId = info.lastID;
       }
 
-      // 僅清理超過 60 份的舊「自動備份」，手動記名備份全部完整保留
       await dbRun(
         `DELETE FROM staff_competency_snapshots
          WHERE snapshot_type = 'auto'
@@ -281,7 +364,7 @@ module.exports = function(db) {
     }
   });
 
-  // 3. 批次即時勾選同步（同步記錄最後更新帳號）
+  // 3. 批次即時勾選同步
   router.post('/batch-toggle', async (req, res) => {
     const updates = req.body.updates;
     const defaultUpdatedBy = String(req.body.updatedBy || '').trim();
@@ -352,7 +435,7 @@ module.exports = function(db) {
     }
   });
 
-  // 3.5 快速更新單一員工狀態備註（例：留職停薪、育嬰假、支援中）
+  // 3.5 快速更新單一員工狀態備註
   router.post('/employee/remark', async (req, res) => {
     const { warehouse, empId, remark = '', lastUpdated = '', updatedBy = '' } = req.body;
     if (!warehouse || !empId) {
@@ -378,7 +461,7 @@ module.exports = function(db) {
     }
   });
 
-  // 4. 新增或編輯單一員工資料（含備註與最後更新帳號）
+  // 4. 新增或編輯單一員工資料
   router.post('/employee/save', async (req, res) => {
     const { originalWarehouse, originalEmpId, targetWarehouse, emp } = req.body;
     if (!targetWarehouse || !emp || !emp.id || !emp.name) {
@@ -445,7 +528,7 @@ module.exports = function(db) {
     }
   });
 
-  // 6. 新增單一能力項目（僅限系統管理員，自動排入該組對應類型區塊，現場人員會在幹部左邊）
+  // 6. 新增單一能力項目
   router.post('/skill/add', async (req, res) => {
     const { warehouse, skill, isSysAdmin } = req.body;
     if (!isSysAdmin) {
@@ -473,7 +556,7 @@ module.exports = function(db) {
     }
   });
 
-  // 6.5 修改單一能力項目（僅限系統管理員，修改名稱/組別/性質時同步轉移所有員工既有勾選紀錄）
+  // 6.5 修改單一能力項目
   router.post('/skill/update', async (req, res) => {
     const { warehouse, originalSkillId, skill, isSysAdmin } = req.body;
     if (!isSysAdmin) {
@@ -551,7 +634,7 @@ module.exports = function(db) {
     }
   });
 
-  // 7. 刪除單一能力項目（僅限系統管理員）
+  // 7. 刪除單一能力項目
   router.post('/skill/delete', async (req, res) => {
     const { warehouse, skillId, isSysAdmin } = req.body;
     if (!isSysAdmin) {
@@ -945,7 +1028,251 @@ module.exports = function(db) {
     }
   });
 
-  // 掛載供 server.js 清晨 02:00 排程直接呼叫的每日自動備份函式
+  // 14. 🤖 AI 各組各班人力戰力值與風險分析報表
+  router.post('/ai-workforce-report', async (req, res) => {
+    const { warehouse = '林口倉', targetGroup = 'all' } = req.body;
+    try {
+      await ensureTables();
+      const fullData = await buildFullDataObject();
+      const whBlock = fullData[warehouse] || { skills: [], employees: [] };
+      const allSkills = whBlock.skills || [];
+      let employees = whBlock.employees || [];
+
+      if (targetGroup && targetGroup !== 'all') {
+        employees = employees.filter(e => (e.staffGroup || '未分組') === targetGroup);
+      }
+
+      const isLeaveRemark = (rem) => /留職停薪|留停|育嬰|長假|病假|停薪/.test(String(rem || ''));
+      const isSupportRemark = (rem) => /支援/.test(String(rem || ''));
+      const isTraineeRemark = (rem) => /新進|訓練|實習/.test(String(rem || ''));
+
+      const skillsByGroup = new Map();
+      allSkills.forEach(s => {
+        if (!skillsByGroup.has(s.group)) skillsByGroup.set(s.group, []);
+        skillsByGroup.get(s.group).push(s);
+      });
+
+      const matrixMap = new Map();
+      employees.forEach(emp => {
+        const grp = emp.staffGroup || '未分組';
+        const shift = emp.shiftName || '未設定班別';
+        const key = `${grp}|||${shift}`;
+        if (!matrixMap.has(key)) {
+          matrixMap.set(key, {
+            staffGroup: grp,
+            shiftName: shift,
+            emps: []
+          });
+        }
+        matrixMap.get(key).emps.push(emp);
+      });
+
+      const breakdown = [];
+      let totalHeadcount = 0;
+      let totalLeaveCount = 0;
+      let totalEffectiveCount = 0;
+      let totalPowerScoreSum = 0;
+      let highRiskSlotsCount = 0;
+
+      Array.from(matrixMap.values()).forEach(bucket => {
+        const grpSkills = skillsByGroup.get(bucket.staffGroup) || [];
+        const fieldSkills = grpSkills.filter(s => s.type === 'field');
+        const specialSkills = grpSkills.filter(s => s.type === 'special');
+        const cadreSkills = grpSkills.filter(s => s.type === 'cadre');
+
+        const headcount = bucket.emps.length;
+        const leaveEmps = bucket.emps.filter(e => isLeaveRemark(e.remark));
+        const activeEmps = bucket.emps.filter(e => !isLeaveRemark(e.remark));
+        const supportCount = activeEmps.filter(e => isSupportRemark(e.remark)).length;
+        const traineeCount = activeEmps.filter(e => isTraineeRemark(e.remark)).length;
+
+        const leaveCount = leaveEmps.length;
+        const effectiveCount = activeEmps.length;
+
+        let activeMasterySum = 0;
+        let slotPowerIndex = 0;
+
+        activeEmps.forEach(e => {
+          const sk = e.skills || {};
+          const grpDone = grpSkills.filter(s => sk[s.id] === 1).length;
+          const pct = grpSkills.length > 0 ? (grpDone / grpSkills.length) * 100 : 0;
+          activeMasterySum += pct;
+
+          // 戰力值計算：現場技能 1.0 分 + 異動單技能 1.3 分 + 幹部技能 1.5 分
+          const fDone = fieldSkills.filter(s => sk[s.id] === 1).length;
+          const spDone = specialSkills.filter(s => sk[s.id] === 1).length;
+          const caDone = cadreSkills.filter(s => sk[s.id] === 1).length;
+          slotPowerIndex += Number((fDone * 1.0 + spDone * 1.3 + caDone * 1.5).toFixed(1));
+        });
+
+        const avgActiveMasteryPct = effectiveCount > 0 ? Math.round(activeMasterySum / effectiveCount) : 0;
+        const roundedPower = Number(slotPowerIndex.toFixed(1));
+
+        // 掃描該組各技能在「在職有效人員」中的覆蓋人數，找出 0 人或 1 人斷層
+        const zeroSkills = [];
+        const singleSkills = [];
+        grpSkills.forEach(s => {
+          const capableCnt = activeEmps.filter(e => e.skills && e.skills[s.id] === 1).length;
+          if (capableCnt === 0) zeroSkills.push(s.name);
+          else if (capableCnt === 1) singleSkills.push(s.name);
+        });
+
+        // 找出可優先培訓的多能工候選人（在職、非新進、掌握度介於 20%~75%）
+        const crossTrainCandidates = activeEmps
+          .filter(e => !isTraineeRemark(e.remark) && grpSkills.length > 0)
+          .map(e => {
+            const done = grpSkills.filter(s => e.skills && e.skills[s.id] === 1).length;
+            const pct = Math.round((done / grpSkills.length) * 100);
+            const missingPriority = [...zeroSkills, ...singleSkills].filter(sName => {
+              const targetSkillObj = grpSkills.find(gs => gs.name === sName);
+              return targetSkillObj && !(e.skills && e.skills[targetSkillObj.id] === 1);
+            });
+            return { id: e.id, name: e.name, pct, missingPriority: missingPriority.slice(0, 3) };
+          })
+          .filter(x => x.pct >= 15 && x.pct <= 80 && x.missingPriority.length > 0)
+          .sort((a, b) => b.pct - a.pct)
+          .slice(0, 2);
+
+        let riskLevel = '穩健';
+        if (effectiveCount === 0 || avgActiveMasteryPct < 25 || zeroSkills.length >= 3) {
+          riskLevel = '高風險';
+          highRiskSlotsCount++;
+        } else if (singleSkills.length >= 2 || avgActiveMasteryPct < 50 || leaveCount > 0) {
+          riskLevel = '中風險';
+        }
+
+        totalHeadcount += headcount;
+        totalLeaveCount += leaveCount;
+        totalEffectiveCount += effectiveCount;
+        totalPowerScoreSum += roundedPower;
+
+        breakdown.push({
+          staffGroup: bucket.staffGroup,
+          shiftName: bucket.shiftName,
+          headcount,
+          leaveCount,
+          leaveNames: leaveEmps.map(e => `${e.name}(${e.remark})`),
+          supportCount,
+          traineeCount,
+          effectiveCount,
+          skillCount: grpSkills.length,
+          avgActiveMasteryPct,
+          powerIndex: roundedPower,
+          zeroSkills,
+          singleSkills,
+          crossTrainCandidates,
+          riskLevel
+        });
+      });
+
+      breakdown.sort((a, b) => a.staffGroup.localeCompare(b.staffGroup) || a.shiftName.localeCompare(b.shiftName));
+
+      const overallActiveMasteryPct = breakdown.length > 0
+        ? Math.round(breakdown.reduce((acc, x) => acc + x.avgActiveMasteryPct * x.effectiveCount, 0) / Math.max(1, totalEffectiveCount))
+        : 0;
+
+      // 整理精簡數據摘要供 AI 分析
+      const compactSummary = breakdown.map(b => ({
+        組別: b.staffGroup,
+        班別: b.shiftName,
+        編制: b.headcount,
+        留停請假: b.leaveCount,
+        留停明細: b.leaveNames,
+        實際有效人力: b.effectiveCount,
+        有效平均掌握度: `${b.avgActiveMasteryPct}%`,
+        戰力值: b.powerIndex,
+        風險等級: b.riskLevel,
+        無人會做技能: b.zeroSkills.slice(0, 6),
+        僅1人會做單點斷層: b.singleSkills.slice(0, 6),
+        建議培訓對象: b.crossTrainCandidates.map(c => `${c.name}(${c.pct}%)補學[${c.missingPriority.join('、')}]`)
+      }));
+
+      let aiNarrative = '';
+      let aiEngine = 'local-expert';
+      const apiKey = await getGeminiApiKey();
+
+      if (apiKey && breakdown.length > 0) {
+        const prompt = `你是一位資深的電商物流中心（PChome 林口倉/3PL）現場人資與作業排班顧問。請根據以下【${warehouse}】各組各班的人員能力與狀態備註統計數據，產出一份專業、具體、可直接用於主管會議的「人力值與排班風險分析報表」（使用繁體中文，條列清晰，避免空泛廢話）：
+
+分析數據：
+${JSON.stringify(compactSummary, null, 2)}
+
+請依照以下四個標題輸出（使用純文字與項目符號，方便主管直接複製貼上）：
+1. 【整體戰力與有效人力總評】
+2. 【高風險班別與單點技能斷層預警】（點名具體組別、班別與缺口技能）
+3. 【留職停薪／請假折損與跨班支援調度建議】
+4. 【本週優先交叉訓練（多能工）培育名單】`;
+
+        try {
+          aiNarrative = await callGeminiTextApi(apiKey, prompt);
+          aiEngine = 'gemini-2.5-flash';
+        } catch (aiErr) {
+          console.error('Gemini API 呼叫失敗，改用本地智慧診斷引擎:', aiErr.message);
+        }
+      }
+
+      if (!aiNarrative) {
+        const highRisks = breakdown.filter(b => b.riskLevel === '高風險');
+        const leaveSlots = breakdown.filter(b => b.leaveCount > 0);
+        const lines = [];
+        lines.push(`1. 【整體戰力與有效人力總評】`);
+        lines.push(`• 【${warehouse}】目前編制共 ${totalHeadcount} 人，扣除留停/長假 ${totalLeaveCount} 人後，實際可排班有效人力為 ${totalEffectiveCount} 人，有效人力平均組掌握度為 ${overallActiveMasteryPct}%，總戰力指數 ${totalPowerScoreSum.toFixed(1)} 分。`);
+        lines.push(``);
+        lines.push(`2. 【高風險班別與單點技能斷層預警】`);
+        if (highRisks.length === 0) {
+          lines.push(`• 目前各組各班皆具備基礎作業人力，無嚴重停擺級斷層，仍建議持續追蹤單人技能項目。`);
+        } else {
+          highRisks.slice(0, 6).forEach(hr => {
+            const gapInfo = hr.zeroSkills.length > 0
+              ? `無人會做：[${hr.zeroSkills.slice(0, 4).join('、')}]`
+              : (hr.singleSkills.length > 0 ? `僅1人會做：[${hr.singleSkills.slice(0, 4).join('、')}]` : `有效掌握度僅 ${hr.avgActiveMasteryPct}%`);
+            lines.push(`• ⚠️ ${hr.staffGroup}（${hr.shiftName}）：有效人力 ${hr.effectiveCount} 人，${gapInfo}，請假時極易造成作業瓶頸。`);
+          });
+        }
+        lines.push(``);
+        lines.push(`3. 【留職停薪／請假折損與跨班支援調度建議】`);
+        if (leaveSlots.length === 0) {
+          lines.push(`• 目前無留職停薪或長假折損紀錄，各班編制完整；建議由高掌握度班別支援尖峰時段。`);
+        } else {
+          leaveSlots.forEach(ls => {
+            lines.push(`• ${ls.staffGroup}（${ls.shiftName}）有 ${ls.leaveCount} 人異動（${ls.leaveNames.join('、')}），實際人力降至 ${ls.effectiveCount} 人，建議從同組其他班別調派熟手支援。`);
+          });
+        }
+        lines.push(``);
+        lines.push(`4. 【本週優先交叉訓練（多能工）培育名單】`);
+        const allCands = breakdown.flatMap(b => b.crossTrainCandidates.map(c => ({ ...c, group: b.staffGroup, shift: b.shiftName })));
+        if (allCands.length === 0) {
+          lines.push(`• 建議各組幹部針對「僅 1 人會做」的作業項目，指定 1~2 名日班或夜班資深人員進行跟班訓練。`);
+        } else {
+          allCands.slice(0, 6).forEach(c => {
+            lines.push(`• ${c.group}（${c.shift}）${c.name}（目前掌握度 ${c.pct}%）：建議優先補訓「${c.missingPriority.join('、')}」，消除單點斷層風險。`);
+          });
+        }
+        aiNarrative = lines.join('\n');
+      }
+
+      res.json({
+        success: true,
+        engine: aiEngine,
+        generatedAt: new Date().toLocaleString('zh-TW', { hour12: false }),
+        summary: {
+          warehouse,
+          targetGroup,
+          totalHeadcount,
+          totalLeaveCount,
+          totalEffectiveCount,
+          overallActiveMasteryPct,
+          totalPowerScore: Number(totalPowerScoreSum.toFixed(1)),
+          highRiskSlotsCount
+        },
+        breakdown,
+        aiNarrative
+      });
+    } catch (err) {
+      res.status(500).json({ success: false, message: '產生人力值分析報表失敗：' + err.message });
+    }
+  });
+
   router.runDailyAutoBackup = async () => {
     return await ensureDailyAutoSnapshot(null, true);
   };
