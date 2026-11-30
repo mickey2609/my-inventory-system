@@ -4,7 +4,7 @@ import { SHELL_7F } from '../architecturalShells.js';
 // 7F A區 AGV 小層架固定 Y 座標對照表（1座AGV貨架 = 2排，第41~42排為走道）
 // 對柱子排數：43~44(y=12m)、31~32(y=24m)、19~20(y=36m)、7~8(y=48m)
 const AGV_M_LAYOUT = [
-  { num: 53, y: 1.6, unused: true },
+  { num: 53, y: 1.6 },
   { num: 52, y: 3.2 }, { num: 51, y: 4.15 },
   { num: 50, y: 5.4 }, { num: 49, y: 6.35 },
   { num: 48, y: 7.6 }, { num: 47, y: 8.55 },
@@ -46,13 +46,12 @@ function buildAgvMRows(startNum, endNum, x, w, suffix, shortenOnCol = false) {
     .map((item) => {
       const code = `M${String(item.num).padStart(2, '0')}`;
       const rowW = shortenOnCol && item.onCol ? Number((w - 1.2).toFixed(2)) : w;
-      const prefixTag = item.unused ? '不使用 ' : '';
       return {
         x,
         y: item.y,
         w: rowW,
         h: 0.85,
-        label: `${prefixTag}80${code}${suffix}`,
+        label: `80${code}${suffix}`,
         xCode: code
       };
     });
@@ -65,13 +64,12 @@ function buildAgvSeg4Rows() {
     .map((item) => {
       const code = `M${String(item.num).padStart(2, '0')}`;
       const isShortByDuct = item.num >= 51;
-      const prefixTag = item.unused ? '不使用 ' : '';
       return {
         x: isShortByDuct ? 28.8 : 24.5,
         y: item.y,
         w: isShortByDuct ? 3.02 : 7.32,
         h: 0.85,
-        label: `${prefixTag}80${code}080~085A~E`,
+        label: `80${code}080~085A~E`,
         xCode: code
       };
     });
@@ -136,30 +134,25 @@ const build7FAHeavy = (layerSuffix) => {
 // ==================== 7F B區貨架（N53~N35） ====================
 const build7FBHeavy = (layerSuffix) => {
   const layout = [
-    // y = 0 ~ 12m 柱跨（51~53，3排）
     { num: 53, y: 4.9, x: 6.5, w: 53.5 },
     { num: 52, y: 6.1, x: 1.0, w: 59.0 },
     { num: 51, y: 10.1 },
 
-    // y = 12 ~ 24m 柱跨（47~50，4排）
     { num: 50, y: 12.8 },
     { num: 49, y: 16.9 },
     { num: 48, y: 18.1 },
     { num: 47, y: 22.1 },
 
-    // y = 24 ~ 36m 柱跨（43~46，4排）
     { num: 46, y: 24.8 },
     { num: 45, y: 28.9 },
     { num: 44, y: 30.1 },
     { num: 43, y: 34.1 },
 
-    // y = 36 ~ 48m 柱跨（39~42，4排）
     { num: 42, y: 36.8 },
     { num: 41, y: 40.9 },
     { num: 40, y: 42.1 },
     { num: 39, y: 46.1 },
 
-    // y = 48 ~ 60m 柱跨（35~38，4排；N38 自 x=25m 延伸至 x=60m，N35~37 自 x=30m 延伸至 x=60m）
     { num: 38, y: 49.2, x: 25.0, w: 35.0 },
     { num: 37, y: 52.4, x: 30.0, w: 30.0 },
     { num: 36, y: 53.6, x: 30.0, w: 30.0 },
@@ -182,31 +175,26 @@ const build7FBHeavy = (layerSuffix) => {
 // ==================== 7F C區貨架（N34~N15） ====================
 const build7FCHeavy = (layerSuffix) => {
   const layout = [
-    // y = 0 ~ 12m 柱跨（31~34，4排；N34 自 x=31m、N32~33 自 x=30m、N31 自 x=25m 全部向東延伸至 x=95m）
     { num: 34, y: 1.4, x: 31.0, w: 64.0, floorOnlyA: true },
     { num: 33, y: 5.2, x: 30.0, w: 65.0 },
     { num: 32, y: 6.4, x: 30.0, w: 65.0 },
     { num: 31, y: 10.2, x: 25.0, w: 70.0 },
 
-    // y = 12 ~ 24m 柱跨（N27~N30 完整落在柱子與柱子之間共 4 排）
     { num: 30, y: 13.2 },
     { num: 29, y: 16.9 },
     { num: 28, y: 18.1 },
     { num: 27, y: 22.1 },
 
-    // y = 24 ~ 36m 柱跨（23~26，4排）
     { num: 26, y: 24.8 },
     { num: 25, y: 28.9 },
     { num: 24, y: 30.1 },
     { num: 23, y: 34.1 },
 
-    // y = 36 ~ 48m 柱跨（19~22，4排）
     { num: 22, y: 36.8 },
     { num: 21, y: 40.9 },
     { num: 20, y: 42.1 },
     { num: 19, y: 46.1 },
 
-    // y = 48 ~ 60m 柱跨（15~18，4排；第 15~16 排避讓西側南端排煙管道較短）
     { num: 18, y: 48.8 },
     { num: 17, y: 52.4 },
     { num: 16, y: 53.6, x: 6.0, w: 89.0 },
@@ -232,31 +220,26 @@ const build7FCHeavy = (layerSuffix) => {
 // ==================== 7F D區貨架（N14~N01 + S05~S01） ====================
 const build7FDHeavy = (layerSuffix) => {
   const layout = [
-    // y = 0 ~ 12m 柱跨（N14落地與N14一樣短，避讓西北排煙管道）
     { prefix: 'N', num: 14, y: 1.4, x: 6.5, w: 88.5, floorOnlyA: true, tag: '落地 ' },
     { prefix: 'N', num: 14, y: 5.4, x: 6.5, w: 88.5 },
     { prefix: 'N', num: 13, y: 6.6, x: 1.0, w: 94.0 },
     { prefix: 'N', num: 12, y: 10.1 },
 
-    // y = 12 ~ 24m 柱跨（N08~N11，4排）
     { prefix: 'N', num: 11, y: 12.8 },
     { prefix: 'N', num: 10, y: 16.9 },
     { prefix: 'N', num: 9, y: 18.1 },
     { prefix: 'N', num: 8, y: 22.1 },
 
-    // y = 24 ~ 36m 柱跨（N04~N07，4排）
     { prefix: 'N', num: 7, y: 24.8 },
     { prefix: 'N', num: 6, y: 28.9 },
     { prefix: 'N', num: 5, y: 30.1 },
     { prefix: 'N', num: 4, y: 34.1 },
 
-    // y = 36 ~ 48m 柱跨（S05~N03，4排）
     { prefix: 'N', num: 3, y: 36.8 },
     { prefix: 'N', num: 2, y: 40.9 },
     { prefix: 'N', num: 1, y: 42.1 },
     { prefix: 'S', num: 5, y: 46.1, closed: true, range: '001~056' },
 
-    // y = 48 ~ 60m 柱跨（S01~S04，4排關閉中；S01 自 x=36m 柱線向東延伸至 x=95m 與 S02 對齊）
     { prefix: 'S', num: 4, y: 48.8, x: 25.0, w: 70.0, closed: true, range: '001~056' },
     { prefix: 'S', num: 3, y: 52.4, x: 25.0, w: 70.0, closed: true, range: '001~056' },
     { prefix: 'S', num: 2, y: 53.6, x: 25.0, w: 70.0, closed: true, range: '001~056' },

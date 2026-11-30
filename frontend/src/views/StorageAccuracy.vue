@@ -327,8 +327,11 @@
             </el-select>
 
             <template v-if="isSysAdmin">
+              <span class="lasso-guide-pill" title="在平面圖畫布上按住滑鼠左鍵拖曳即可畫框選取多段貨架">
+                🖱️ 按住左鍵拖曳框選
+              </span>
               <el-checkbox v-model="mapMultiSelectMode" size="mini" border>
-                多選模式 (或按 Ctrl 點選)
+                累加多選 (Ctrl)
               </el-checkbox>
               <el-button size="mini" type="info" plain @click="selectAllRacksInZone">
                 全選本區
@@ -389,7 +392,7 @@
             <span class="leg-item"><i class="leg-dot dot-buy"></i> 僅限「採」</span>
             <span class="leg-item"><i class="leg-dot dot-borrow"></i> 僅限「借」</span>
             <span class="leg-item"><i class="leg-dot dot-closed"></i> 🚫 關閉中</span>
-            <span class="leg-item"><i class="leg-dot dot-err"></i> 含異常庫存（點擊看明細）</span>
+            <span class="leg-item"><i class="leg-dot dot-err"></i> 含異常庫存（右側點檢視異常）</span>
           </div>
         </div>
       </div>
@@ -441,13 +444,16 @@
               }"
             >
               <div
+                ref="fpScaleInner"
                 class="fp-scale-inner"
+                :class="{ 'is-lasso-active': dragSelect.isDraggingBox }"
                 :style="{
                   width: `${currentFloorCanvas.width}px`,
                   height: `${currentFloorCanvas.height}px`,
                   transform: `scale(${mapZoom})`,
                   transformOrigin: 'top left'
                 }"
+                @mousedown.left="onCanvasMouseDown"
               >
                 <div
                   class="edge-east-banner"
@@ -515,7 +521,7 @@
                   :class="[
                     node.isRack ? 'fp-rack-node' : 'fp-landmark-node',
                     node.statusClass,
-                    node.isRack && isNodeSelected(node) ? 'fp-selected' : ''
+                    node.isRack && (isNodeSelected(node) || isNodeInDragBox(node)) ? 'fp-selected' : ''
                   ]"
                   :style="{
                     left: `${node.left}px`,
@@ -530,6 +536,13 @@
                     {{ node.shortLabel }}
                   </span>
                 </div>
+
+                <!-- 滑鼠左鍵拖曳框選矩形 -->
+                <div
+                  v-if="dragSelect.isDraggingBox"
+                  class="fp-lasso-box"
+                  :style="dragBoxStyle"
+                ></div>
               </div>
             </div>
           </div>
@@ -553,12 +566,9 @@
             <div style="font-size: 28px; margin-bottom: 8px;">👆</div>
             <div>目前檢視：<strong>{{ selectedMapFloor }} {{ currentZoneObj?.label }}</strong></div>
             <div class="text-dim" style="font-size: 12px; margin-top: 8px; line-height: 1.6;">
-              • <strong>紅色異常貨架</strong>：點擊可直接彈出該段異常商品明細視窗<br />
+              • <strong>單段設定 / 異常查詢</strong>：點擊任一貨架，於右側調整規則或點「🚨 檢視異常」查看明細<br />
               <template v-if="isSysAdmin">
-                • <strong>多排批次設定</strong>：按住 <kbd>Ctrl</kbd> 連續點選多段（或點上方「全選本區」），即可一次套用規則！
-              </template>
-              <template v-else>
-                • <strong>單段查詢</strong>：點擊任一貨架可檢視該段庫存統計與擺放規則
+                • <strong>拖曳框選多排</strong>：直接在平面圖上<strong>按住滑鼠左鍵圈選</strong>多段貨架，即可一次批次套用規則！
               </template>
             </div>
           </div>
@@ -612,11 +622,11 @@
 
               <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
                 <div>
-                  <label class="m-lbl">Y軸起點 (格)：</label>
+                  <label class="m-lbl">Y軸起點 (座)：</label>
                   <el-input v-model="mapEditRule.y_start" size="mini" placeholder="001" />
                 </div>
                 <div>
-                  <label class="m-lbl">Y軸終點 (格)：</label>
+                  <label class="m-lbl">Y軸終點 (座)：</label>
                   <el-input v-model="mapEditRule.y_end" size="mini" placeholder="999" />
                 </div>
               </div>
@@ -688,6 +698,7 @@
                 <el-select
                   v-model="mapEditRule.allowed_targets"
                   multiple
+                  collapse-tags
                   filterable
                   size="mini"
                   :placeholder="`請搜尋並多選${targetTypeLabelMap[mapEditRule.target_type]}...`"
@@ -706,6 +717,7 @@
               <el-select
                 v-model="mapEditRule.allowed_volumes"
                 multiple
+                collapse-tags
                 size="mini"
                 placeholder="暫不設定（不限材積）"
                 style="width: 100%; margin-bottom: 8px;"
@@ -717,6 +729,7 @@
               <el-select
                 v-model="mapEditRule.allowed_sales_tiers"
                 multiple
+                collapse-tags
                 size="mini"
                 placeholder="暫不設定（不限月銷級距）"
                 style="width: 100%; margin-bottom: 10px;"
@@ -728,7 +741,7 @@
               </el-select>
 
               <el-button type="primary" size="mini" style="width: 100%;" :loading="batchSaving" @click="saveMapRackRule">
-                💾 儲存【{{ selectedMapRacks[0].xCode }}】設定並重算
+                💾 儲存【{{ selectedMapRacks[0].shortLabel || selectedMapRacks[0].xCode }}】設定並重算
               </el-button>
             </div>
 
@@ -838,6 +851,7 @@
                 <el-select
                   v-model="mapBatchForm.allowed_targets"
                   multiple
+                  collapse-tags
                   filterable
                   size="mini"
                   :placeholder="`請搜尋並多選${targetTypeLabelMap[mapBatchForm.target_type]}...`"
@@ -860,6 +874,7 @@
                 v-model="mapBatchForm.allowed_volumes"
                 :disabled="!mapBatchForm.applyVolumes"
                 multiple
+                collapse-tags
                 size="mini"
                 placeholder="勾選右側後選擇材積（留空=不限）"
                 style="width: 100%; margin-bottom: 8px;"
@@ -875,6 +890,7 @@
                 v-model="mapBatchForm.allowed_sales_tiers"
                 :disabled="!mapBatchForm.applyTiers"
                 multiple
+                collapse-tags
                 size="mini"
                 placeholder="勾選右側後選擇級距（留空=不限）"
                 style="width: 100%; margin-bottom: 10px;"
@@ -1150,11 +1166,11 @@
           <el-input v-model="ruleForm.x_end" size="mini" placeholder="留空即代表單條" />
         </div>
         <div>
-          <label class="m-lbl">Y軸起點 (格)</label>
+          <label class="m-lbl">Y軸起點 (座)</label>
           <el-input v-model="ruleForm.y_start" size="mini" placeholder="059" />
         </div>
         <div>
-          <label class="m-lbl">Y軸終點 (格)</label>
+          <label class="m-lbl">Y軸終點 (座)</label>
           <el-input v-model="ruleForm.y_end" size="mini" placeholder="065" />
         </div>
         <div>
@@ -1216,6 +1232,7 @@
             v-model="ruleForm.allowed_targets"
             :disabled="ruleForm.target_type === 'NONE'"
             multiple
+            collapse-tags
             filterable
             size="mini"
             :placeholder="ruleForm.target_type === 'NONE' ? '請先於上方選擇主條件' : '請搜尋並多選子條件...'"
@@ -1231,13 +1248,13 @@
         </div>
         <div>
           <label class="m-lbl">③ 第三順位｜允許材積判斷（可多選）</label>
-          <el-select v-model="ruleForm.allowed_volumes" multiple size="mini" placeholder="不限材積" style="width: 100%;">
+          <el-select v-model="ruleForm.allowed_volumes" multiple collapse-tags size="mini" placeholder="不限材積" style="width: 100%;">
             <el-option v-for="v in volumeTypeOptions" :key="v" :label="v" :value="v" />
           </el-select>
         </div>
         <div>
           <label class="m-lbl">④ 第四順位｜允許月銷量級距（可多選）</label>
-          <el-select v-model="ruleForm.allowed_sales_tiers" multiple size="mini" placeholder="不限月銷級距" style="width: 100%;">
+          <el-select v-model="ruleForm.allowed_sales_tiers" multiple collapse-tags size="mini" placeholder="不限月銷級距" style="width: 100%;">
             <el-option :label="`A級爆品 (≥${modeSettings.tierA_min})`" value="A" />
             <el-option :label="`B級常銷 (${modeSettings.tierB_min}~${modeSettings.tierA_min - 1})`" value="B" />
             <el-option :label="`C級慢銷 (${modeSettings.tierC_min}~${modeSettings.tierB_min - 1})`" value="C" />
@@ -1324,6 +1341,7 @@
           <el-select
             v-model="tableBatchForm.allowed_targets"
             multiple
+            collapse-tags
             filterable
             size="mini"
             :placeholder="`請搜尋並多選${targetTypeLabelMap[tableBatchForm.target_type]}...`"
@@ -1342,7 +1360,7 @@
             <label class="m-lbl">③ 第三順位｜允許材積判斷：</label>
             <el-checkbox v-model="tableBatchForm.applyVolumes" size="mini">覆蓋材積設定</el-checkbox>
           </div>
-          <el-select v-model="tableBatchForm.allowed_volumes" :disabled="!tableBatchForm.applyVolumes" multiple size="mini" style="width: 100%;">
+          <el-select v-model="tableBatchForm.allowed_volumes" :disabled="!tableBatchForm.applyVolumes" multiple collapse-tags size="mini" style="width: 100%;">
             <el-option v-for="v in volumeTypeOptions" :key="v" :label="v" :value="v" />
           </el-select>
         </div>
@@ -1351,7 +1369,7 @@
             <label class="m-lbl">④ 第四順位｜允許月銷量級距：</label>
             <el-checkbox v-model="tableBatchForm.applyTiers" size="mini">覆蓋月銷設定</el-checkbox>
           </div>
-          <el-select v-model="tableBatchForm.allowed_sales_tiers" :disabled="!tableBatchForm.applyTiers" multiple size="mini" style="width: 100%;">
+          <el-select v-model="tableBatchForm.allowed_sales_tiers" :disabled="!tableBatchForm.applyTiers" multiple collapse-tags size="mini" style="width: 100%;">
             <el-option :label="`A級爆品 (≥${modeSettings.tierA_min})`" value="A" />
             <el-option :label="`B級常銷 (${modeSettings.tierB_min}~${modeSettings.tierA_min - 1})`" value="B" />
             <el-option :label="`C級慢銷 (${modeSettings.tierC_min}~${modeSettings.tierB_min - 1})`" value="C" />
@@ -1367,7 +1385,7 @@
       </template>
     </el-dialog>
 
-    <!-- Modal 4: 點擊平面圖紅色異常貨架彈出的「異常儲位與層架類型建議視窗」 -->
+    <!-- Modal 4: 點擊右側「🚨 檢視異常」按鈕彈出的「異常儲位與層架類型建議視窗」 -->
     <el-dialog
       v-model="showRackExceptionModal"
       :title="`🚨 儲位異常明細與層架配置建議（${rackExceptionTitle}｜共 ${rackExceptionList.length} 筆）`"
@@ -1412,19 +1430,19 @@
             </tr>
             <tr v-for="(item, idx) in rackExceptionList" :key="idx">
               <td
-                    class="text-blue font-bold clickable-sku"
-                    title="點擊複製商品ID"
-                    @click="$copySkuId(item.sku_id)"
-                  >
-                    {{ item.sku_id }}
-                  </td>
-                  <td
-                    class="text-left clickable-prod-name"
-                    title="點擊開啟 PChome 24h 商品網頁"
-                    @click="$openProductWeb(item.sku_id)"
-                  >
-                    {{ item.sku_name }}
-                  </td>
+                class="text-blue font-bold clickable-sku"
+                title="點擊複製商品ID"
+                @click="$copySkuId(item.sku_id)"
+              >
+                {{ item.sku_id }}
+              </td>
+              <td
+                class="text-left clickable-prod-name"
+                title="點擊開啟 PChome 24h 商品網頁"
+                @click="$openProductWeb(item.sku_id)"
+              >
+                {{ item.sku_name }}
+              </td>
               <td class="text-yellow font-bold">{{ item.bin_code }}</td>
               <td class="font-bold">{{ item.qty }}</td>
               <td>{{ item.cat_code || '-' }}</td>
@@ -1541,6 +1559,17 @@ export default {
       selectedMapRacks: [],
       showInspector: true,
 
+      // 滑鼠左鍵拖曳框選狀態
+      dragSelect: {
+        active: false,
+        isDraggingBox: false,
+        startX: 0,
+        startY: 0,
+        currentX: 0,
+        currentY: 0,
+        appendMode: false
+      },
+
       showRackExceptionModal: false,
       rackExceptionTitle: '',
       rackExceptionList: [],
@@ -1639,6 +1668,22 @@ export default {
     }
   },
   computed: {
+    dragBoxRect() {
+      const left = Math.min(this.dragSelect.startX, this.dragSelect.currentX)
+      const top = Math.min(this.dragSelect.startY, this.dragSelect.currentY)
+      const width = Math.abs(this.dragSelect.currentX - this.dragSelect.startX)
+      const height = Math.abs(this.dragSelect.currentY - this.dragSelect.startY)
+      return { left, top, right: left + width, bottom: top + height, width, height }
+    },
+    dragBoxStyle() {
+      const r = this.dragBoxRect
+      return {
+        left: `${r.left}px`,
+        top: `${r.top}px`,
+        width: `${r.width}px`,
+        height: `${r.height}px`
+      }
+    },
     currentUserInfo() {
       let username = this.detectedAuth.username || ''
       let role = this.detectedAuth.role || ''
@@ -1787,7 +1832,6 @@ export default {
         return floorRules.find(r => matchX(r) && matchY(r)) || null
       }
 
-      // 透過儲位規則總表修改區域名稱（如 80D07059~065A）時，同步更新平面圖顯示文字與格號統計
       const resolveEffectiveLabel = (xCode, rawLabel) => {
         const range = this.parseRackYRange(rawLabel, xCode)
         const matched = findRuleForSegment(xCode, rawLabel)
@@ -1833,7 +1877,6 @@ export default {
           else if (tiers.includes('B')) statusClass = 'fp-status-borrow'
           else if (tiers.includes('C')) statusClass = 'fp-status-buy'
         } else {
-          // 預設著色視角：只分「異常(紅) / 關閉中(灰) / 僅限借(橘) / 僅限採(藍)」
           if (xStat && xStat.failed > 0) statusClass = 'fp-status-err'
           else if (zRole === 'CLOSED') statusClass = 'fp-status-closed'
           else if (rule && rule.allowed_trade === '借') statusClass = 'fp-status-borrow'
@@ -2038,6 +2081,12 @@ export default {
   mounted() {
     this.syncAuthFromDomAndStorage()
     this.initLoadWithRetry()
+    window.addEventListener('mousemove', this.onCanvasMouseMove)
+    window.addEventListener('mouseup', this.onCanvasMouseUp)
+  },
+  beforeUnmount() {
+    window.removeEventListener('mousemove', this.onCanvasMouseMove)
+    window.removeEventListener('mouseup', this.onCanvasMouseUp)
   },
   activated() {
     this.syncAuthFromDomAndStorage()
@@ -2062,9 +2111,93 @@ export default {
         }
       }
     },
+
+    // ==================== 滑鼠左鍵拖曳框選（Lasso Box Selection） ====================
+    getCanvasUnscaledPoint(event) {
+      const el = this.$refs.fpScaleInner
+      if (!el) return { x: 0, y: 0 }
+      const rect = el.getBoundingClientRect()
+      const zoom = this.mapZoom || 1
+      return {
+        x: (event.clientX - rect.left) / zoom,
+        y: (event.clientY - rect.top) / zoom
+      }
+    },
+    onCanvasMouseDown(event) {
+      if (!this.isSysAdmin || event.button !== 0) return
+      const pt = this.getCanvasUnscaledPoint(event)
+      this.dragSelect.active = true
+      this.dragSelect.isDraggingBox = false
+      this.dragSelect.startX = pt.x
+      this.dragSelect.startY = pt.y
+      this.dragSelect.currentX = pt.x
+      this.dragSelect.currentY = pt.y
+      this.dragSelect.appendMode = Boolean(this.mapMultiSelectMode || event.ctrlKey || event.metaKey || event.shiftKey)
+    },
+    onCanvasMouseMove(event) {
+      if (!this.dragSelect.active) return
+      const pt = this.getCanvasUnscaledPoint(event)
+      this.dragSelect.currentX = pt.x
+      this.dragSelect.currentY = pt.y
+      if (!this.dragSelect.isDraggingBox) {
+        const dist = Math.hypot(pt.x - this.dragSelect.startX, pt.y - this.dragSelect.startY)
+        if (dist > 6) {
+          this.dragSelect.isDraggingBox = true
+        }
+      }
+    },
+    onCanvasMouseUp() {
+      if (!this.dragSelect.active) return
+      const wasDraggingBox = this.dragSelect.isDraggingBox
+      const box = this.dragBoxRect
+      const appendMode = this.dragSelect.appendMode
+
+      this.dragSelect.active = false
+      this.dragSelect.isDraggingBox = false
+
+      if (wasDraggingBox) {
+        this._justDraggedBox = true
+        setTimeout(() => {
+          this._justDraggedBox = false
+        }, 60)
+
+        const hitNodes = (this.currentFloorCanvas.nodes || []).filter(n => {
+          if (!n.isRack) return false
+          const nRight = n.left + n.width
+          const nBottom = n.top + n.height
+          return n.left <= box.right && nRight >= box.left && n.top <= box.bottom && nBottom >= box.top
+        })
+
+        if (appendMode) {
+          const map = new Map(this.selectedMapRacks.map(r => [r.uid, r]))
+          hitNodes.forEach(n => map.set(n.uid, n))
+          this.selectedMapRacks = Array.from(map.values())
+        } else {
+          this.selectedMapRacks = hitNodes
+        }
+
+        if (this.selectedMapRacks.length > 0) {
+          this.showInspector = true
+          if (this.selectedMapRacks.length === 1) {
+            this.loadSingleRackRule(this.selectedMapRacks[0])
+          } else {
+            this.resetMapBatchForm()
+          }
+        }
+      }
+    },
+    isNodeInDragBox(node) {
+      if (!this.dragSelect.isDraggingBox || !node.isRack) return false
+      const box = this.dragBoxRect
+      const nRight = node.left + node.width
+      const nBottom = node.top + node.height
+      return node.left <= box.right && nRight >= box.left && node.top <= box.bottom && nBottom >= box.top
+    },
+
+    // 支援 80M53001~052A~E、80O01001~027A~L、80N34001~075A(落地) 等各式儲位標籤的格號區間解析
     parseRackYRange(label, xCode) {
       const str = String(label || '').trim().toUpperCase()
-      const mRange = str.match(/^80([A-Z0-9]{3})(\d{2,3})[A-Z]?~(\d{2,3})[A-Z]?$/)
+      const mRange = str.match(/80([A-Z0-9]{2,4})(\d{2,3})[A-Z]?(?:~[A-Z])?~(\d{2,3})/)
       if (mRange) {
         const n1 = parseInt(mRange[2], 10)
         const n2 = parseInt(mRange[3], 10)
@@ -2075,7 +2208,7 @@ export default {
         }
       }
       if (String(xCode || '').length <= 3) {
-        const mSingle = str.match(/^(?:80)?([A-Z0-9]{3})(\d{2,3})[A-Z]?$/)
+        const mSingle = str.match(/(?:80)?([A-Z0-9]{3})(\d{2,3})(?:[A-Z]|$)/)
         if (mSingle) {
           const yVal = parseInt(mSingle[2], 10)
           return { hasYRange: true, yStart: yVal, yEnd: yVal }
@@ -2267,6 +2400,7 @@ export default {
       ElMessage.success('🎉 已匯出本排異常清單 Excel！')
     },
     handleRackClick(node, event) {
+      if (this._justDraggedBox) return
       this.showInspector = true
       const isMulti = this.isSysAdmin && (this.mapMultiSelectMode || event.ctrlKey || event.metaKey || event.shiftKey)
       if (isMulti) {
@@ -2282,9 +2416,6 @@ export default {
 
       if (this.selectedMapRacks.length === 1) {
         this.loadSingleRackRule(this.selectedMapRacks[0])
-        if (!isMulti && (node.hasError || node.statusClass === 'fp-status-err')) {
-          this.openRackExceptionDialog(node)
-        }
       } else if (this.selectedMapRacks.length > 1) {
         this.resetMapBatchForm()
       }
@@ -2400,7 +2531,7 @@ export default {
           allowed_targets: this.mapEditRule.target_type === 'NONE' ? [] : [...(this.mapEditRule.allowed_targets || [])]
         }
         await axios.post('/api/storage-accuracy/rules/save', { rule: payload }, this.getAdminHeaders())
-        ElMessage.success(`🎉 已儲存【${payload.floor} - ${payload.x_start} 排】設定！`)
+        ElMessage.success(`🎉 已儲存【${payload.floor} - ${payload.zone_name || payload.x_start}】設定！`)
         await this.refreshAll()
         if (this.selectedMapRacks.length === 1) {
           this.selectedMapRacks[0].label = payload.zone_name || this.selectedMapRacks[0].label
@@ -3159,6 +3290,17 @@ export default {
 }
 .fp-fl-btn.active { background: #2563eb; border-color: #60a5fa; color: #ffffff; }
 
+.lasso-guide-pill {
+  background: rgba(250, 204, 21, 0.14);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  color: #fde047;
+  font-size: 11px;
+  font-weight: bold;
+  padding: 4px 9px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+
 .fp-zone-bar {
   display: flex;
   align-items: center;
@@ -3241,7 +3383,17 @@ export default {
 .fp-canvas-wrapper { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .fp-canvas-scroll { flex: 1; background: #090e1a; border: 1px solid #334155; border-radius: 8px; overflow: auto; position: relative; }
 .fp-canvas { position: relative; }
-.fp-scale-inner { position: relative; }
+.fp-scale-inner { position: relative; user-select: none; }
+.fp-scale-inner.is-lasso-active { cursor: crosshair; }
+
+.fp-lasso-box {
+  position: absolute;
+  background: rgba(250, 204, 21, 0.16);
+  border: 2px dashed #facc15;
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.45);
+  pointer-events: none;
+  z-index: 50;
+}
 
 .compass-widget {
   position: absolute;
