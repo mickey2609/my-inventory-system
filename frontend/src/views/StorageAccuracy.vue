@@ -2194,27 +2194,86 @@ export default {
       return node.left <= box.right && nRight >= box.left && node.top <= box.bottom && nBottom >= box.top
     },
 
-    // 支援 80M53001~052A~E、80O01001~027A~L、80N34001~075A(落地) 等各式儲位標籤的格號區間解析
+    // 支援 80N53052~075C~E、80M53001~052A~E、80N34030~051A(落地)、80C2A41A~I 等儲位標籤的座號與層別解析
     parseRackYRange(label, xCode) {
       const str = String(label || '').trim().toUpperCase()
-      const mRange = str.match(/80([A-Z0-9]{2,4})(\d{2,3})[A-Z]?(?:~[A-Z])?~(\d{2,3})/)
+      const mRange = str.match(/80([A-Z0-9]{2,5}?)(\d{2,3})([A-Z])?~(\d{2,3})(?:([A-Z])(?:~([A-Z]))?)?/)
       if (mRange) {
         const n1 = parseInt(mRange[2], 10)
-        const n2 = parseInt(mRange[3], 10)
+        const n2 = parseInt(mRange[4], 10)
+        const l1 = mRange[5] || mRange[3] || ''
+        const l2 = mRange[6] || l1
         return {
           hasYRange: true,
           yStart: Math.min(n1, n2),
-          yEnd: Math.max(n1, n2)
+          yEnd: Math.max(n1, n2),
+          hasLayerRange: Boolean(l1),
+          layerStart: l1 && l2 ? (l1 <= l2 ? l1 : l2) : '',
+          layerEnd: l1 && l2 ? (l1 <= l2 ? l2 : l1) : ''
+        }
+      }
+      // 僅標示層別範圍（例如 80C2A41A~I）
+      const mLayerOnly = str.match(/80([A-Z0-9]{2,5})([A-Z])~([A-Z])/)
+      if (mLayerOnly) {
+        const l1 = mLayerOnly[2]
+        const l2 = mLayerOnly[3]
+        return {
+          hasYRange: false,
+          yStart: 0,
+          yEnd: 999,
+          hasLayerRange: true,
+          layerStart: l1 <= l2 ? l1 : l2,
+          layerEnd: l1 <= l2 ? l2 : l1
         }
       }
       if (String(xCode || '').length <= 3) {
-        const mSingle = str.match(/(?:80)?([A-Z0-9]{3})(\d{2,3})(?:[A-Z]|$)/)
+        const mSingle = str.match(/(?:80)?([A-Z0-9]{3})(\d{2,3})([A-Z])?(?:$|[^A-Z0-9~])/)
         if (mSingle) {
           const yVal = parseInt(mSingle[2], 10)
-          return { hasYRange: true, yStart: yVal, yEnd: yVal }
+          const l1 = mSingle[3] || ''
+          return {
+            hasYRange: true,
+            yStart: yVal,
+            yEnd: yVal,
+            hasLayerRange: Boolean(l1),
+            layerStart: l1,
+            layerEnd: l1
+          }
         }
       }
-      return { hasYRange: false, yStart: 0, yEnd: 999 }
+      return { hasYRange: false, yStart: 0, yEnd: 999, hasLayerRange: false, layerStart: '', layerEnd: '' }
+    },
+    filterRackExceptions(rackObj) {
+      const xCode = rackObj.xCode
+      const range = this.parseRackYRange(rackObj.label, xCode)
+      const fl = this.selectedMapFloor
+      const ruleFl = this.currentRuleFloorKey
+
+      // 若標籤未帶層別，依目前頁籤預設用途補上層別範圍（PICK=A~B, STORAGE=C~E）
+      let layerStart = range.layerStart
+      let layerEnd = range.layerEnd
+      let hasLayer = range.hasLayerRange
+      if (!hasLayer && (this.currentZoneObj?.defaultRole === 'PICK' || this.currentZoneObj?.defaultRole === 'STORAGE')) {
+        hasLayer = true
+        layerStart = this.currentZoneObj.defaultRole === 'PICK' ? 'A' : 'C'
+        layerEnd = this.currentZoneObj.defaultRole === 'PICK' ? 'B' : (ruleFl === '6F' ? 'C' : 'E')
+      }
+
+      return (this.report.exceptions || []).filter(item => {
+        const itemFl = String(item.floor || '').trim()
+        const floorMatch = itemFl === fl || itemFl === ruleFl || (fl === '2F' && itemFl.startsWith('2F'))
+        const binStr = String(item.bin_code || '').trim().toUpperCase()
+        const m = binStr.match(/^80([A-Z0-9]{3,5}?)(\d{2,3})([A-Z])/)
+        const itemX = item.x_code || (m ? m[1] : '')
+        const itemSubX = item.sub_x_code || (m ? `${m[1]}${String(parseInt(m[2], 10)).padStart(2, '0')}` : '')
+        const itemY = Number(item.y_code || (m ? parseInt(m[2], 10) : 0))
+        const itemLayer = String(item.layer_code || (m ? m[3] : '')).trim().toUpperCase()
+
+        if (!floorMatch || (itemX !== xCode && itemSubX !== xCode)) return false
+        if (range.hasYRange && itemY > 0 && (itemY < range.yStart || itemY > range.yEnd)) return false
+        if (hasLayer && itemLayer && (itemLayer < layerStart || itemLayer > layerEnd)) return false
+        return true
+      })
     },
     computeSegmentStats(xCode, label) {
       const fl = this.selectedMapFloor
@@ -2239,10 +2298,20 @@ export default {
             agg.tiers[t] += st.tiers?.[t] || 0
           })
         }
+        if (range.hasLayerRange) {
+          const layerFailed = this.filterRackExceptions({ xCode, label }).length
+          agg.failed = layerFailed
+          agg.passed = Math.max(0, agg.total - layerFailed)
+        }
         return agg
       }
 
-      return this.report.byXRow?.[`${fl}|${xCode}`] || this.report.byXRow?.[`${ruleFl}|${xCode}`] || null
+      const base = this.report.byXRow?.[`${fl}|${xCode}`] || this.report.byXRow?.[`${ruleFl}|${xCode}`] || null
+      if (base && range.hasLayerRange) {
+        const layerFailed = this.filterRackExceptions({ xCode, label }).length
+        return { ...base, failed: layerFailed, passed: Math.max(0, base.total - layerFailed) }
+      }
+      return base
     },
     getSubOptionsByType(targetType) {
       if (targetType === 'GROUP') {
@@ -2346,27 +2415,9 @@ export default {
     },
     openRackExceptionDialog(target) {
       const rackObj = typeof target === 'object' ? target : { xCode: target, label: target }
-      const xCode = rackObj.xCode
-      const range = this.parseRackYRange(rackObj.label, xCode)
-      const fl = this.selectedMapFloor
       const ruleFl = this.currentRuleFloorKey
-
-      const matches = (this.report.exceptions || []).filter(item => {
-        const itemFl = String(item.floor || '').trim()
-        const floorMatch = itemFl === fl || itemFl === ruleFl || (fl === '2F' && itemFl.startsWith('2F'))
-        const m = String(item.bin_code || '').trim().toUpperCase().match(/^80([A-Z0-9]{3})(\d{2,3})/)
-        const itemX = item.x_code || (m ? m[1] : '')
-        const itemSubX = item.sub_x_code || (m ? `${m[1]}${String(parseInt(m[2], 10)).padStart(2, '0')}` : '')
-        const itemY = Number(item.y_code || (m ? parseInt(m[2], 10) : 0))
-
-        if (!floorMatch || (itemX !== xCode && itemSubX !== xCode)) return false
-        if (range.hasYRange && itemY > 0) {
-          return itemY >= range.yStart && itemY <= range.yEnd
-        }
-        return true
-      })
-      this.rackExceptionTitle = `${ruleFl} - ${rackObj.label || xCode}`
-      this.rackExceptionList = matches
+      this.rackExceptionTitle = `${ruleFl} - ${rackObj.label || rackObj.xCode}`
+      this.rackExceptionList = this.filterRackExceptions(rackObj)
       this.showRackExceptionModal = true
     },
     exportRackExceptionsExcel() {
