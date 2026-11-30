@@ -75,6 +75,23 @@ function buildAgvSeg4Rows() {
     });
 }
 
+// 將單排重型架依 X 區間切分為多段（在畫布上緊貼相連，滑鼠可分別點選／框選）
+function splitRowSegments(rowStartX, rowEndX, splits) {
+  const segments = [];
+  splits.forEach((sp) => {
+    const segStart = Math.max(rowStartX, sp.x1);
+    const segEnd = Math.min(rowEndX, sp.x2);
+    if (segEnd - segStart > 0.1) {
+      segments.push({
+        x: Number(segStart.toFixed(2)),
+        w: Number((segEnd - segStart).toFixed(2)),
+        range: sp.range
+      });
+    }
+  });
+  return segments;
+}
+
 // ==================== 7F A區貨架 ====================
 const RACKS_7F_A_AGV = [
   ...buildAgvMRows(53, 1, 68.09, 15.91, '001~052A~E', true),
@@ -93,7 +110,7 @@ const RACK_7F_A_O01 = {
   xCode: 'O01'
 };
 
-// A區西側重型層架（N69~N55）：67~69、63~66、59~62、55~58
+// A區西側重型層架（N69~N55）：N55 右端縮短切齊 x=24m 結構柱線
 const build7FAHeavy = (layerSuffix) => {
   const layout = [
     { num: 69, y: 16.9, range: '052~072' },
@@ -113,7 +130,7 @@ const build7FAHeavy = (layerSuffix) => {
     { num: 58, y: 48.8, range: '052~072' },
     { num: 57, y: 52.4, range: '052~075', w: 28.0 },
     { num: 56, y: 53.6, range: '052~069', w: 22.5 },
-    { num: 55, y: 57.2, range: '055~069', w: 21.0, eastX: 27.5 }
+    { num: 55, y: 57.2, range: '055~069', w: 17.5, eastX: 24.0 }
   ];
 
   return layout.map((item) => {
@@ -131,7 +148,7 @@ const build7FAHeavy = (layerSuffix) => {
   });
 };
 
-// ==================== 7F B區貨架（N53~N35） ====================
+// ==================== 7F B區貨架（N53~N35｜分為 027~051 前半段 與 052~075 天橋+後半段） ====================
 const build7FBHeavy = (layerSuffix) => {
   const layout = [
     { num: 53, y: 4.9, x: 6.5, w: 53.5 },
@@ -159,20 +176,32 @@ const build7FBHeavy = (layerSuffix) => {
     { num: 35, y: 57.5, x: 30.0, w: 30.0 }
   ];
 
-  return layout.map((item) => {
+  // 東側朝右：右側 x=28~60 為前半段 027~051；左側 x=1~28（含天橋）為後半段 052~075
+  const bSplits = [
+    { range: '052~075', x1: 1.0, x2: 28.0 },
+    { range: '027~051', x1: 28.0, x2: 60.0 }
+  ];
+
+  const result = [];
+  layout.forEach((item) => {
     const code = `N${String(item.num).padStart(2, '0')}`;
-    return {
-      x: item.x ?? 1.0,
-      y: item.y,
-      w: item.w ?? 59.0,
-      h: 1.05,
-      label: `80${code}027~075${layerSuffix}`,
-      xCode: code
-    };
+    const startX = item.x ?? 1.0;
+    const endX = startX + (item.w ?? 59.0);
+    splitRowSegments(startX, endX, bSplits).forEach((seg) => {
+      result.push({
+        x: seg.x,
+        y: item.y,
+        w: seg.w,
+        h: 1.05,
+        label: `80${code}${seg.range}${layerSuffix}`,
+        xCode: code
+      });
+    });
   });
+  return result;
 };
 
-// ==================== 7F C區貨架（N34~N15） ====================
+// ==================== 7F C區貨架（N34~N15｜分為 001~029 前半段、030~051 天橋、052~075 後半段） ====================
 const build7FCHeavy = (layerSuffix) => {
   const layout = [
     { num: 34, y: 1.4, x: 31.0, w: 64.0, floorOnlyA: true },
@@ -201,23 +230,36 @@ const build7FCHeavy = (layerSuffix) => {
     { num: 15, y: 57.5, x: 6.0, w: 89.0 }
   ];
 
-  return layout
+  // 東側朝右：右側 x=59~95 為前半段 001~029；中間 x=33~59 為天橋 030~051；左側 x=1~33 為後半段 052~075
+  const cSplits = [
+    { range: '052~075', x1: 1.0, x2: 33.0 },
+    { range: '030~051', x1: 33.0, x2: 59.0 },
+    { range: '001~029', x1: 59.0, x2: 95.0 }
+  ];
+
+  const result = [];
+  layout
     .filter((item) => !(item.floorOnlyA && layerSuffix === 'C~E'))
-    .map((item) => {
+    .forEach((item) => {
       const code = `N${String(item.num).padStart(2, '0')}`;
       const layers = item.floorOnlyA ? 'A(落地)' : layerSuffix;
-      return {
-        x: item.x ?? 1.0,
-        y: item.y,
-        w: item.w ?? 94.0,
-        h: 1.05,
-        label: `80${code}001~075${layers}`,
-        xCode: code
-      };
+      const startX = item.x ?? 1.0;
+      const endX = startX + (item.w ?? 94.0);
+      splitRowSegments(startX, endX, cSplits).forEach((seg) => {
+        result.push({
+          x: seg.x,
+          y: item.y,
+          w: seg.w,
+          h: 1.05,
+          label: `80${code}${seg.range}${layers}`,
+          xCode: code
+        });
+      });
     });
+  return result;
 };
 
-// ==================== 7F D區貨架（N14~N01 + S05~S01） ====================
+// ==================== 7F D區貨架（N14~N01 分 3 段 + S05~S01 關閉中分 001~029、030~056 兩段） ====================
 const build7FDHeavy = (layerSuffix) => {
   const layout = [
     { prefix: 'N', num: 14, y: 1.4, x: 6.5, w: 88.5, floorOnlyA: true, tag: '落地 ' },
@@ -238,30 +280,48 @@ const build7FDHeavy = (layerSuffix) => {
     { prefix: 'N', num: 3, y: 36.8 },
     { prefix: 'N', num: 2, y: 40.9 },
     { prefix: 'N', num: 1, y: 42.1 },
-    { prefix: 'S', num: 5, y: 46.1, closed: true, range: '001~056' },
+    { prefix: 'S', num: 5, y: 46.1, closed: true },
 
-    { prefix: 'S', num: 4, y: 48.8, x: 25.0, w: 70.0, closed: true, range: '001~056' },
-    { prefix: 'S', num: 3, y: 52.4, x: 25.0, w: 70.0, closed: true, range: '001~056' },
-    { prefix: 'S', num: 2, y: 53.6, x: 25.0, w: 70.0, closed: true, range: '001~056' },
-    { prefix: 'S', num: 1, y: 57.5, x: 36.0, w: 59.0, closed: true, range: '001~056' }
+    { prefix: 'S', num: 4, y: 48.8, x: 25.0, w: 70.0, closed: true },
+    { prefix: 'S', num: 3, y: 52.4, x: 25.0, w: 70.0, closed: true },
+    { prefix: 'S', num: 2, y: 53.6, x: 25.0, w: 70.0, closed: true },
+    { prefix: 'S', num: 1, y: 57.5, x: 36.0, w: 59.0, closed: true }
   ];
 
-  return layout
+  const nSplits = [
+    { range: '052~075', x1: 1.0, x2: 33.0 },
+    { range: '030~051', x1: 33.0, x2: 59.0 },
+    { range: '001~029', x1: 59.0, x2: 95.0 }
+  ];
+
+  const sSplits = [
+    { range: '030~056', x1: 25.0, x2: 59.0 },
+    { range: '001~029', x1: 59.0, x2: 95.0 }
+  ];
+
+  const result = [];
+  layout
     .filter((item) => !(item.floorOnlyA && layerSuffix === 'C~E'))
-    .map((item) => {
+    .forEach((item) => {
       const code = `${item.prefix}${String(item.num).padStart(2, '0')}`;
       const statusTag = item.closed ? '關閉中 ' : (item.tag || '');
-      const range = item.range ?? '001~075';
       const layers = item.floorOnlyA ? 'A(落地)' : layerSuffix;
-      return {
-        x: item.x ?? 1.0,
-        y: item.y,
-        w: item.w ?? 94.0,
-        h: 1.05,
-        label: `${statusTag}80${code}${range}${layers}`,
-        xCode: code
-      };
+      const startX = item.x ?? 1.0;
+      const endX = startX + (item.w ?? 94.0);
+      const splits = item.prefix === 'S' ? sSplits : nSplits;
+
+      splitRowSegments(startX, endX, splits).forEach((seg) => {
+        result.push({
+          x: seg.x,
+          y: item.y,
+          w: seg.w,
+          h: 1.05,
+          label: `${statusTag}80${code}${seg.range}${layers}`,
+          xCode: code
+        });
+      });
     });
+  return result;
 };
 
 export const FLOOR_7F = {
