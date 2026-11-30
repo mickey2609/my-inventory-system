@@ -161,8 +161,8 @@
         <el-input
           v-model="searchTerm"
           size="mini"
-          placeholder="🔍 搜尋員編 / 姓名..."
-          style="width: 150px;"
+          placeholder="🔍 搜尋員編 / 姓名 / 備註..."
+          style="width: 170px;"
           clearable
           @input="changePage(1)"
         />
@@ -282,7 +282,8 @@
               <th rowspan="2" class="th-sum-cadre">幹部</th>
               <th rowspan="2" class="th-sum-total">總分</th>
               <th rowspan="2" class="th-base">排名</th>
-              <th rowspan="2" class="th-base" style="min-width: 88px;">最後更新</th>
+              <th rowspan="2" class="th-base" style="min-width: 112px;">狀態備註</th>
+              <th rowspan="2" class="th-base" style="min-width: 116px;">最後更新</th>
               <th rowspan="2" class="th-base" style="min-width: 110px;">操作</th>
             </tr>
 
@@ -304,7 +305,7 @@
             @mouseover="onTbodyMouseOver"
           >
             <tr v-if="pagedRows.length === 0">
-              <td :colspan="visibleSkills.length + 13" class="empty-cell">
+              <td :colspan="visibleSkills.length + 14" class="empty-cell">
                 {{ currentEmployees.length === 0 ? '尚無人員資料，請點擊「匯入 Excel」上傳人員能力表！' : '找不到符合條件的人員資料' }}
               </td>
             </tr>
@@ -383,11 +384,83 @@
                   {{ row.rank }}
                 </span>
               </td>
-              <td>
-                <span class="upd-badge" :class="getUpdateBadgeClass(row.emp.lastUpdated)" :title="row.emp.lastUpdated || '尚未更新'">
-                  {{ getUpdateBadgeLabel(row.emp.lastUpdated) }}
-                </span>
+
+              <!-- 人員狀態備註欄 -->
+              <td class="remark-cell" @mousedown.stop>
+                <el-popover
+                  v-if="row.canEdit"
+                  placement="top"
+                  width="270"
+                  trigger="click"
+                  popper-class="dark-remark-popover"
+                  @show="openRemarkPopover(row.emp)"
+                >
+                  <div class="remark-pop-box">
+                    <div class="remark-pop-title">📝 設定【{{ row.emp.name }}】目前狀態備註</div>
+                    <div class="remark-presets">
+                      <button
+                        v-for="preset in remarkPresets"
+                        :key="preset"
+                        type="button"
+                        class="preset-tag-btn"
+                        :class="{ active: remarkDraft === preset }"
+                        @click="remarkDraft = preset"
+                      >
+                        {{ preset }}
+                      </button>
+                    </div>
+                    <el-input
+                      v-model="remarkDraft"
+                      size="mini"
+                      placeholder="輸入狀態備註（例：留職停薪）..."
+                      clearable
+                      @keyup.enter="saveQuickRemark(row.emp)"
+                    />
+                    <div class="remark-pop-actions">
+                      <el-button size="mini" type="info" plain @click="remarkDraft = ''; saveQuickRemark(row.emp)">清除</el-button>
+                      <el-button size="mini" type="primary" @click="saveQuickRemark(row.emp)">儲存備註</el-button>
+                    </div>
+                  </div>
+                  <template #reference>
+                    <span
+                      v-if="row.emp.remark"
+                      class="remark-pill"
+                      :class="getRemarkPillClass(row.emp.remark)"
+                      :title="`點擊修改備註：${row.emp.remark}`"
+                    >
+                      {{ row.emp.remark }}
+                    </span>
+                    <span v-else class="remark-add-placeholder" title="點擊新增狀態備註（如：留職停薪）">+ 備註</span>
+                  </template>
+                </el-popover>
+                <template v-else>
+                  <span
+                    v-if="row.emp.remark"
+                    class="remark-pill"
+                    :class="getRemarkPillClass(row.emp.remark)"
+                    :title="row.emp.remark"
+                  >
+                    {{ row.emp.remark }}
+                  </span>
+                  <span v-else class="text-dim" style="font-size: 11px;">-</span>
+                </template>
               </td>
+
+              <!-- 最後更新時間 + 最後更新帳號 -->
+              <td class="upd-cell">
+                <div
+                  class="upd-wrap"
+                  :title="`${row.emp.lastUpdated || '尚未更新'}${row.emp.lastUpdatedBy ? ' ｜ 更新帳號：' + row.emp.lastUpdatedBy : ''}`"
+                >
+                  <span class="upd-badge" :class="getUpdateBadgeClass(row.emp.lastUpdated)">
+                    {{ getUpdateBadgeLabel(row.emp.lastUpdated) }}
+                  </span>
+                  <span v-if="row.emp.lastUpdatedBy" class="upd-by-txt">
+                    {{ row.emp.lastUpdatedBy }}
+                  </span>
+                </div>
+              </td>
+
               <td class="row-actions-cell">
                 <template v-if="viewingSnapshotId">
                   <button
@@ -430,7 +503,7 @@
                 </div>
                 <div class="text-dim" style="font-size: 10px;">{{ getSkillPct(s.id) }}%</div>
               </td>
-              <td colspan="7" class="tfoot-goal border-left-heavy">目標：全倉全能覆蓋 100%</td>
+              <td colspan="8" class="tfoot-goal border-left-heavy">目標：全倉全能覆蓋 100%</td>
             </tr>
           </tfoot>
         </table>
@@ -505,9 +578,33 @@
           </div>
         </div>
 
+        <!-- 狀態備註輸入列 -->
+        <div class="emp-remark-edit-row">
+          <label class="f-lbl" style="margin: 0; white-space: nowrap;">📝 人員目前狀態備註：</label>
+          <el-input
+            v-model="empForm.remark"
+            size="mini"
+            placeholder="選填，例如：留職停薪、育嬰假、跨組支援、新進訓練中..."
+            clearable
+            style="flex: 1;"
+          />
+          <div class="remark-presets-inline">
+            <button
+              v-for="preset in remarkPresets"
+              :key="'m_' + preset"
+              type="button"
+              class="preset-tag-btn"
+              :class="{ active: empForm.remark === preset }"
+              @click="empForm.remark = preset"
+            >
+              {{ preset }}
+            </button>
+          </div>
+        </div>
+
         <div class="review-check-bar">
           <el-checkbox v-model="empForm.markReviewed">
-            <span class="text-green font-bold">儲存時同時更新該員「能力最後更新時間」為現在（完成本月盤點）</span>
+            <span class="text-green font-bold">儲存時同時更新該員「能力最後更新時間」為現在，並記錄更新帳號（{{ currentOperatorDisplay }}）</span>
           </el-checkbox>
         </div>
 
@@ -714,6 +811,9 @@ export default {
       syncState: 'synced',
       syncStatusText: '✅ 地端已同步',
 
+      remarkPresets: ['留職停薪', '育嬰假', '跨組支援', '新進訓練中', '長假/病假'],
+      remarkDraft: '',
+
       showEmpModal: false,
       editingOriginalEmp: null,
       empForm: {
@@ -722,6 +822,7 @@ export default {
         shiftName: '',
         id: '',
         name: '',
+        remark: '',
         markReviewed: true,
         skills: {}
       },
@@ -1024,11 +1125,15 @@ export default {
       return orderMap;
     },
     filteredRows() {
+      void this.renderTick;
       const kw = this.searchTerm.trim().toLowerCase();
       const orderMap = this.lockedOrderedIds;
 
       const list = this.scoredRows.filter(item => {
-        const okKw = !kw || item.emp.id.toLowerCase().includes(kw) || item.emp.name.toLowerCase().includes(kw);
+        const okKw = !kw ||
+          item.emp.id.toLowerCase().includes(kw) ||
+          item.emp.name.toLowerCase().includes(kw) ||
+          String(item.emp.remark || '').toLowerCase().includes(kw);
         const okGrp = this.staffGroupFilter === 'all' || (item.emp.staffGroup || '未分組') === this.staffGroupFilter;
         const empShift = item.emp.shiftName || '未設定班別';
         const okShift = this.shiftFilter === 'all' || empShift === this.shiftFilter;
@@ -1227,6 +1332,8 @@ export default {
           return {
             ...emp,
             shiftName: emp.shiftName || '',
+            remark: emp.remark || '',
+            lastUpdatedBy: emp.lastUpdatedBy || '',
             skills: empSkills,
             _f: f,
             _sp: sp,
@@ -1294,6 +1401,49 @@ export default {
       const days = this.getDaysSince(lastUpdated);
       if (days === null || days >= OVERDUE_DAYS_LIMIT) return 'upd-danger';
       return 'upd-ok';
+    },
+    getRemarkPillClass(remark) {
+      const r = String(remark || '');
+      if (r.includes('留職停薪') || r.includes('育嬰') || r.includes('長假') || r.includes('病假')) return 'remark-leave';
+      if (r.includes('支援')) return 'remark-support';
+      if (r.includes('新進') || r.includes('訓練')) return 'remark-train';
+      return 'remark-default';
+    },
+    openRemarkPopover(emp) {
+      this.remarkDraft = emp.remark || '';
+    },
+    async saveQuickRemark(emp) {
+      if (!this.canEditEmployeeRecord(emp)) return;
+      const cleanRemark = String(this.remarkDraft || '').trim();
+      const nowStr = this.formatNow();
+      const updater = this.currentOperatorDisplay;
+
+      emp.remark = cleanRemark;
+      emp.lastUpdated = nowStr;
+      emp.lastUpdatedBy = updater;
+      this.renderTick++;
+
+      document.body.click();
+
+      this.syncState = 'syncing';
+      this.syncStatusText = '⏳ 同步寫入中...';
+      try {
+        const res = await axios.post('/api/staff-competency/employee/remark', {
+          warehouse: this.currentWarehouse,
+          empId: emp.id,
+          remark: cleanRemark,
+          lastUpdated: nowStr,
+          updatedBy: updater
+        });
+        if (res.data?.version) this._localVersion = res.data.version;
+        this.syncState = 'synced';
+        this.syncStatusText = '✅ 地端已同步';
+        ElMessage.success(cleanRemark ? `已更新「${emp.name}」狀態備註：${cleanRemark}` : `已清除「${emp.name}」狀態備註`);
+      } catch (e) {
+        this.syncState = 'error';
+        this.syncStatusText = '⚠️ 同步失敗';
+        ElMessage.error('儲存狀態備註失敗：' + e.message);
+      }
     },
     getSkillPct(skillId) {
       const tot = this.filteredRows.length;
@@ -1386,10 +1536,12 @@ export default {
           if (me) {
             this.liveUserPermissions = me.permissions || '';
             this.currentUserRole = me.role || this.currentUserRole;
+            if (me.name) this.currentUserRealName = me.name;
             try {
               const sess = JSON.parse(localStorage.getItem('auth_session') || '{}');
               sess.permissions = me.permissions;
               sess.role = me.role;
+              if (me.name) sess.name = me.name;
               localStorage.setItem('auth_session', JSON.stringify(sess));
             } catch (e) {}
           }
@@ -1474,7 +1626,8 @@ export default {
           snapshotId: this.viewingSnapshotId,
           warehouse: this.currentWarehouse,
           empId: emp.id,
-          allowedGroups: this.myAllowedGroups
+          allowedGroups: this.myAllowedGroups,
+          updatedBy: this.currentOperatorDisplay
         });
         if (res.data?.success) {
           ElMessage.success(res.data.message);
@@ -1498,7 +1651,8 @@ export default {
           snapshotId: this.viewingSnapshotId,
           warehouse: this.currentWarehouse,
           staffGroup: grpName,
-          allowedGroups: this.myAllowedGroups
+          allowedGroups: this.myAllowedGroups,
+          updatedBy: this.currentOperatorDisplay
         });
         if (res.data?.success) {
           ElMessage.success(res.data.message);
@@ -1641,6 +1795,7 @@ export default {
 
       const delta = targetVal === 1 ? 1 : -1;
       const nowStr = this.formatNow();
+      const updater = this.currentOperatorDisplay;
 
       if (targetVal === 1) emp.skills[skill.id] = 1;
       else delete emp.skills[skill.id];
@@ -1654,9 +1809,10 @@ export default {
       }
 
       emp.lastUpdated = nowStr;
+      emp.lastUpdatedBy = updater;
       this.renderTick++;
 
-      this.queueUpdate(this.currentWarehouse, emp.id, skill.id, targetVal, nowStr);
+      this.queueUpdate(this.currentWarehouse, emp.id, skill.id, targetVal, nowStr, updater);
     },
 
     toggleCell(rIdx, cIdx) {
@@ -1673,6 +1829,7 @@ export default {
       if (!emp.skills) emp.skills = {};
       const targetVal = this.isAllVisibleChecked(emp) ? 0 : 1;
       const nowStr = this.formatNow();
+      const updater = this.currentOperatorDisplay;
 
       this.visibleSkills.forEach(s => {
         const wasChecked = emp.skills[s.id] === 1;
@@ -1682,24 +1839,25 @@ export default {
           else if (s.type === 'special') emp._sp = (emp._sp || 0) + 1;
           else if (s.type === 'cadre') emp._ca = (emp._ca || 0) + 1;
           if (s.group === emp.staffGroup) emp._grpDone = (emp._grpDone || 0) + 1;
-          this.queueUpdate(this.currentWarehouse, emp.id, s.id, 1, nowStr);
+          this.queueUpdate(this.currentWarehouse, emp.id, s.id, 1, nowStr, updater);
         } else if (targetVal === 0 && wasChecked) {
           delete emp.skills[s.id];
           if (s.type === 'field') emp._f = Math.max(0, (emp._f || 0) - 1);
           else if (s.type === 'special') emp._sp = Math.max(0, (emp._sp || 0) - 1);
           else if (s.type === 'cadre') emp._ca = Math.max(0, (emp._ca || 0) - 1);
           if (s.group === emp.staffGroup) emp._grpDone = Math.max(0, (emp._grpDone || 0) - 1);
-          this.queueUpdate(this.currentWarehouse, emp.id, s.id, 0, nowStr);
+          this.queueUpdate(this.currentWarehouse, emp.id, s.id, 0, nowStr, updater);
         }
       });
       emp.lastUpdated = nowStr;
+      emp.lastUpdatedBy = updater;
       this.renderTick++;
       ElMessage.success(targetVal === 1 ? `已全勾選「${emp.name}」目前顯示能力` : `已取消「${emp.name}」目前顯示能力`);
     },
 
-    queueUpdate(whName, empId, skillId, val, lastUpdated) {
+    queueUpdate(whName, empId, skillId, val, lastUpdated, updatedBy) {
       const key = `${whName}|||${empId}|||${skillId}`;
-      this._rawPendingMap.set(key, { whName, empId, skillId, val, lastUpdated });
+      this._rawPendingMap.set(key, { whName, empId, skillId, val, lastUpdated, updatedBy });
 
       clearTimeout(this._syncTimer);
       this._syncTimer = setTimeout(() => this.flushUpdates(), 1200);
@@ -1714,7 +1872,10 @@ export default {
       this.syncStatusText = '⏳ 同步寫入中...';
 
       try {
-        const res = await axios.post('/api/staff-competency/batch-toggle', { updates: batch });
+        const res = await axios.post('/api/staff-competency/batch-toggle', {
+          updates: batch,
+          updatedBy: this.currentOperatorDisplay
+        });
         if (res.data?.version) {
           this._localVersion = res.data.version;
         }
@@ -1760,6 +1921,7 @@ export default {
         shiftName: '日班',
         id: '',
         name: '',
+        remark: '',
         markReviewed: true,
         skills: {}
       };
@@ -1771,13 +1933,19 @@ export default {
     },
     openEditEmployeeModal(emp) {
       if (!this.canEditEmployeeRecord(emp)) return;
-      this.editingOriginalEmp = { warehouse: this.currentWarehouse, id: emp.id, lastUpdated: emp.lastUpdated };
+      this.editingOriginalEmp = {
+        warehouse: this.currentWarehouse,
+        id: emp.id,
+        lastUpdated: emp.lastUpdated,
+        lastUpdatedBy: emp.lastUpdatedBy || ''
+      };
       this.empForm = {
         warehouse: this.currentWarehouse,
         staffGroup: emp.staffGroup || '',
         shiftName: emp.shiftName || '',
         id: emp.id,
         name: emp.name,
+        remark: emp.remark || '',
         markReviewed: true,
         skills: { ...(emp.skills || {}) }
       };
@@ -1812,13 +1980,18 @@ export default {
       const finalLastUpdated = this.empForm.markReviewed
         ? this.formatNow()
         : (this.editingOriginalEmp?.lastUpdated || '');
+      const finalLastUpdatedBy = this.empForm.markReviewed
+        ? this.currentOperatorDisplay
+        : (this.editingOriginalEmp?.lastUpdatedBy || '');
 
       const payloadEmp = {
         id: cleanId,
         name: cleanName,
         staffGroup: targetGrp,
         shiftName: targetShift,
+        remark: String(this.empForm.remark || '').trim(),
         lastUpdated: finalLastUpdated,
+        lastUpdatedBy: finalLastUpdatedBy,
         skills: { ...this.empForm.skills }
       };
 
@@ -2018,7 +2191,9 @@ export default {
 
             let fCol = row1.findIndex(x => x === '現場小計' || x === '能力總分' || x === '現場');
             if (fCol <= skillStartCol) fCol = (rows[skillNameRowIdx] || []).length;
-            const updCol = row1.findIndex(x => x.includes('最後更新'));
+            const remarkCol = row1.findIndex(x => x.includes('備註') || x.includes('狀態'));
+            const updCol = row1.findIndex(x => x.includes('最後更新時間') || x === '最後更新');
+            const updByCol = row1.findIndex(x => x.includes('更新帳號') || x.includes('更新人'));
 
             const parsedSkills = [];
             const seenSkillIds = new Set();
@@ -2071,8 +2246,10 @@ export default {
                   skills[sid] = 1;
                 }
               });
+              const remark = remarkCol !== -1 ? String(row[remarkCol] ?? '').trim() : '';
               const lastUpdated = updCol !== -1 ? String(row[updCol] ?? '').trim() : '';
-              newEmployees.push({ id: rawId, name: empName, staffGroup, shiftName, lastUpdated, skills });
+              const lastUpdatedBy = updByCol !== -1 ? String(row[updByCol] ?? '').trim() : '';
+              newEmployees.push({ id: rawId, name: empName, staffGroup, shiftName, remark, lastUpdated, lastUpdatedBy, skills });
             }
 
             if (parsedSkills.length > 0 || newEmployees.length > 0) {
@@ -2082,7 +2259,10 @@ export default {
           });
 
           if (importedSheets > 0) {
-            const res = await axios.post('/api/staff-competency/import-master', { data: updatedPayload });
+            const res = await axios.post('/api/staff-competency/import-master', {
+              data: updatedPayload,
+              updatedBy: this.currentOperatorDisplay
+            });
             if (res.data?.version) this._localVersion = res.data.version;
             if (res.data?.data) this.hydrateAppData(res.data.data);
             await this.fetchSnapshotsList();
@@ -2132,6 +2312,7 @@ export default {
           }
 
           const headerRow = (rows[headerRowIdx] || []).map(x => String(x || '').replace(/\s+/g, ''));
+          const remarkCol = headerRow.findIndex(x => x.includes('備註') || x.includes('狀態'));
           const skillIds = [];
           const colToSkillId = {};
           let actSub = '現場人員所需能力';
@@ -2140,7 +2321,7 @@ export default {
             const sTxt = String(rows[1]?.[c] || '').trim();
             const nTxt = String(rows[headerRowIdx]?.[c] || '').trim();
             if (sTxt) actSub = sTxt;
-            if (!nTxt || nTxt.includes('小計') || nTxt.includes('總分') || nTxt.includes('排名') || nTxt.includes('更新')) continue;
+            if (!nTxt || nTxt.includes('小計') || nTxt.includes('總分') || nTxt.includes('排名') || nTxt.includes('更新') || nTxt.includes('備註')) continue;
 
             const sid = `${groupName}::${actSub}::${nTxt}`;
             skillIds.push(sid);
@@ -2175,11 +2356,14 @@ export default {
               }
             });
 
+            const remark = remarkCol !== -1 ? String(row[remarkCol] ?? '').trim() : '';
+
             emps.push({
               id: rawId,
               name: empName,
               staffGroup,
               shiftName,
+              remark,
               lastUpdated: hasAnyChecked ? nowStr : '',
               skills
             });
@@ -2198,7 +2382,8 @@ export default {
         if (groupsData.length > 0) {
           const res = await axios.post('/api/staff-competency/import-group-merge', {
             warehouse: this.currentWarehouse,
-            groupsData
+            groupsData,
+            updatedBy: this.currentOperatorDisplay
           });
           if (res.data?.version) this._localVersion = res.data.version;
           if (res.data?.data) this.hydrateAppData(res.data.data);
@@ -2236,9 +2421,9 @@ export default {
           row3.push(s.name);
         });
 
-        row1.push('能力加總、排名與更新狀態', '', '', '', '', '');
-        row2.push('現場小計', '異動單小計', '幹部小計', '能力總分', '排名', '能力最後更新時間');
-        row3.push('', '', '', '', '', '');
+        row1.push('能力加總、排名與更新狀態', '', '', '', '', '', '', '');
+        row2.push('現場小計', '異動單小計', '幹部小計', '能力總分', '排名', '狀態備註', '能力最後更新時間', '最後更新帳號');
+        row3.push('', '', '', '', '', '', '', '');
 
         const scored = employees.map(emp => ({
           emp,
@@ -2255,7 +2440,16 @@ export default {
           const rank = sortedTotals.indexOf(item.total) + 1;
           const r = [item.emp.staffGroup || '', item.emp.shiftName || '', item.emp.id, item.emp.name];
           skills.forEach(s => r.push(item.emp.skills && item.emp.skills[s.id] === 1 ? 1 : ''));
-          r.push(item.f, item.sp, item.ca, item.total, rank, item.emp.lastUpdated || '');
+          r.push(
+            item.f,
+            item.sp,
+            item.ca,
+            item.total,
+            rank,
+            item.emp.remark || '',
+            item.emp.lastUpdated || '',
+            item.emp.lastUpdatedBy || ''
+          );
           sheetRows.push(r);
         });
 
@@ -2599,10 +2793,112 @@ tbody tr:hover td { background: #1e293b !important; }
 .rank-2 { background: #cbd5e1; color: #0f172a; }
 .rank-3 { background: #d97706; color: #ffffff; }
 
+/* 狀態備註欄樣式 */
+.remark-cell {
+  padding: 4px 6px;
+  max-width: 140px;
+}
+.remark-pill {
+  display: inline-block;
+  max-width: 126px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: bold;
+  cursor: pointer;
+}
+.remark-leave {
+  background: rgba(244, 63, 94, 0.22);
+  color: #fda4af;
+  border: 1px solid rgba(244, 63, 94, 0.45);
+}
+.remark-support {
+  background: rgba(56, 189, 248, 0.2);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+}
+.remark-train {
+  background: rgba(168, 85, 247, 0.22);
+  color: #d8b4fe;
+  border: 1px solid rgba(168, 85, 247, 0.45);
+}
+.remark-default {
+  background: rgba(250, 204, 21, 0.18);
+  color: #fde047;
+  border: 1px solid rgba(250, 204, 21, 0.4);
+}
+.remark-add-placeholder {
+  display: inline-block;
+  font-size: 11px;
+  color: #64748b;
+  border: 1px dashed #334155;
+  padding: 1px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.remark-add-placeholder:hover {
+  color: #38bdf8;
+  border-color: #38bdf8;
+}
+
+.remark-pop-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.remark-pop-title {
+  font-size: 12px;
+  font-weight: bold;
+  color: #38bdf8;
+}
+.remark-presets, .remark-presets-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.preset-tag-btn {
+  background: #1e293b;
+  border: 1px solid #475569;
+  color: #cbd5e1;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.preset-tag-btn:hover, .preset-tag-btn.active {
+  background: #2563eb;
+  border-color: #60a5fa;
+  color: #ffffff;
+}
+.remark-pop-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.upd-cell { padding: 3px 6px; }
+.upd-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  line-height: 1.15;
+}
 .upd-badge { padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: bold; }
 .upd-ok { background: rgba(74, 222, 128, 0.15); color: #4ade80; }
 .upd-warn { background: rgba(250, 204, 21, 0.15); color: #facc15; }
 .upd-danger { background: rgba(248, 113, 113, 0.2); color: #f87171; }
+.upd-by-txt {
+  font-size: 10px;
+  color: #94a3b8;
+  max-width: 106px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .row-actions-cell { padding: 4px 6px; white-space: nowrap; }
 .mini-icon-btn {
@@ -2660,6 +2956,16 @@ tfoot .sticky-col-1 { z-index: 25; border-right: 2px solid #64748b !important; }
 
 .emp-modal-body, .skills-modal-body { display: flex; flex-direction: column; gap: 10px; }
 .emp-form-grid-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+.emp-remark-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: #0f172a;
+  border: 1px solid #334155;
+  padding: 7px 10px;
+  border-radius: 6px;
+}
 .f-lbl { display: block; font-size: 12px; color: #cbd5e1; margin-bottom: 4px; font-weight: bold; }
 .review-check-bar { background: rgba(74, 222, 128, 0.08); border: 1px solid rgba(74, 222, 128, 0.3); padding: 6px 10px; border-radius: 6px; }
 .quick-skill-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -2776,4 +3082,13 @@ tfoot .sticky-col-1 { z-index: 25; border-right: 2px solid #64748b !important; }
 .text-red { color: #f87171; }
 .text-dim { color: #94a3b8; }
 .font-bold { font-weight: bold; }
+</style>
+
+<style>
+.el-popover.dark-remark-popover {
+  background: #0f172a !important;
+  border: 1px solid #38bdf8 !important;
+  color: #f8fafc !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65) !important;
+}
 </style>

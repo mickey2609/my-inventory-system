@@ -88,7 +88,9 @@ module.exports = function(db) {
           emp_name TEXT NOT NULL,
           staff_group TEXT DEFAULT '未分組',
           shift_name TEXT DEFAULT '',
+          remark TEXT DEFAULT '',
           last_updated TEXT DEFAULT '',
+          last_updated_by TEXT DEFAULT '',
           skills_json TEXT DEFAULT '{}',
           sort_order INTEGER DEFAULT 0,
           UNIQUE(wh_name, emp_id)
@@ -98,6 +100,12 @@ module.exports = function(db) {
       const updatedEmpCols = await dbAll(`PRAGMA table_info(staff_competency_employees)`);
       if (!updatedEmpCols.some(c => c.name === 'shift_name')) {
         await dbRun(`ALTER TABLE staff_competency_employees ADD COLUMN shift_name TEXT DEFAULT ''`);
+      }
+      if (!updatedEmpCols.some(c => c.name === 'remark')) {
+        await dbRun(`ALTER TABLE staff_competency_employees ADD COLUMN remark TEXT DEFAULT ''`);
+      }
+      if (!updatedEmpCols.some(c => c.name === 'last_updated_by')) {
+        await dbRun(`ALTER TABLE staff_competency_employees ADD COLUMN last_updated_by TEXT DEFAULT ''`);
       }
 
       await dbRun(`
@@ -174,7 +182,7 @@ module.exports = function(db) {
     });
 
     const empRows = await dbAll(
-      `SELECT wh_name, emp_id, emp_name, staff_group, shift_name, last_updated, skills_json
+      `SELECT wh_name, emp_id, emp_name, staff_group, shift_name, remark, last_updated, last_updated_by, skills_json
        FROM staff_competency_employees
        WHERE wh_name IN ('林口倉', '3PL一組')
        ORDER BY sort_order ASC, id ASC`
@@ -191,7 +199,9 @@ module.exports = function(db) {
         name: r.emp_name,
         staffGroup: grp,
         shiftName: r.shift_name || '',
+        remark: r.remark || '',
         lastUpdated: r.last_updated || '',
+        lastUpdatedBy: r.last_updated_by || '',
         skills: parsedSkills
       });
     });
@@ -271,9 +281,10 @@ module.exports = function(db) {
     }
   });
 
-  // 3. 批次即時勾選同步
+  // 3. 批次即時勾選同步（同步記錄最後更新帳號）
   router.post('/batch-toggle', async (req, res) => {
     const updates = req.body.updates;
+    const defaultUpdatedBy = String(req.body.updatedBy || '').trim();
     if (!Array.isArray(updates) || updates.length === 0) {
       return res.json({ success: true, updated: 0, version: currentVersion });
     }
@@ -291,12 +302,14 @@ module.exports = function(db) {
             whName: u.whName,
             empId: u.empId,
             lastUpdated: u.lastUpdated || '',
+            lastUpdatedBy: String(u.updatedBy || defaultUpdatedBy || '').trim(),
             changes: {}
           });
         }
         const entry = grouped.get(key);
         entry.changes[u.skillId] = u.val ? 1 : 0;
         if (u.lastUpdated) entry.lastUpdated = u.lastUpdated;
+        if (u.updatedBy) entry.lastUpdatedBy = String(u.updatedBy).trim();
       });
 
       const entries = Array.from(grouped.values());
@@ -319,8 +332,10 @@ module.exports = function(db) {
               else delete sk[sid];
             });
             await dbRun(
-              `UPDATE staff_competency_employees SET skills_json = ?, last_updated = ? WHERE wh_name = ? AND emp_id = ?`,
-              [JSON.stringify(sk), item.lastUpdated, item.whName, item.empId]
+              `UPDATE staff_competency_employees
+               SET skills_json = ?, last_updated = ?, last_updated_by = COALESCE(NULLIF(?, ''), last_updated_by)
+               WHERE wh_name = ? AND emp_id = ?`,
+              [JSON.stringify(sk), item.lastUpdated, item.lastUpdatedBy, item.whName, item.empId]
             );
           }
         }
@@ -337,7 +352,33 @@ module.exports = function(db) {
     }
   });
 
-  // 4. 新增或編輯單一員工資料
+  // 3.5 快速更新單一員工狀態備註（例：留職停薪、育嬰假、支援中）
+  router.post('/employee/remark', async (req, res) => {
+    const { warehouse, empId, remark = '', lastUpdated = '', updatedBy = '' } = req.body;
+    if (!warehouse || !empId) {
+      return res.status(400).json({ success: false, message: '缺少倉別或員編參數' });
+    }
+    try {
+      await ensureTables();
+      await ensureDailyAutoSnapshot();
+      const cleanRemark = String(remark || '').trim();
+      const cleanUpdater = String(updatedBy || '').trim();
+      await dbRun(
+        `UPDATE staff_competency_employees
+         SET remark = ?,
+             last_updated = COALESCE(NULLIF(?, ''), last_updated),
+             last_updated_by = COALESCE(NULLIF(?, ''), last_updated_by)
+         WHERE wh_name = ? AND emp_id = ?`,
+        [cleanRemark, lastUpdated, cleanUpdater, warehouse, empId]
+      );
+      bumpVersion();
+      res.json({ success: true, version: currentVersion });
+    } catch (err) {
+      res.status(500).json({ success: false, message: err.message });
+    }
+  });
+
+  // 4. 新增或編輯單一員工資料（含備註與最後更新帳號）
   router.post('/employee/save', async (req, res) => {
     const { originalWarehouse, originalEmpId, targetWarehouse, emp } = req.body;
     if (!targetWarehouse || !emp || !emp.id || !emp.name) {
@@ -355,13 +396,15 @@ module.exports = function(db) {
         }
 
         await dbRun(
-          `INSERT INTO staff_competency_employees (wh_name, emp_id, emp_name, staff_group, shift_name, last_updated, skills_json, sort_order)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 999)
+          `INSERT INTO staff_competency_employees (wh_name, emp_id, emp_name, staff_group, shift_name, remark, last_updated, last_updated_by, skills_json, sort_order)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 999)
            ON CONFLICT(wh_name, emp_id) DO UPDATE SET
              emp_name = excluded.emp_name,
              staff_group = excluded.staff_group,
              shift_name = excluded.shift_name,
+             remark = excluded.remark,
              last_updated = excluded.last_updated,
+             last_updated_by = COALESCE(NULLIF(excluded.last_updated_by, ''), staff_competency_employees.last_updated_by),
              skills_json = excluded.skills_json`,
           [
             targetWarehouse,
@@ -369,7 +412,9 @@ module.exports = function(db) {
             String(emp.name).trim(),
             emp.staffGroup || '未分組',
             emp.shiftName || '',
+            String(emp.remark || '').trim(),
             emp.lastUpdated || '',
+            String(emp.lastUpdatedBy || '').trim(),
             JSON.stringify(emp.skills || {})
           ]
         );
@@ -543,6 +588,7 @@ module.exports = function(db) {
   // 8. 模式 A：最高管理員「主檔匯入」
   router.post('/import-master', async (req, res) => {
     const payload = req.body.data;
+    const operatorBy = String(req.body.updatedBy || '').trim();
     if (!payload || typeof payload !== 'object') {
       return res.status(400).json({ success: false, message: '無效的主檔匯入資料' });
     }
@@ -580,17 +626,21 @@ module.exports = function(db) {
               const prev = prevMap.get(empId);
               const mergedSkills = { ...(prev?.skills || {}), ...(e.skills || {}) };
               const finalLastUpdated = e.lastUpdated || prev?.lastUpdated || '';
+              const finalLastUpdatedBy = e.lastUpdatedBy || prev?.lastUpdatedBy || (e.lastUpdated ? operatorBy : '');
+              const finalRemark = e.remark !== undefined && e.remark !== '' ? String(e.remark).trim() : (prev?.remark || '');
 
               await dbRun(
-                `INSERT INTO staff_competency_employees (wh_name, emp_id, emp_name, staff_group, shift_name, last_updated, skills_json, sort_order)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                `INSERT INTO staff_competency_employees (wh_name, emp_id, emp_name, staff_group, shift_name, remark, last_updated, last_updated_by, skills_json, sort_order)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 [
                   wh,
                   empId,
                   String(e.name || '').trim(),
                   e.staffGroup || prev?.staffGroup || '未分組',
                   e.shiftName || prev?.shiftName || '',
+                  finalRemark,
                   finalLastUpdated,
+                  finalLastUpdatedBy,
                   JSON.stringify(mergedSkills),
                   idx
                 ]
@@ -610,7 +660,7 @@ module.exports = function(db) {
         success: true,
         version: currentVersion,
         data: latestData,
-        message: '🎉 主檔匯入完成！人員名冊與技能結構已同步，既有打勾紀錄已完整保留。'
+        message: '🎉 主檔匯入完成！人員名冊與技能結構已同步，既有打勾與備註紀錄已完整保留。'
       });
     } catch (err) {
       res.status(500).json({ success: false, message: '主檔寫入資料庫失敗：' + err.message });
@@ -619,7 +669,8 @@ module.exports = function(db) {
 
   // 9. 模式 B：現場幹部「各組局部合併匯入」
   router.post('/import-group-merge', async (req, res) => {
-    const { warehouse = '林口倉', groupsData } = req.body;
+    const { warehouse = '林口倉', groupsData, updatedBy = '' } = req.body;
+    const operatorBy = String(updatedBy || '').trim();
     if (!Array.isArray(groupsData) || groupsData.length === 0) {
       return res.status(400).json({ success: false, message: '無效的各組匯入資料' });
     }
@@ -652,14 +703,20 @@ module.exports = function(db) {
               name: incoming.name,
               staffGroup: incoming.staffGroup || targetGroup,
               shiftName: incoming.shiftName || '',
+              remark: incoming.remark || '',
               lastUpdated: incoming.lastUpdated || '',
+              lastUpdatedBy: incoming.lastUpdated ? operatorBy : '',
               skills: {}
             };
             empMap.set(empId, targetEmp);
           } else {
             if (incoming.name) targetEmp.name = incoming.name;
             if (incoming.shiftName) targetEmp.shiftName = incoming.shiftName;
-            if (incoming.lastUpdated) targetEmp.lastUpdated = incoming.lastUpdated;
+            if (incoming.remark !== undefined && incoming.remark !== '') targetEmp.remark = incoming.remark;
+            if (incoming.lastUpdated) {
+              targetEmp.lastUpdated = incoming.lastUpdated;
+              if (operatorBy) targetEmp.lastUpdatedBy = operatorBy;
+            }
           }
 
           groupSkillIds.forEach(sid => {
@@ -676,13 +733,15 @@ module.exports = function(db) {
       try {
         for (const e of empMap.values()) {
           await dbRun(
-            `INSERT INTO staff_competency_employees (wh_name, emp_id, emp_name, staff_group, shift_name, last_updated, skills_json, sort_order)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 999)
+            `INSERT INTO staff_competency_employees (wh_name, emp_id, emp_name, staff_group, shift_name, remark, last_updated, last_updated_by, skills_json, sort_order)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 999)
              ON CONFLICT(wh_name, emp_id) DO UPDATE SET
                emp_name = excluded.emp_name,
                staff_group = excluded.staff_group,
                shift_name = excluded.shift_name,
+               remark = excluded.remark,
                last_updated = excluded.last_updated,
+               last_updated_by = COALESCE(NULLIF(excluded.last_updated_by, ''), staff_competency_employees.last_updated_by),
                skills_json = excluded.skills_json`,
             [
               warehouse,
@@ -690,7 +749,9 @@ module.exports = function(db) {
               e.name,
               e.staffGroup || '未分組',
               e.shiftName || '',
+              e.remark || '',
               e.lastUpdated || '',
+              e.lastUpdatedBy || '',
               JSON.stringify(e.skills || {})
             ]
           );
@@ -810,7 +871,8 @@ module.exports = function(db) {
 
   // 13. 從歷史快照還原
   router.post('/snapshots/restore', async (req, res) => {
-    const { snapshotId, warehouse, empId = '', staffGroup = '', allowedGroups = [] } = req.body;
+    const { snapshotId, warehouse, empId = '', staffGroup = '', allowedGroups = [], updatedBy = '' } = req.body;
+    const operatorBy = String(updatedBy || '').trim();
     if (!snapshotId || !warehouse) {
       return res.status(400).json({ success: false, message: '缺少快照 ID 或倉別參數' });
     }
@@ -843,13 +905,15 @@ module.exports = function(db) {
       try {
         for (const e of targets) {
           await dbRun(
-            `INSERT INTO staff_competency_employees (wh_name, emp_id, emp_name, staff_group, shift_name, last_updated, skills_json, sort_order)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 999)
+            `INSERT INTO staff_competency_employees (wh_name, emp_id, emp_name, staff_group, shift_name, remark, last_updated, last_updated_by, skills_json, sort_order)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 999)
              ON CONFLICT(wh_name, emp_id) DO UPDATE SET
                emp_name = excluded.emp_name,
                staff_group = excluded.staff_group,
                shift_name = excluded.shift_name,
+               remark = excluded.remark,
                last_updated = excluded.last_updated,
+               last_updated_by = COALESCE(NULLIF(excluded.last_updated_by, ''), staff_competency_employees.last_updated_by),
                skills_json = excluded.skills_json`,
             [
               warehouse,
@@ -857,7 +921,9 @@ module.exports = function(db) {
               e.name,
               e.staffGroup || '未分組',
               e.shiftName || '',
+              e.remark || '',
               e.lastUpdated || '',
+              operatorBy || e.lastUpdatedBy || '',
               JSON.stringify(e.skills || {})
             ]
           );
