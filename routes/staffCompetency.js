@@ -1069,6 +1069,7 @@ module.exports = function(db) {
   });
 
   // 14. 🤖 AI 各組各班人力戰力值與風險分析報表
+  //     掌握度 % 計算方式：幹部與現場人員採相同分母（該組全部項目），現場人員因未具幹部能力，% 數自然較低以區分戰力層級
   router.post('/ai-workforce-report', async (req, res) => {
     const { warehouse = '林口倉', targetGroup = 'all' } = req.body;
     try {
@@ -1123,8 +1124,10 @@ module.exports = function(db) {
         const headcount = bucket.emps.length;
         const leaveEmps = bucket.emps.filter(e => isLeaveRemark(e.remark));
         const activeEmps = bucket.emps.filter(e => !isLeaveRemark(e.remark));
-        const cadreCount = activeEmps.filter(e => (e.jobTitle || '') === '幹部').length;
-        const fieldStaffCount = activeEmps.length - cadreCount;
+        const activeCadres = activeEmps.filter(e => (e.jobTitle || '現場人員') === '幹部');
+        const activeFieldStaff = activeEmps.filter(e => (e.jobTitle || '現場人員') !== '幹部');
+        const cadreCount = activeCadres.length;
+        const fieldStaffCount = activeFieldStaff.length;
         const supportCount = activeEmps.filter(e => isSupportRemark(e.remark)).length;
         const traineeCount = activeEmps.filter(e => isTraineeRemark(e.remark)).length;
 
@@ -1136,10 +1139,12 @@ module.exports = function(db) {
 
         activeEmps.forEach(e => {
           const sk = e.skills || {};
+          // 幹部與現場人員採相同分母（該組全部能力項目），現場人員因未學幹部項目 % 數自然較低
           const grpDone = grpSkills.filter(s => sk[s.id] === 1).length;
           const pct = grpSkills.length > 0 ? (grpDone / grpSkills.length) * 100 : 0;
           activeMasterySum += pct;
 
+          // 戰力值計算：現場技能 1.0 分 + 異動單技能 1.3 分 + 幹部技能 1.5 分
           const fDone = fieldSkills.filter(s => sk[s.id] === 1).length;
           const spDone = specialSkills.filter(s => sk[s.id] === 1).length;
           const caDone = cadreSkills.filter(s => sk[s.id] === 1).length;
@@ -1149,34 +1154,67 @@ module.exports = function(db) {
         const avgActiveMasteryPct = effectiveCount > 0 ? Math.round(activeMasterySum / effectiveCount) : 0;
         const roundedPower = Number(slotPowerIndex.toFixed(1));
 
+        // 掃描該組各技能在「對應職務有效人員」中的覆蓋人數，找出 0 人或 1 人斷層
         const zeroSkills = [];
         const singleSkills = [];
-        grpSkills.forEach(s => {
+
+        fieldSkills.forEach(s => {
           const capableCnt = activeEmps.filter(e => e.skills && e.skills[s.id] === 1).length;
-          if (capableCnt === 0) zeroSkills.push(s.name);
-          else if (capableCnt === 1) singleSkills.push(s.name);
+          if (capableCnt === 0) zeroSkills.push(`[現場]${s.name}`);
+          else if (capableCnt === 1) singleSkills.push(`[現場]${s.name}`);
+        });
+
+        if (cadreSkills.length > 0) {
+          if (cadreCount === 0 && effectiveCount > 0) {
+            zeroSkills.push(`【無在職幹部配置】`);
+          } else if (cadreCount > 0) {
+            cadreSkills.forEach(s => {
+              const capableCadreCnt = activeCadres.filter(e => e.skills && e.skills[s.id] === 1).length;
+              if (capableCadreCnt === 0) zeroSkills.push(`[幹部]${s.name}`);
+              else if (capableCadreCnt === 1) singleSkills.push(`[幹部]${s.name}`);
+            });
+          }
+        }
+
+        specialSkills.forEach(s => {
+          const capableCnt = activeEmps.filter(e => e.skills && e.skills[s.id] === 1).length;
+          if (capableCnt === 0) zeroSkills.push(`[異動]${s.name}`);
+          else if (capableCnt === 1) singleSkills.push(`[異動]${s.name}`);
         });
 
         const crossTrainCandidates = activeEmps
           .filter(e => !isTraineeRemark(e.remark) && grpSkills.length > 0)
           .map(e => {
+            const isCadre = (e.jobTitle || '現場人員') === '幹部';
             const done = grpSkills.filter(s => e.skills && e.skills[s.id] === 1).length;
             const pct = Math.round((done / grpSkills.length) * 100);
-            const missingPriority = [...zeroSkills, ...singleSkills].filter(sName => {
-              const targetSkillObj = grpSkills.find(gs => gs.name === sName);
-              return targetSkillObj && !(e.skills && e.skills[targetSkillObj.id] === 1);
-            });
-            return { id: e.id, name: e.name, jobTitle: e.jobTitle || '現場人員', pct, missingPriority: missingPriority.slice(0, 3) };
+
+            const targetPool = isCadre ? [...fieldSkills, ...cadreSkills] : fieldSkills;
+            const missingPriority = targetPool
+              .filter(s => !(e.skills && e.skills[s.id] === 1))
+              .filter(s => {
+                const tagName = s.type === 'cadre' ? `[幹部]${s.name}` : `[現場]${s.name}`;
+                return zeroSkills.includes(tagName) || singleSkills.includes(tagName);
+              })
+              .map(s => s.type === 'cadre' ? `[幹部]${s.name}` : s.name);
+
+            return {
+              id: e.id,
+              name: e.name,
+              jobTitle: e.jobTitle || '現場人員',
+              pct,
+              missingPriority: missingPriority.slice(0, 3)
+            };
           })
-          .filter(x => x.pct >= 15 && x.pct <= 80 && x.missingPriority.length > 0)
+          .filter(x => x.pct >= 10 && x.pct <= 85 && x.missingPriority.length > 0)
           .sort((a, b) => b.pct - a.pct)
           .slice(0, 2);
 
         let riskLevel = '穩健';
-        if (effectiveCount === 0 || avgActiveMasteryPct < 25 || zeroSkills.length >= 3) {
+        if (effectiveCount === 0 || avgActiveMasteryPct < 20 || zeroSkills.length >= 3) {
           riskLevel = '高風險';
           highRiskSlotsCount++;
-        } else if (singleSkills.length >= 2 || avgActiveMasteryPct < 50 || leaveCount > 0 || (effectiveCount > 0 && cadreCount === 0)) {
+        } else if (singleSkills.length >= 2 || avgActiveMasteryPct < 45 || leaveCount > 0 || (effectiveCount > 0 && cadreCount === 0 && cadreSkills.length > 0)) {
           riskLevel = '中風險';
         }
 
@@ -1221,7 +1259,7 @@ module.exports = function(db) {
         留停請假: b.leaveCount,
         留停明細: b.leaveNames,
         實際有效人力: b.effectiveCount,
-        有效平均掌握度: `${b.avgActiveMasteryPct}%`,
+        該組平均掌握度: `${b.avgActiveMasteryPct}%`,
         戰力值: b.powerIndex,
         風險等級: b.riskLevel,
         無人會做技能: b.zeroSkills.slice(0, 6),
@@ -1234,16 +1272,16 @@ module.exports = function(db) {
       const apiKey = await getGeminiApiKey();
 
       if (apiKey && breakdown.length > 0) {
-        const prompt = `你是一位資深的電商物流中心（PChome 林口倉/3PL）現場人資與作業排班顧問。請根據以下【${warehouse}】各組各班的人員職務（幹部/現場人員）、能力與狀態備註統計數據，產出一份專業、具體、可直接用於主管會議的「人力值與排班風險分析報表」（使用繁體中文，條列清晰，避免空泛廢話）：
+        const prompt = `你是一位資深的電商物流中心（PChome 林口倉/3PL）現場人資與作業排班顧問。請根據以下【${warehouse}】各組各班的人員職務（幹部與現場人員的組掌握度皆以該組全部項目為分母，因此現場人員 % 數較低屬正常現象，可藉此評估儲備幹部潛力）、能力與狀態備註統計數據，產出一份專業、具體、可直接用於主管會議的「人力值與排班風險分析報表」（使用繁體中文，條列清晰，避免空泛廢話）：
 
 分析數據：
 ${JSON.stringify(compactSummary, null, 2)}
 
 請依照以下四個標題輸出（使用純文字與項目符號，方便主管直接複製貼上）：
 1. 【整體戰力與有效人力總評】
-2. 【高風險班別與單點技能斷層預警】（點名具體組別、班別、幹部配置與缺口技能）
+2. 【高風險班別與單點技能斷層預警】（區分現場技能缺口與幹部職能缺口，點名具體組別與班別）
 3. 【留職停薪／請假折損與跨班支援調度建議】
-4. 【本週優先交叉訓練（多能工）培育名單】`;
+4. 【本週優先交叉訓練（多能工）培育名單】（現場人員優先補齊現場缺口、高掌握度現場人員可列為儲備幹部培訓）`;
 
         try {
           aiNarrative = await callGeminiTextApi(apiKey, prompt);
@@ -1258,7 +1296,7 @@ ${JSON.stringify(compactSummary, null, 2)}
         const leaveSlots = breakdown.filter(b => b.leaveCount > 0);
         const lines = [];
         lines.push(`1. 【整體戰力與有效人力總評】`);
-        lines.push(`• 【${warehouse}】目前編制共 ${totalHeadcount} 人，扣除留停/長假 ${totalLeaveCount} 人後，實際可排班有效人力為 ${totalEffectiveCount} 人，有效人力平均組掌握度為 ${overallActiveMasteryPct}%，總戰力指數 ${totalPowerScoreSum.toFixed(1)} 分。`);
+        lines.push(`• 【${warehouse}】目前編制共 ${totalHeadcount} 人，扣除留停/長假 ${totalLeaveCount} 人後，實際可排班有效人力為 ${totalEffectiveCount} 人；該組有效平均掌握度為 ${overallActiveMasteryPct}%，總戰力指數 ${totalPowerScoreSum.toFixed(1)} 分。`);
         lines.push(``);
         lines.push(`2. 【高風險班別與單點技能斷層預警】`);
         if (highRisks.length === 0) {
@@ -1267,7 +1305,7 @@ ${JSON.stringify(compactSummary, null, 2)}
           highRisks.slice(0, 6).forEach(hr => {
             const gapInfo = hr.zeroSkills.length > 0
               ? `無人會做：[${hr.zeroSkills.slice(0, 4).join('、')}]`
-              : (hr.singleSkills.length > 0 ? `僅1人會做：[${hr.singleSkills.slice(0, 4).join('、')}]` : `有效掌握度僅 ${hr.avgActiveMasteryPct}%`);
+              : (hr.singleSkills.length > 0 ? `僅1人會做：[${hr.singleSkills.slice(0, 4).join('、')}]` : `該組平均掌握度僅 ${hr.avgActiveMasteryPct}%`);
             lines.push(`• ⚠️ ${hr.staffGroup}（${hr.shiftName}）：有效人力 ${hr.effectiveCount} 人（幹部 ${hr.cadreCount} / 現場 ${hr.fieldStaffCount}），${gapInfo}，請假時極易造成作業瓶頸。`);
           });
         }
@@ -1287,7 +1325,7 @@ ${JSON.stringify(compactSummary, null, 2)}
           lines.push(`• 建議各組幹部針對「僅 1 人會做」的作業項目，指定 1~2 名日班或夜班資深人員進行跟班訓練。`);
         } else {
           allCands.slice(0, 6).forEach(c => {
-            lines.push(`• ${c.group}（${c.shift}）${c.name}[${c.jobTitle}]（目前掌握度 ${c.pct}%）：建議優先補訓「${c.missingPriority.join('、')}」，消除單點斷層風險。`);
+            lines.push(`• ${c.group}（${c.shift}）${c.name}[${c.jobTitle}]（該組掌握度 ${c.pct}%）：建議優先補訓「${c.missingPriority.join('、')}」，消除單點斷層風險。`);
           });
         }
         aiNarrative = lines.join('\n');

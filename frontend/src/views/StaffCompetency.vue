@@ -52,7 +52,7 @@
             <span class="k-lbl">能力項數</span>
             <span class="k-val text-purple">{{ currentSkills.length }} 項</span>
           </div>
-          <div class="kpi-chip" :title="`目前篩選名單 (${filteredRows.length} 人) 各自所屬組別項目的平均完成率`">
+          <div class="kpi-chip" :title="`目前篩選名單 (${filteredRows.length} 人) 依職務標準（幹部算現場+幹部、現場人員僅算現場）之平均完成率`">
             <span class="k-lbl">該組平均掌握度</span>
             <span class="k-val text-cyan">{{ filteredGroupMasteryPct }}%</span>
           </div>
@@ -279,7 +279,7 @@
               <th rowspan="2" class="sticky-col-3 th-base">員編</th>
               <th rowspan="2" class="sticky-col-4 th-base">姓名</th>
               <th rowspan="2" class="sticky-col-5 th-base">職務</th>
-              <th rowspan="2" class="sticky-col-6 th-base" title="僅計算該員所屬組別工作項目的完成比例">該組進度</th>
+              <th rowspan="2" class="sticky-col-6 th-base" title="幹部：該組現場＋該組幹部能力完成率；現場人員：該組現場能力完成率">該組進度</th>
               <th rowspan="2" class="sticky-col-7 th-base" title="計算全倉所有工作項目的完成比例">全能進度</th>
               <th
                 v-for="(seg, idx) in mergedHeaderSegments"
@@ -355,7 +355,12 @@
                   {{ row.emp.jobTitle || '現場人員' }}
                 </span>
               </td>
-              <td class="sticky-col-6">
+              <td
+                class="sticky-col-6"
+                :title="(row.emp.jobTitle || '現場人員') === '幹部'
+                  ? `幹部標準（現場＋幹部能力）：${row.roleGrpDone} / ${row.roleGrpTotal} 項`
+                  : `現場人員標準（僅現場能力）：${row.roleGrpDone} / ${row.roleGrpTotal} 項`"
+              >
                 <div class="pct-box">
                   <div class="pct-track">
                     <div
@@ -835,7 +840,7 @@
               <div class="ai-kpi-val text-green">{{ aiReportData.summary.totalEffectiveCount }} 人</div>
             </div>
             <div class="ai-kpi-card">
-              <div class="ai-kpi-lbl">有效人力組平均掌握度</div>
+              <div class="ai-kpi-lbl">依職務有效組平均掌握度</div>
               <div class="ai-kpi-val text-cyan">{{ aiReportData.summary.overallActiveMasteryPct }}%</div>
             </div>
             <div class="ai-kpi-card">
@@ -862,7 +867,7 @@
                       <th>幹部/現場</th>
                       <th>留停/假</th>
                       <th>有效人力</th>
-                      <th>有效掌握度</th>
+                      <th>職務掌握度</th>
                       <th>人力戰力值</th>
                       <th>風險等級</th>
                       <th>單點斷層 / 無人會做技能預警</th>
@@ -1154,6 +1159,18 @@ export default {
       });
       return map;
     },
+    // 依組別拆出「現場人員能力數」與「幹部能力數」
+    skillGroupRoleTotals() {
+      const map = {};
+      this.currentSkills.forEach(s => {
+        if (!map[s.group]) map[s.group] = { field: 0, cadre: 0, special: 0, total: 0 };
+        map[s.group].total++;
+        if (s.type === 'field') map[s.group].field++;
+        else if (s.type === 'cadre') map[s.group].cadre++;
+        else if (s.type === 'special') map[s.group].special++;
+      });
+      return map;
+    },
     staffGroupCounts() {
       const map = {};
       this.currentEmployees.forEach(e => {
@@ -1223,12 +1240,25 @@ export default {
         const totalScore = f + sp + ca;
         const pct = totalSkillCnt > 0 ? Math.round((totalScore / totalSkillCnt) * 100) : 0;
 
+        // 幹部與現場人員採相同分母（該組全部能力項目），現場人員因未具幹部能力，% 數自然較低
         const grpTotal = grpCntMap[emp.staffGroup] || 0;
         const grpDone = emp._grpDone || 0;
         const groupPct = grpTotal > 0 ? Math.round((grpDone / grpTotal) * 100) : 0;
         const canEdit = !this.viewingSnapshotId && this.canEditEmployeeRecord(emp);
 
-        return { emp, fieldScore: f, specialScore: sp, cadreScore: ca, totalScore, pct, groupPct, rank: 1, canEdit };
+        return {
+          emp,
+          fieldScore: f,
+          specialScore: sp,
+          cadreScore: ca,
+          totalScore,
+          pct,
+          groupPct,
+          roleGrpDone: grpDone,
+          roleGrpTotal: grpTotal,
+          rank: 1,
+          canEdit
+        };
       });
 
       const sortedScores = [...rows].map(r => r.totalScore).sort((a, b) => b - a);
@@ -1478,7 +1508,7 @@ export default {
 
         const employees = (block.employees || []).map(emp => {
           const empSkills = { ...(emp.skills || {}) };
-          let f = 0, sp = 0, ca = 0, grpDone = 0;
+          let f = 0, sp = 0, ca = 0, grpDone = 0, grpFieldDone = 0, grpCadreDone = 0;
           for (const sid in empSkills) {
             if (empSkills[sid] === 1) {
               const meta = skillMetaMap.get(sid);
@@ -1486,7 +1516,11 @@ export default {
                 if (meta.type === 'field') f++;
                 else if (meta.type === 'special') sp++;
                 else if (meta.type === 'cadre') ca++;
-                if (meta.group === emp.staffGroup) grpDone++;
+                if (meta.group === emp.staffGroup) {
+                  grpDone++;
+                  if (meta.type === 'field') grpFieldDone++;
+                  else if (meta.type === 'cadre') grpCadreDone++;
+                }
               }
             }
           }
@@ -1500,7 +1534,9 @@ export default {
             _f: f,
             _sp: sp,
             _ca: ca,
-            _grpDone: grpDone
+            _grpDone: grpDone,
+            _grpFieldDone: grpFieldDone,
+            _grpCadreDone: grpCadreDone
           };
         });
 
@@ -2001,6 +2037,8 @@ export default {
 
       if (skill.group === emp.staffGroup) {
         emp._grpDone = Math.max(0, (emp._grpDone || 0) + delta);
+        if (skill.type === 'field') emp._grpFieldDone = Math.max(0, (emp._grpFieldDone || 0) + delta);
+        else if (skill.type === 'cadre') emp._grpCadreDone = Math.max(0, (emp._grpCadreDone || 0) + delta);
       }
 
       emp.lastUpdated = nowStr;
@@ -2033,14 +2071,22 @@ export default {
           if (s.type === 'field') emp._f = (emp._f || 0) + 1;
           else if (s.type === 'special') emp._sp = (emp._sp || 0) + 1;
           else if (s.type === 'cadre') emp._ca = (emp._ca || 0) + 1;
-          if (s.group === emp.staffGroup) emp._grpDone = (emp._grpDone || 0) + 1;
+          if (s.group === emp.staffGroup) {
+            emp._grpDone = (emp._grpDone || 0) + 1;
+            if (s.type === 'field') emp._grpFieldDone = (emp._grpFieldDone || 0) + 1;
+            else if (s.type === 'cadre') emp._grpCadreDone = (emp._grpCadreDone || 0) + 1;
+          }
           this.queueUpdate(this.currentWarehouse, emp.id, s.id, 1, nowStr, updater);
         } else if (targetVal === 0 && wasChecked) {
           delete emp.skills[s.id];
           if (s.type === 'field') emp._f = Math.max(0, (emp._f || 0) - 1);
           else if (s.type === 'special') emp._sp = Math.max(0, (emp._sp || 0) - 1);
           else if (s.type === 'cadre') emp._ca = Math.max(0, (emp._ca || 0) - 1);
-          if (s.group === emp.staffGroup) emp._grpDone = Math.max(0, (emp._grpDone || 0) - 1);
+          if (s.group === emp.staffGroup) {
+            emp._grpDone = Math.max(0, (emp._grpDone || 0) - 1);
+            if (s.type === 'field') emp._grpFieldDone = Math.max(0, (emp._grpFieldDone || 0) - 1);
+            else if (s.type === 'cadre') emp._grpCadreDone = Math.max(0, (emp._grpCadreDone || 0) - 1);
+          }
           this.queueUpdate(this.currentWarehouse, emp.id, s.id, 0, nowStr, updater);
         }
       });
@@ -2708,7 +2754,7 @@ export default {
       if (!this.aiReportData) return;
       const wb = XLSX.utils.book_new();
       const rows = [
-        ['組別', '班別', '編制人數', '在職幹部', '在職現場人員', '留停/請假人數', '留停/請假明細', '實際有效人力', '有效人力組平均掌握度(%)', '人力戰力值', '風險等級', '無人會做技能', '僅1人會做單點斷層', '建議交叉訓練對象']
+        ['組別', '班別', '編制人數', '在職幹部', '在職現場人員', '留停/請假人數', '留停/請假明細', '實際有效人力', '依職務有效組平均掌握度(%)', '人力戰力值', '風險等級', '無人會做技能', '僅1人會做單點斷層', '建議交叉訓練對象']
       ];
       this.aiReportData.breakdown.forEach(r => {
         rows.push([
