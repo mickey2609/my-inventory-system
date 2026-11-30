@@ -113,7 +113,6 @@
       <div v-else class="second-action-row">
         <div class="action-btns-left">
           <el-button size="mini" type="warning" icon="el-icon-plus" @click="openAddEmployeeModal">新增人員</el-button>
-          <!-- 僅限系統管理員 (sys_admin) 可新增 / 修改 / 刪除能力項目 -->
           <el-button v-if="isStrictlySysAdmin" size="mini" type="info" plain icon="el-icon-setting" @click="openManageSkillsModal">管理項目</el-button>
           <el-button
             v-if="canImport"
@@ -169,7 +168,7 @@
           v-model="searchTerm"
           size="mini"
           placeholder="🔍 搜尋員編 / 姓名 / 備註..."
-          style="width: 170px;"
+          style="width: 165px;"
           clearable
           @input="changePage(1)"
         />
@@ -177,7 +176,7 @@
         <el-select
           v-model="staffGroupFilter"
           size="mini"
-          style="width: 155px;"
+          style="width: 150px;"
           @change="onStaffGroupChange"
         >
           <el-option :label="`全部人員組別 (${currentEmployees.length}人)`" value="all" />
@@ -189,7 +188,7 @@
           />
         </el-select>
 
-        <el-select v-model="shiftFilter" size="mini" style="width: 132px;" @change="changePage(1)">
+        <el-select v-model="shiftFilter" size="mini" style="width: 125px;" @change="changePage(1)">
           <el-option :label="`全部班別 (${totalFilteredInSelectedGroup}人)`" value="all" />
           <el-option
             v-for="(cnt, sh) in shiftCounts"
@@ -199,10 +198,16 @@
           />
         </el-select>
 
+        <el-select v-model="jobTitleFilter" size="mini" style="width: 112px;" @change="changePage(1)">
+          <el-option label="全部職務" value="all" />
+          <el-option label="現場人員" value="現場人員" />
+          <el-option label="幹部" value="幹部" />
+        </el-select>
+
         <el-select
           v-model="groupFilter"
           size="mini"
-          style="width: 170px;"
+          style="width: 165px;"
           placeholder="選擇能力項目"
           @change="onSkillGroupChange"
         >
@@ -218,7 +223,7 @@
         <el-select
           v-model="skillTypeFilter"
           size="mini"
-          style="width: 118px;"
+          style="width: 115px;"
           @change="resetFocus"
         >
           <el-option label="全部性質" value="all" />
@@ -227,13 +232,13 @@
           <el-option label="幹部能力" value="cadre" />
         </el-select>
 
-        <el-select v-model="updateStatusFilter" size="mini" style="width: 150px;" @change="changePage(1)">
+        <el-select v-model="updateStatusFilter" size="mini" style="width: 145px;" @change="changePage(1)">
           <el-option label="全部更新狀態" value="all" />
           <el-option label="逾 30 天未更新 / 未建檔" value="overdue" />
           <el-option label="30 天內已更新" value="fresh" />
         </el-select>
 
-        <el-select v-model="sortBy" size="mini" style="width: 122px;" @change="sortSnapshotVersion++; changePage(1)">
+        <el-select v-model="sortBy" size="mini" style="width: 120px;" @change="sortSnapshotVersion++; changePage(1)">
           <el-option label="預設順序" value="default" />
           <el-option label="總分高到低" value="rankAsc" />
           <el-option label="總分低到高" value="rankDesc" />
@@ -241,7 +246,7 @@
           <el-option label="員編順序" value="idAsc" />
         </el-select>
 
-        <el-select v-model="pageSize" size="mini" style="width: 102px;" @change="changePage(1)">
+        <el-select v-model="pageSize" size="mini" style="width: 100px;" @change="changePage(1)">
           <el-option label="每頁 50 筆" :value="50" />
           <el-option label="每頁 100 筆" :value="100" />
           <el-option label="每頁 200 筆" :value="200" />
@@ -273,8 +278,9 @@
               <th rowspan="2" class="sticky-col-2 th-base">班別</th>
               <th rowspan="2" class="sticky-col-3 th-base">員編</th>
               <th rowspan="2" class="sticky-col-4 th-base">姓名</th>
-              <th rowspan="2" class="sticky-col-5 th-base" title="僅計算該員所屬組別工作項目的完成比例">該組進度</th>
-              <th rowspan="2" class="sticky-col-6 th-base" title="計算全倉所有工作項目的完成比例">全能進度</th>
+              <th rowspan="2" class="sticky-col-5 th-base">職務</th>
+              <th rowspan="2" class="sticky-col-6 th-base" title="僅計算該員所屬組別工作項目的完成比例">該組進度</th>
+              <th rowspan="2" class="sticky-col-7 th-base" title="計算全倉所有工作項目的完成比例">全能進度</th>
               <th
                 v-for="(seg, idx) in mergedHeaderSegments"
                 :key="'seg_' + idx"
@@ -312,7 +318,7 @@
             @mouseover="onTbodyMouseOver"
           >
             <tr v-if="pagedRows.length === 0">
-              <td :colspan="visibleSkills.length + 14" class="empty-cell">
+              <td :colspan="visibleSkills.length + 15" class="empty-cell">
                 {{ currentEmployees.length === 0 ? '尚無人員資料，請點擊「匯入 Excel」上傳人員能力表！' : '找不到符合條件的人員資料' }}
               </td>
             </tr>
@@ -336,7 +342,20 @@
                 {{ row.emp.name }}
                 <span v-if="!row.canEdit" title="您無此組別/班別編輯權限（唯讀）" style="font-size: 10px;">🔒</span>
               </td>
-              <td class="sticky-col-5">
+              <td class="sticky-col-5" @mousedown.stop>
+                <span
+                  class="job-title-badge"
+                  :class="[
+                    (row.emp.jobTitle || '現場人員') === '幹部' ? 'job-cadre' : 'job-field',
+                    row.canEdit ? 'clickable-job' : ''
+                  ]"
+                  :title="row.canEdit ? '點擊快速切換「現場人員 / 幹部」' : (row.emp.jobTitle || '現場人員')"
+                  @click="row.canEdit && toggleQuickJobTitle(row.emp)"
+                >
+                  {{ row.emp.jobTitle || '現場人員' }}
+                </span>
+              </td>
+              <td class="sticky-col-6">
                 <div class="pct-box">
                   <div class="pct-track">
                     <div
@@ -348,7 +367,7 @@
                   <span class="pct-txt text-cyan">{{ row.groupPct }}%</span>
                 </div>
               </td>
-              <td class="sticky-col-6">
+              <td class="sticky-col-7">
                 <div class="pct-box">
                   <div class="pct-track">
                     <div
@@ -503,7 +522,7 @@
 
           <tfoot v-if="visibleSkills.length > 0">
             <tr>
-              <td colspan="6" class="sticky-col-1 tfoot-title">各項目會做人數 / 覆蓋率</td>
+              <td colspan="7" class="sticky-col-1 tfoot-title">各項目會做人數 / 覆蓋率</td>
               <td v-for="s in visibleSkills" :key="'foot_' + s.id" class="tfoot-cell">
                 <div :class="getSkillPct(s.id) === 0 ? 'text-red' : (getSkillPct(s.id) >= 80 ? 'text-green' : 'text-yellow')">
                   {{ skillCapableCounts[s.id] || 0 }}人
@@ -535,13 +554,13 @@
     <el-dialog
       v-model="showEmpModal"
       :title="editingOriginalEmp ? `編輯人員能力 - ${empForm.name} (${empForm.id})` : '新增人員與能力登記'"
-      width="780px"
+      width="820px"
       top="4vh"
       append-to-body
       custom-class="dark-dialog"
     >
       <div class="emp-modal-body">
-        <div class="emp-form-grid-5">
+        <div class="emp-form-grid-6">
           <div>
             <label class="f-lbl">所屬倉別 *</label>
             <el-select v-model="empForm.warehouse" size="mini" style="width: 100%;">
@@ -582,6 +601,13 @@
           <div>
             <label class="f-lbl">員工姓名 *</label>
             <el-input v-model="empForm.name" size="mini" placeholder="例如: 張紘瑋" />
+          </div>
+          <div>
+            <label class="f-lbl">職務 *</label>
+            <el-select v-model="empForm.jobTitle" size="mini" style="width: 100%;">
+              <el-option label="現場人員" value="現場人員" />
+              <el-option label="幹部" value="幹部" />
+            </el-select>
           </div>
         </div>
 
@@ -694,7 +720,7 @@
           <el-button size="mini" type="primary" @click="addNewSkill">➕ 新增</el-button>
         </div>
 
-        <!-- 修改能力項目橫幅（點選任一能力項目或 ✎ 時展開） -->
+        <!-- 修改能力項目橫幅 -->
         <div v-if="editingSkillTarget" class="edit-skill-panel">
           <div class="edit-skill-title">
             ✎ 正在修改能力項目：<strong>{{ editingSkillTarget.group }} - {{ editingSkillTarget.name }}</strong>
@@ -795,7 +821,6 @@
         </div>
 
         <template v-if="aiReportData">
-          <!-- 頂部 5 大人力 KPI -->
           <div class="ai-kpi-grid">
             <div class="ai-kpi-card">
               <div class="ai-kpi-lbl">編制總人數</div>
@@ -819,7 +844,6 @@
             </div>
           </div>
 
-          <!-- 左右雙欄：左側 AI 診斷報告、右側各組各班戰力矩陣表 -->
           <div class="ai-report-split">
             <div class="ai-narrative-panel">
               <div class="ai-panel-head">🧠 AI 顧問戰力診斷與排班調度建議</div>
@@ -835,6 +859,7 @@
                       <th>組別</th>
                       <th>班別</th>
                       <th>編制</th>
+                      <th>幹部/現場</th>
                       <th>留停/假</th>
                       <th>有效人力</th>
                       <th>有效掌握度</th>
@@ -848,6 +873,9 @@
                       <td class="font-bold text-blue">{{ row.staffGroup }}</td>
                       <td><span class="shift-badge">{{ row.shiftName }}</span></td>
                       <td>{{ row.headcount }}</td>
+                      <td style="font-size: 11px;">
+                        <span class="text-purple font-bold">{{ row.cadreCount || 0 }}</span> / <span class="text-green">{{ row.fieldStaffCount ?? row.effectiveCount }}</span>
+                      </td>
                       <td :class="row.leaveCount > 0 ? 'text-red font-bold' : 'text-dim'">{{ row.leaveCount }}</td>
                       <td class="text-green font-bold">{{ row.effectiveCount }}</td>
                       <td class="text-cyan font-bold">{{ row.avgActiveMasteryPct }}%</td>
@@ -889,7 +917,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
 
 const OVERDUE_DAYS_LIMIT = 30;
-const STICKY_LEFT_TOTAL_PX = 454;
+const STICKY_LEFT_TOTAL_PX = 530;
 const SKILL_TYPE_ORDER = { field: 1, special: 2, cadre: 3 };
 
 export default {
@@ -922,6 +950,7 @@ export default {
       searchTerm: '',
       staffGroupFilter: 'all',
       shiftFilter: 'all',
+      jobTitleFilter: 'all',
       updateStatusFilter: 'all',
       skillTypeFilter: 'all',
       groupFilter: 'all',
@@ -950,6 +979,7 @@ export default {
         warehouse: '林口倉',
         staffGroup: '',
         shiftName: '',
+        jobTitle: '現場人員',
         id: '',
         name: '',
         remark: '',
@@ -990,7 +1020,6 @@ export default {
     } catch (e) {}
   },
   computed: {
-    // 嚴格系統管理員判斷（只有系統管理員可管理/修改/刪除能力項目）
     isStrictlySysAdmin() {
       return this.isSysAdmin || this.currentUserRole === 'sys_admin' || this.currentUsername === 'admin';
     },
@@ -1267,10 +1296,12 @@ export default {
         const okGrp = this.staffGroupFilter === 'all' || (item.emp.staffGroup || '未分組') === this.staffGroupFilter;
         const empShift = item.emp.shiftName || '未設定班別';
         const okShift = this.shiftFilter === 'all' || empShift === this.shiftFilter;
+        const empJob = item.emp.jobTitle || '現場人員';
+        const okJob = this.jobTitleFilter === 'all' || empJob === this.jobTitleFilter;
         let okUpd = true;
         if (this.updateStatusFilter === 'overdue') okUpd = this.isEmployeeOverdue(item.emp);
         else if (this.updateStatusFilter === 'fresh') okUpd = !this.isEmployeeOverdue(item.emp);
-        return okKw && okGrp && okShift && okUpd;
+        return okKw && okGrp && okShift && okJob && okUpd;
       });
 
       return [...list].sort((a, b) => {
@@ -1420,7 +1451,6 @@ export default {
       }
     },
 
-    // 正規化倉別資料，確保同一組別內「現場人員 (field)」永遠排在「異動單 (special)」與「幹部 (cadre)」左側
     normalizeWarehouseData(rawData) {
       const result = {};
       this.warehouses.forEach(wh => {
@@ -1463,6 +1493,7 @@ export default {
           return {
             ...emp,
             shiftName: emp.shiftName || '',
+            jobTitle: emp.jobTitle || '現場人員',
             remark: emp.remark || '',
             lastUpdatedBy: emp.lastUpdatedBy || '',
             skills: empSkills,
@@ -1532,6 +1563,38 @@ export default {
       const days = this.getDaysSince(lastUpdated);
       if (days === null || days >= OVERDUE_DAYS_LIMIT) return 'upd-danger';
       return 'upd-ok';
+    },
+    async toggleQuickJobTitle(emp) {
+      if (!this.canEditEmployeeRecord(emp)) return;
+      const currentTitle = emp.jobTitle || '現場人員';
+      const nextTitle = currentTitle === '幹部' ? '現場人員' : '幹部';
+      const nowStr = this.formatNow();
+      const updater = this.currentOperatorDisplay;
+
+      emp.jobTitle = nextTitle;
+      emp.lastUpdated = nowStr;
+      emp.lastUpdatedBy = updater;
+      this.renderTick++;
+
+      this.syncState = 'syncing';
+      this.syncStatusText = '⏳ 同步寫入中...';
+      try {
+        const res = await axios.post('/api/staff-competency/employee/job-title', {
+          warehouse: this.currentWarehouse,
+          empId: emp.id,
+          jobTitle: nextTitle,
+          lastUpdated: nowStr,
+          updatedBy: updater
+        });
+        if (res.data?.version) this._localVersion = res.data.version;
+        this.syncState = 'synced';
+        this.syncStatusText = '✅ 地端已同步';
+        ElMessage.success(`已將「${emp.name}」職務切換為：${nextTitle}`);
+      } catch (e) {
+        this.syncState = 'error';
+        this.syncStatusText = '⚠️ 同步失敗';
+        ElMessage.error('切換職務失敗：' + e.message);
+      }
     },
     getRemarkPillClass(remark) {
       const r = String(remark || '');
@@ -1615,6 +1678,7 @@ export default {
       this.groupFilter = 'all';
       this.staffGroupFilter = 'all';
       this.shiftFilter = 'all';
+      this.jobTitleFilter = 'all';
       this.sortSnapshotVersion++;
       this.changePage(1);
     },
@@ -2050,6 +2114,7 @@ export default {
         warehouse: this.currentWarehouse,
         staffGroup: initialGroup,
         shiftName: '日班',
+        jobTitle: '現場人員',
         id: '',
         name: '',
         remark: '',
@@ -2074,6 +2139,7 @@ export default {
         warehouse: this.currentWarehouse,
         staffGroup: emp.staffGroup || '',
         shiftName: emp.shiftName || '',
+        jobTitle: emp.jobTitle || '現場人員',
         id: emp.id,
         name: emp.name,
         remark: emp.remark || '',
@@ -2101,6 +2167,7 @@ export default {
       const cleanName = String(this.empForm.name || '').trim();
       const targetGrp = String(this.empForm.staffGroup || '').trim();
       const targetShift = String(this.empForm.shiftName || '').trim();
+      const targetJobTitle = String(this.empForm.jobTitle || '現場人員').trim() || '現場人員';
       if (!cleanId || !cleanName || !targetGrp) {
         return ElMessage.warning('請完整填寫組別、員工編號與姓名！');
       }
@@ -2120,6 +2187,7 @@ export default {
         name: cleanName,
         staffGroup: targetGrp,
         shiftName: targetShift,
+        jobTitle: targetJobTitle,
         remark: String(this.empForm.remark || '').trim(),
         lastUpdated: finalLastUpdated,
         lastUpdatedBy: finalLastUpdatedBy,
@@ -2300,6 +2368,7 @@ export default {
             let shiftColIdx = -1;
             let idColIdx = 1;
             let nameColIdx = 2;
+            let jobColIdx = -1;
 
             for (let r = 0; r < Math.min(rows.length, 5); r++) {
               const rowNorm = (rows[r] || []).map(x => String(x || '').replace(/\s+/g, ''));
@@ -2312,11 +2381,12 @@ export default {
                 const foundGrp = rowNorm.findIndex(x => x === '組別' || x === '所屬組別');
                 if (foundGrp !== -1) grpColIdx = foundGrp;
                 shiftColIdx = rowNorm.findIndex(x => x === '班別' || x === '班次');
+                jobColIdx = rowNorm.findIndex(x => x === '職務' || x === '職稱');
                 break;
               }
             }
 
-            const skillStartCol = nameColIdx + 1;
+            const skillStartCol = Math.max(nameColIdx, jobColIdx) + 1;
             const row1 = (rows[headerRowIdx] || []).map(x => String(x || '').replace(/\s+/g, ''));
             const skillNameRowIdx = headerRowIdx + 1;
 
@@ -2370,6 +2440,8 @@ export default {
               const rawGrp = String(row[grpColIdx] ?? '').trim();
               const staffGroup = (rawGrp && rawGrp !== '十二倉') ? rawGrp : '未分組';
               const shiftName = shiftColIdx !== -1 ? String(row[shiftColIdx] ?? '').trim() : '';
+              const rawJob = jobColIdx !== -1 ? String(row[jobColIdx] ?? '').trim() : '';
+              const jobTitle = rawJob || '現場人員';
               const skills = {};
               Object.entries(colToSkillId).forEach(([cStr, sid]) => {
                 const v = row[Number(cStr)];
@@ -2380,7 +2452,7 @@ export default {
               const remark = remarkCol !== -1 ? String(row[remarkCol] ?? '').trim() : '';
               const lastUpdated = updCol !== -1 ? String(row[updCol] ?? '').trim() : '';
               const lastUpdatedBy = updByCol !== -1 ? String(row[updByCol] ?? '').trim() : '';
-              newEmployees.push({ id: rawId, name: empName, staffGroup, shiftName, remark, lastUpdated, lastUpdatedBy, skills });
+              newEmployees.push({ id: rawId, name: empName, staffGroup, shiftName, jobTitle, remark, lastUpdated, lastUpdatedBy, skills });
             }
 
             if (parsedSkills.length > 0 || newEmployees.length > 0) {
@@ -2419,6 +2491,7 @@ export default {
           let shiftColIdx = 1;
           let idColIdx = 2;
           let nameColIdx = 3;
+          let jobColIdx = -1;
 
           for (let r = 0; r < Math.min(rows.length, 5); r++) {
             const rowNorm = (rows[r] || []).map(x => String(x || '').replace(/\s+/g, ''));
@@ -2431,11 +2504,12 @@ export default {
               const foundGrp = rowNorm.findIndex(x => x === '組別' || x === '所屬組別');
               if (foundGrp !== -1) grpColIdx = foundGrp;
               shiftColIdx = rowNorm.findIndex(x => x === '班別' || x === '班次');
+              jobColIdx = rowNorm.findIndex(x => x === '職務' || x === '職稱');
               break;
             }
           }
 
-          const skillStartCol = nameColIdx + 1;
+          const skillStartCol = Math.max(nameColIdx, jobColIdx) + 1;
           const groupName = String(rows[0]?.[skillStartCol] || cleanSheetGroup).trim();
           if (!this.canEditStaffGroup(groupName)) {
             deniedSheets.push(groupName);
@@ -2471,6 +2545,8 @@ export default {
 
             const staffGroup = String(row[grpColIdx] ?? '').trim() || groupName;
             const shiftName = shiftColIdx !== -1 ? String(row[shiftColIdx] ?? '').trim() : '';
+            const rawJob = jobColIdx !== -1 ? String(row[jobColIdx] ?? '').trim() : '';
+            const jobTitle = rawJob || '現場人員';
 
             if (!this.canEditShiftForGroup(staffGroup, shiftName)) {
               skippedOtherShiftCount++;
@@ -2494,6 +2570,7 @@ export default {
               name: empName,
               staffGroup,
               shiftName,
+              jobTitle,
               remark,
               lastUpdated: hasAnyChecked ? nowStr : '',
               skills
@@ -2542,9 +2619,9 @@ export default {
         const skills = whData.skills;
         const employees = whData.employees;
 
-        const row1 = ['基本資料', '', '', ''];
-        const row2 = ['組別', '班別', '員編', '姓名'];
-        const row3 = ['', '', '', ''];
+        const row1 = ['基本資料', '', '', '', ''];
+        const row2 = ['組別', '班別', '員編', '姓名', '職務'];
+        const row3 = ['', '', '', '', ''];
 
         skills.forEach(s => {
           row1.push(s.group);
@@ -2569,7 +2646,13 @@ export default {
 
         scored.forEach(item => {
           const rank = sortedTotals.indexOf(item.total) + 1;
-          const r = [item.emp.staffGroup || '', item.emp.shiftName || '', item.emp.id, item.emp.name];
+          const r = [
+            item.emp.staffGroup || '',
+            item.emp.shiftName || '',
+            item.emp.id,
+            item.emp.name,
+            item.emp.jobTitle || '現場人員'
+          ];
           skills.forEach(s => r.push(item.emp.skills && item.emp.skills[s.id] === 1 ? 1 : ''));
           r.push(
             item.f,
@@ -2625,13 +2708,15 @@ export default {
       if (!this.aiReportData) return;
       const wb = XLSX.utils.book_new();
       const rows = [
-        ['組別', '班別', '編制人數', '留停/請假人數', '留停/請假明細', '實際有效人力', '有效人力組平均掌握度(%)', '人力戰力值', '風險等級', '無人會做技能', '僅1人會做單點斷層', '建議交叉訓練對象']
+        ['組別', '班別', '編制人數', '在職幹部', '在職現場人員', '留停/請假人數', '留停/請假明細', '實際有效人力', '有效人力組平均掌握度(%)', '人力戰力值', '風險等級', '無人會做技能', '僅1人會做單點斷層', '建議交叉訓練對象']
       ];
       this.aiReportData.breakdown.forEach(r => {
         rows.push([
           r.staffGroup,
           r.shiftName,
           r.headcount,
+          r.cadreCount || 0,
+          r.fieldStaffCount ?? r.effectiveCount,
           r.leaveCount,
           (r.leaveNames || []).join('、'),
           r.effectiveCount,
@@ -2640,7 +2725,7 @@ export default {
           r.riskLevel,
           (r.zeroSkills || []).join('、'),
           (r.singleSkills || []).join('、'),
-          (r.crossTrainCandidates || []).map(c => `${c.name}(${c.pct}%):補學[${c.missingPriority.join('/')}]`).join('；')
+          (r.crossTrainCandidates || []).map(c => `${c.name}[${c.jobTitle || '現場人員'}](${c.pct}%):補學[${c.missingPriority.join('/')}]`).join('；')
         ]);
       });
       const wsTable = XLSX.utils.aoa_to_sheet(rows);
@@ -2907,13 +2992,14 @@ thead tr:nth-child(2) th { top: 28px; height: 48px; }
 .sticky-col-2 { position: sticky; left: 74px; z-index: 15; width: 64px; min-width: 64px; max-width: 64px; }
 .sticky-col-3 { position: sticky; left: 138px; z-index: 15; width: 72px; min-width: 72px; max-width: 72px; }
 .sticky-col-4 { position: sticky; left: 210px; z-index: 15; width: 76px; min-width: 76px; max-width: 76px; }
-.sticky-col-5 { position: sticky; left: 286px; z-index: 15; width: 84px; min-width: 84px; max-width: 84px; }
-.sticky-col-6 {
-  position: sticky; left: 370px; z-index: 15; width: 84px; min-width: 84px; max-width: 84px;
+.sticky-col-5 { position: sticky; left: 286px; z-index: 15; width: 76px; min-width: 76px; max-width: 76px; }
+.sticky-col-6 { position: sticky; left: 362px; z-index: 15; width: 84px; min-width: 84px; max-width: 84px; }
+.sticky-col-7 {
+  position: sticky; left: 446px; z-index: 15; width: 84px; min-width: 84px; max-width: 84px;
   border-right: 2px solid #64748b !important;
 }
 thead .sticky-col-1, thead .sticky-col-2, thead .sticky-col-3,
-thead .sticky-col-4, thead .sticky-col-5, thead .sticky-col-6 {
+thead .sticky-col-4, thead .sticky-col-5, thead .sticky-col-6, thead .sticky-col-7 {
   z-index: 30;
   background: #0f172a !important;
 }
@@ -2937,6 +3023,33 @@ tbody tr:hover td { background: #1e293b !important; }
   border-radius: 4px;
   font-size: 11px;
   font-weight: bold;
+}
+
+.job-title-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: bold;
+  white-space: nowrap;
+}
+.job-field {
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.4);
+}
+.job-cadre {
+  background: rgba(168, 85, 247, 0.22);
+  color: #d8b4fe;
+  border: 1px solid rgba(168, 85, 247, 0.48);
+}
+.clickable-job {
+  cursor: pointer;
+  transition: transform 0.1s, filter 0.1s;
+}
+.clickable-job:hover {
+  transform: scale(1.05);
+  filter: brightness(1.18);
 }
 
 .pct-box { display: flex; align-items: center; justify-content: center; gap: 4px; padding: 0 3px; }
@@ -2989,7 +3102,6 @@ tbody tr:hover td { background: #1e293b !important; }
 .rank-2 { background: #cbd5e1; color: #0f172a; }
 .rank-3 { background: #d97706; color: #ffffff; }
 
-/* 狀態備註欄樣式 */
 .remark-cell {
   padding: 4px 6px;
   max-width: 140px;
@@ -3151,7 +3263,7 @@ tfoot .sticky-col-1 { z-index: 25; border-right: 2px solid #64748b !important; }
 .page-indicator { color: #f8fafc; font-weight: bold; padding: 0 6px; }
 
 .emp-modal-body, .skills-modal-body { display: flex; flex-direction: column; gap: 10px; }
-.emp-form-grid-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+.emp-form-grid-6 { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
 .emp-remark-edit-row {
   display: flex;
   align-items: center;

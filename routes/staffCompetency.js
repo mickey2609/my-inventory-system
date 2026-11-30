@@ -58,7 +58,6 @@ module.exports = function(db) {
         }
       } catch (e) {}
 
-      // 從主庫 inventory_local.sqlite 唯讀查詢 system_config 中的 gemini_api_key
       try {
         const mainDbPath = path.join(__dirname, '..', 'inventory_local.sqlite');
         if (fs.existsSync(mainDbPath)) {
@@ -174,6 +173,7 @@ module.exports = function(db) {
           emp_name TEXT NOT NULL,
           staff_group TEXT DEFAULT '未分組',
           shift_name TEXT DEFAULT '',
+          job_title TEXT DEFAULT '現場人員',
           remark TEXT DEFAULT '',
           last_updated TEXT DEFAULT '',
           last_updated_by TEXT DEFAULT '',
@@ -186,6 +186,9 @@ module.exports = function(db) {
       const updatedEmpCols = await dbAll(`PRAGMA table_info(staff_competency_employees)`);
       if (!updatedEmpCols.some(c => c.name === 'shift_name')) {
         await dbRun(`ALTER TABLE staff_competency_employees ADD COLUMN shift_name TEXT DEFAULT ''`);
+      }
+      if (!updatedEmpCols.some(c => c.name === 'job_title')) {
+        await dbRun(`ALTER TABLE staff_competency_employees ADD COLUMN job_title TEXT DEFAULT '現場人員'`);
       }
       if (!updatedEmpCols.some(c => c.name === 'remark')) {
         await dbRun(`ALTER TABLE staff_competency_employees ADD COLUMN remark TEXT DEFAULT ''`);
@@ -267,7 +270,7 @@ module.exports = function(db) {
     });
 
     const empRows = await dbAll(
-      `SELECT wh_name, emp_id, emp_name, staff_group, shift_name, remark, last_updated, last_updated_by, skills_json
+      `SELECT wh_name, emp_id, emp_name, staff_group, shift_name, job_title, remark, last_updated, last_updated_by, skills_json
        FROM staff_competency_employees
        WHERE wh_name IN ('林口倉', '3PL一組')
        ORDER BY sort_order ASC, id ASC`
@@ -284,6 +287,7 @@ module.exports = function(db) {
         name: r.emp_name,
         staffGroup: grp,
         shiftName: r.shift_name || '',
+        jobTitle: r.job_title || '現場人員',
         remark: r.remark || '',
         lastUpdated: r.last_updated || '',
         lastUpdatedBy: r.last_updated_by || '',
@@ -461,6 +465,32 @@ module.exports = function(db) {
     }
   });
 
+  // 3.6 快速切換單一員工職務（幹部 / 現場人員）
+  router.post('/employee/job-title', async (req, res) => {
+    const { warehouse, empId, jobTitle = '現場人員', lastUpdated = '', updatedBy = '' } = req.body;
+    if (!warehouse || !empId) {
+      return res.status(400).json({ success: false, message: '缺少倉別或員編參數' });
+    }
+    try {
+      await ensureTables();
+      await ensureDailyAutoSnapshot();
+      const cleanTitle = String(jobTitle || '現場人員').trim() || '現場人員';
+      const cleanUpdater = String(updatedBy || '').trim();
+      await dbRun(
+        `UPDATE staff_competency_employees
+         SET job_title = ?,
+             last_updated = COALESCE(NULLIF(?, ''), last_updated),
+             last_updated_by = COALESCE(NULLIF(?, ''), last_updated_by)
+         WHERE wh_name = ? AND emp_id = ?`,
+        [cleanTitle, lastUpdated, cleanUpdater, warehouse, empId]
+      );
+      bumpVersion();
+      res.json({ success: true, version: currentVersion });
+    } catch (err) {
+      res.status(500).json({ success: false, message: err.message });
+    }
+  });
+
   // 4. 新增或編輯單一員工資料
   router.post('/employee/save', async (req, res) => {
     const { originalWarehouse, originalEmpId, targetWarehouse, emp } = req.body;
@@ -479,12 +509,13 @@ module.exports = function(db) {
         }
 
         await dbRun(
-          `INSERT INTO staff_competency_employees (wh_name, emp_id, emp_name, staff_group, shift_name, remark, last_updated, last_updated_by, skills_json, sort_order)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 999)
+          `INSERT INTO staff_competency_employees (wh_name, emp_id, emp_name, staff_group, shift_name, job_title, remark, last_updated, last_updated_by, skills_json, sort_order)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 999)
            ON CONFLICT(wh_name, emp_id) DO UPDATE SET
              emp_name = excluded.emp_name,
              staff_group = excluded.staff_group,
              shift_name = excluded.shift_name,
+             job_title = excluded.job_title,
              remark = excluded.remark,
              last_updated = excluded.last_updated,
              last_updated_by = COALESCE(NULLIF(excluded.last_updated_by, ''), staff_competency_employees.last_updated_by),
@@ -495,6 +526,7 @@ module.exports = function(db) {
             String(emp.name).trim(),
             emp.staffGroup || '未分組',
             emp.shiftName || '',
+            String(emp.jobTitle || '現場人員').trim() || '現場人員',
             String(emp.remark || '').trim(),
             emp.lastUpdated || '',
             String(emp.lastUpdatedBy || '').trim(),
@@ -711,16 +743,18 @@ module.exports = function(db) {
               const finalLastUpdated = e.lastUpdated || prev?.lastUpdated || '';
               const finalLastUpdatedBy = e.lastUpdatedBy || prev?.lastUpdatedBy || (e.lastUpdated ? operatorBy : '');
               const finalRemark = e.remark !== undefined && e.remark !== '' ? String(e.remark).trim() : (prev?.remark || '');
+              const finalJobTitle = e.jobTitle && String(e.jobTitle).trim() ? String(e.jobTitle).trim() : (prev?.jobTitle || '現場人員');
 
               await dbRun(
-                `INSERT INTO staff_competency_employees (wh_name, emp_id, emp_name, staff_group, shift_name, remark, last_updated, last_updated_by, skills_json, sort_order)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                `INSERT INTO staff_competency_employees (wh_name, emp_id, emp_name, staff_group, shift_name, job_title, remark, last_updated, last_updated_by, skills_json, sort_order)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 [
                   wh,
                   empId,
                   String(e.name || '').trim(),
                   e.staffGroup || prev?.staffGroup || '未分組',
                   e.shiftName || prev?.shiftName || '',
+                  finalJobTitle,
                   finalRemark,
                   finalLastUpdated,
                   finalLastUpdatedBy,
@@ -743,7 +777,7 @@ module.exports = function(db) {
         success: true,
         version: currentVersion,
         data: latestData,
-        message: '🎉 主檔匯入完成！人員名冊與技能結構已同步，既有打勾與備註紀錄已完整保留。'
+        message: '🎉 主檔匯入完成！人員名冊、職務與技能結構已同步，既有打勾與備註紀錄已完整保留。'
       });
     } catch (err) {
       res.status(500).json({ success: false, message: '主檔寫入資料庫失敗：' + err.message });
@@ -786,6 +820,7 @@ module.exports = function(db) {
               name: incoming.name,
               staffGroup: incoming.staffGroup || targetGroup,
               shiftName: incoming.shiftName || '',
+              jobTitle: incoming.jobTitle || '現場人員',
               remark: incoming.remark || '',
               lastUpdated: incoming.lastUpdated || '',
               lastUpdatedBy: incoming.lastUpdated ? operatorBy : '',
@@ -795,6 +830,7 @@ module.exports = function(db) {
           } else {
             if (incoming.name) targetEmp.name = incoming.name;
             if (incoming.shiftName) targetEmp.shiftName = incoming.shiftName;
+            if (incoming.jobTitle && String(incoming.jobTitle).trim()) targetEmp.jobTitle = String(incoming.jobTitle).trim();
             if (incoming.remark !== undefined && incoming.remark !== '') targetEmp.remark = incoming.remark;
             if (incoming.lastUpdated) {
               targetEmp.lastUpdated = incoming.lastUpdated;
@@ -816,12 +852,13 @@ module.exports = function(db) {
       try {
         for (const e of empMap.values()) {
           await dbRun(
-            `INSERT INTO staff_competency_employees (wh_name, emp_id, emp_name, staff_group, shift_name, remark, last_updated, last_updated_by, skills_json, sort_order)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 999)
+            `INSERT INTO staff_competency_employees (wh_name, emp_id, emp_name, staff_group, shift_name, job_title, remark, last_updated, last_updated_by, skills_json, sort_order)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 999)
              ON CONFLICT(wh_name, emp_id) DO UPDATE SET
                emp_name = excluded.emp_name,
                staff_group = excluded.staff_group,
                shift_name = excluded.shift_name,
+               job_title = excluded.job_title,
                remark = excluded.remark,
                last_updated = excluded.last_updated,
                last_updated_by = COALESCE(NULLIF(excluded.last_updated_by, ''), staff_competency_employees.last_updated_by),
@@ -832,6 +869,7 @@ module.exports = function(db) {
               e.name,
               e.staffGroup || '未分組',
               e.shiftName || '',
+              e.jobTitle || '現場人員',
               e.remark || '',
               e.lastUpdated || '',
               e.lastUpdatedBy || '',
@@ -988,12 +1026,13 @@ module.exports = function(db) {
       try {
         for (const e of targets) {
           await dbRun(
-            `INSERT INTO staff_competency_employees (wh_name, emp_id, emp_name, staff_group, shift_name, remark, last_updated, last_updated_by, skills_json, sort_order)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 999)
+            `INSERT INTO staff_competency_employees (wh_name, emp_id, emp_name, staff_group, shift_name, job_title, remark, last_updated, last_updated_by, skills_json, sort_order)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 999)
              ON CONFLICT(wh_name, emp_id) DO UPDATE SET
                emp_name = excluded.emp_name,
                staff_group = excluded.staff_group,
                shift_name = excluded.shift_name,
+               job_title = excluded.job_title,
                remark = excluded.remark,
                last_updated = excluded.last_updated,
                last_updated_by = COALESCE(NULLIF(excluded.last_updated_by, ''), staff_competency_employees.last_updated_by),
@@ -1004,6 +1043,7 @@ module.exports = function(db) {
               e.name,
               e.staffGroup || '未分組',
               e.shiftName || '',
+              e.jobTitle || '現場人員',
               e.remark || '',
               e.lastUpdated || '',
               operatorBy || e.lastUpdatedBy || '',
@@ -1083,6 +1123,8 @@ module.exports = function(db) {
         const headcount = bucket.emps.length;
         const leaveEmps = bucket.emps.filter(e => isLeaveRemark(e.remark));
         const activeEmps = bucket.emps.filter(e => !isLeaveRemark(e.remark));
+        const cadreCount = activeEmps.filter(e => (e.jobTitle || '') === '幹部').length;
+        const fieldStaffCount = activeEmps.length - cadreCount;
         const supportCount = activeEmps.filter(e => isSupportRemark(e.remark)).length;
         const traineeCount = activeEmps.filter(e => isTraineeRemark(e.remark)).length;
 
@@ -1098,7 +1140,6 @@ module.exports = function(db) {
           const pct = grpSkills.length > 0 ? (grpDone / grpSkills.length) * 100 : 0;
           activeMasterySum += pct;
 
-          // 戰力值計算：現場技能 1.0 分 + 異動單技能 1.3 分 + 幹部技能 1.5 分
           const fDone = fieldSkills.filter(s => sk[s.id] === 1).length;
           const spDone = specialSkills.filter(s => sk[s.id] === 1).length;
           const caDone = cadreSkills.filter(s => sk[s.id] === 1).length;
@@ -1108,7 +1149,6 @@ module.exports = function(db) {
         const avgActiveMasteryPct = effectiveCount > 0 ? Math.round(activeMasterySum / effectiveCount) : 0;
         const roundedPower = Number(slotPowerIndex.toFixed(1));
 
-        // 掃描該組各技能在「在職有效人員」中的覆蓋人數，找出 0 人或 1 人斷層
         const zeroSkills = [];
         const singleSkills = [];
         grpSkills.forEach(s => {
@@ -1117,7 +1157,6 @@ module.exports = function(db) {
           else if (capableCnt === 1) singleSkills.push(s.name);
         });
 
-        // 找出可優先培訓的多能工候選人（在職、非新進、掌握度介於 20%~75%）
         const crossTrainCandidates = activeEmps
           .filter(e => !isTraineeRemark(e.remark) && grpSkills.length > 0)
           .map(e => {
@@ -1127,7 +1166,7 @@ module.exports = function(db) {
               const targetSkillObj = grpSkills.find(gs => gs.name === sName);
               return targetSkillObj && !(e.skills && e.skills[targetSkillObj.id] === 1);
             });
-            return { id: e.id, name: e.name, pct, missingPriority: missingPriority.slice(0, 3) };
+            return { id: e.id, name: e.name, jobTitle: e.jobTitle || '現場人員', pct, missingPriority: missingPriority.slice(0, 3) };
           })
           .filter(x => x.pct >= 15 && x.pct <= 80 && x.missingPriority.length > 0)
           .sort((a, b) => b.pct - a.pct)
@@ -1137,7 +1176,7 @@ module.exports = function(db) {
         if (effectiveCount === 0 || avgActiveMasteryPct < 25 || zeroSkills.length >= 3) {
           riskLevel = '高風險';
           highRiskSlotsCount++;
-        } else if (singleSkills.length >= 2 || avgActiveMasteryPct < 50 || leaveCount > 0) {
+        } else if (singleSkills.length >= 2 || avgActiveMasteryPct < 50 || leaveCount > 0 || (effectiveCount > 0 && cadreCount === 0)) {
           riskLevel = '中風險';
         }
 
@@ -1150,6 +1189,8 @@ module.exports = function(db) {
           staffGroup: bucket.staffGroup,
           shiftName: bucket.shiftName,
           headcount,
+          cadreCount,
+          fieldStaffCount,
           leaveCount,
           leaveNames: leaveEmps.map(e => `${e.name}(${e.remark})`),
           supportCount,
@@ -1171,11 +1212,12 @@ module.exports = function(db) {
         ? Math.round(breakdown.reduce((acc, x) => acc + x.avgActiveMasteryPct * x.effectiveCount, 0) / Math.max(1, totalEffectiveCount))
         : 0;
 
-      // 整理精簡數據摘要供 AI 分析
       const compactSummary = breakdown.map(b => ({
         組別: b.staffGroup,
         班別: b.shiftName,
         編制: b.headcount,
+        在職幹部: b.cadreCount,
+        在職現場人員: b.fieldStaffCount,
         留停請假: b.leaveCount,
         留停明細: b.leaveNames,
         實際有效人力: b.effectiveCount,
@@ -1184,7 +1226,7 @@ module.exports = function(db) {
         風險等級: b.riskLevel,
         無人會做技能: b.zeroSkills.slice(0, 6),
         僅1人會做單點斷層: b.singleSkills.slice(0, 6),
-        建議培訓對象: b.crossTrainCandidates.map(c => `${c.name}(${c.pct}%)補學[${c.missingPriority.join('、')}]`)
+        建議培訓對象: b.crossTrainCandidates.map(c => `${c.name}[${c.jobTitle}](${c.pct}%)補學[${c.missingPriority.join('、')}]`)
       }));
 
       let aiNarrative = '';
@@ -1192,14 +1234,14 @@ module.exports = function(db) {
       const apiKey = await getGeminiApiKey();
 
       if (apiKey && breakdown.length > 0) {
-        const prompt = `你是一位資深的電商物流中心（PChome 林口倉/3PL）現場人資與作業排班顧問。請根據以下【${warehouse}】各組各班的人員能力與狀態備註統計數據，產出一份專業、具體、可直接用於主管會議的「人力值與排班風險分析報表」（使用繁體中文，條列清晰，避免空泛廢話）：
+        const prompt = `你是一位資深的電商物流中心（PChome 林口倉/3PL）現場人資與作業排班顧問。請根據以下【${warehouse}】各組各班的人員職務（幹部/現場人員）、能力與狀態備註統計數據，產出一份專業、具體、可直接用於主管會議的「人力值與排班風險分析報表」（使用繁體中文，條列清晰，避免空泛廢話）：
 
 分析數據：
 ${JSON.stringify(compactSummary, null, 2)}
 
 請依照以下四個標題輸出（使用純文字與項目符號，方便主管直接複製貼上）：
 1. 【整體戰力與有效人力總評】
-2. 【高風險班別與單點技能斷層預警】（點名具體組別、班別與缺口技能）
+2. 【高風險班別與單點技能斷層預警】（點名具體組別、班別、幹部配置與缺口技能）
 3. 【留職停薪／請假折損與跨班支援調度建議】
 4. 【本週優先交叉訓練（多能工）培育名單】`;
 
@@ -1226,7 +1268,7 @@ ${JSON.stringify(compactSummary, null, 2)}
             const gapInfo = hr.zeroSkills.length > 0
               ? `無人會做：[${hr.zeroSkills.slice(0, 4).join('、')}]`
               : (hr.singleSkills.length > 0 ? `僅1人會做：[${hr.singleSkills.slice(0, 4).join('、')}]` : `有效掌握度僅 ${hr.avgActiveMasteryPct}%`);
-            lines.push(`• ⚠️ ${hr.staffGroup}（${hr.shiftName}）：有效人力 ${hr.effectiveCount} 人，${gapInfo}，請假時極易造成作業瓶頸。`);
+            lines.push(`• ⚠️ ${hr.staffGroup}（${hr.shiftName}）：有效人力 ${hr.effectiveCount} 人（幹部 ${hr.cadreCount} / 現場 ${hr.fieldStaffCount}），${gapInfo}，請假時極易造成作業瓶頸。`);
           });
         }
         lines.push(``);
@@ -1245,7 +1287,7 @@ ${JSON.stringify(compactSummary, null, 2)}
           lines.push(`• 建議各組幹部針對「僅 1 人會做」的作業項目，指定 1~2 名日班或夜班資深人員進行跟班訓練。`);
         } else {
           allCands.slice(0, 6).forEach(c => {
-            lines.push(`• ${c.group}（${c.shift}）${c.name}（目前掌握度 ${c.pct}%）：建議優先補訓「${c.missingPriority.join('、')}」，消除單點斷層風險。`);
+            lines.push(`• ${c.group}（${c.shift}）${c.name}[${c.jobTitle}]（目前掌握度 ${c.pct}%）：建議優先補訓「${c.missingPriority.join('、')}」，消除單點斷層風險。`);
           });
         }
         aiNarrative = lines.join('\n');
