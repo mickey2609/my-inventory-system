@@ -1,31 +1,55 @@
 <!-- frontend/src/components/PickRouteSimulator.vue -->
 <template>
   <div class="sim-lab-wrap">
-    <!-- ==================== 視角 1：模擬下單購買 ＋ 動態撿貨路線 ==================== -->
+    <!-- ==================== 視角 1：模擬多筆下單購買 ＋ 動態撿貨路線 ==================== -->
     <div v-if="subView === 'ROUTE'" class="route-workspace">
-      <!-- 左側：模擬購物車下單面板 -->
+      <!-- 左側：多筆訂單佇列建構面板 -->
       <div class="order-builder-panel">
-        <div class="panel-head">🛒 模擬下訂單購買品項</div>
+        <div class="panel-head" style="display: flex; justify-content: space-between; align-items: center;">
+          <span>🛒 模擬下訂單購買（支援多筆訂單）</span>
+          <el-button size="mini" type="primary" plain @click="addNewOrderTab">+ 新增訂單</el-button>
+        </div>
 
+        <!-- 快速隨機生成按鈕 -->
         <div class="preset-btn-group">
           <el-button size="mini" type="primary" plain :loading="simLoading" @click="runPresetOrder('SMALL')">
-            🎲 隨機小線訂單
+            🎲 單筆小線
           </el-button>
           <el-button size="mini" type="warning" plain :loading="simLoading" @click="runPresetOrder('LARGE')">
-            📦 隨機大線訂單
+            📦 單筆大線
           </el-button>
-          <el-button size="mini" type="success" plain :loading="simLoading" @click="runPresetOrder('MULTI_FLOOR')">
-            🛗 跨樓層混合單
+          <el-button size="mini" type="success" plain :loading="simLoading" @click="runPresetOrder('BATCH_3')">
+            🔥 一次生成3筆混合單
           </el-button>
         </div>
 
+        <!-- 多筆訂單頁籤切換列 -->
+        <div class="order-tabs-bar">
+          <div
+            v-for="(ord, oIdx) in orderDrafts"
+            :key="ord.id"
+            class="ord-tab-pill"
+            :class="{ active: activeDraftIdx === oIdx }"
+            @click="activeDraftIdx = oIdx"
+          >
+            <span class="ord-dot" :style="{ background: orderColors[oIdx % orderColors.length] }"></span>
+            <span>{{ ord.orderNo }} ({{ ord.items.length }})</span>
+            <span
+              v-if="orderDrafts.length > 1"
+              class="ord-close"
+              @click.stop="removeOrderTab(oIdx)"
+            >×</span>
+          </div>
+        </div>
+
+        <!-- 手動搜尋挑品加入目前選中的訂單 -->
         <div class="sku-picker-box">
           <el-select
             v-model="selectedSkuToAdd"
             filterable
             clearable
             size="mini"
-            placeholder="搜尋商品ID或名稱加入訂單..."
+            :placeholder="`搜尋商品加入【${currentDraft.orderNo}】...`"
             style="flex: 1; min-width: 0;"
           >
             <el-option
@@ -35,17 +59,18 @@
               :value="s.sku_id"
             />
           </el-select>
-          <el-input-number v-model="addQty" :min="1" :max="50" size="mini" style="width: 82px;" />
+          <el-input-number v-model="addQty" :min="1" :max="50" size="mini" style="width: 78px;" />
           <el-button size="mini" type="primary" :disabled="!selectedSkuToAdd" @click="addCartItem">
             +加入
           </el-button>
         </div>
 
+        <!-- 目前訂單的商品明細 -->
         <div class="cart-list">
-          <div v-if="cartItems.length === 0" class="empty-cart-tip">
-            請點上方「🎲 隨機生成訂單」或搜尋商品加入購物車，再按「送出模擬訂單」！
+          <div v-if="currentDraft.items.length === 0" class="empty-cart-tip">
+            請搜尋商品加入【{{ currentDraft.orderNo }}】，或點上方「🔥 一次生成3筆混合單」直接開始多筆模擬！
           </div>
-          <div v-for="(item, idx) in cartItems" :key="item.sku_id + idx" class="cart-item-row">
+          <div v-for="(item, idx) in currentDraft.items" :key="item.sku_id + idx" class="cart-item-row">
             <div class="ci-main">
               <div class="ci-title">{{ item.sku_id }}｜{{ item.sku_name }}</div>
               <div class="ci-meta">
@@ -55,8 +80,8 @@
               </div>
             </div>
             <div class="ci-actions">
-              <el-input-number v-model="item.qty" :min="1" :max="99" size="mini" style="width: 78px;" />
-              <el-button size="mini" type="danger" icon="el-icon-delete" circle @click="cartItems.splice(idx, 1)" />
+              <el-input-number v-model="item.qty" :min="1" :max="99" size="mini" style="width: 74px;" />
+              <el-button size="mini" type="danger" icon="el-icon-delete" circle @click="currentDraft.items.splice(idx, 1)" />
             </div>
           </div>
         </div>
@@ -67,27 +92,38 @@
             size="small"
             style="width: 100%; font-weight: bold;"
             :loading="simLoading"
-            :disabled="cartItems.length === 0"
-            @click="simulateCustomCart"
+            :disabled="!hasAnyDraftItem"
+            @click="simulateAllOrders"
           >
-            🚀 送出模擬訂單並計算動態路線
+            🚀 模擬全部 {{ validDraftCount }} 筆訂單動態路線
           </el-button>
         </div>
 
+        <!-- 各筆訂單分流與耗時摘要 -->
         <div v-if="orderResult" class="order-result-card">
-          <div class="or-line-badge" :class="orderResult.orderSummary.packingLine.type === 'SMALL' ? 'badge-small' : 'badge-large'">
-            {{ orderResult.orderSummary.packingLine.type === 'SMALL' ? '📦 分流：7F-A 小線出貨區' : '🚛 分流：7F-B 大線出貨區' }}
+          <div class="or-total-head">
+            共 <strong>{{ orderResult.orderSummary.orderCount }} 筆訂單</strong>
+            ｜總步行 <strong class="text-blue">{{ orderResult.orderSummary.totalDistanceM }} m</strong>
+            ｜總耗時 <strong class="text-green">{{ formatSec(orderResult.orderSummary.totalDurationSec) }}</strong>
           </div>
-          <div class="or-stats-grid">
-            <div>總件數：<strong>{{ orderResult.orderSummary.totalQty }} 件</strong></div>
-            <div>總才數：<strong>{{ orderResult.orderSummary.totalCubicFeet }} / {{ orderResult.orderSummary.smallLineMaxCf }} 才</strong></div>
-            <div>總步行：<strong>{{ orderResult.orderSummary.totalDistanceM }} m</strong></div>
-            <div>預估耗時：<strong>{{ formatSec(orderResult.orderSummary.totalDurationSec) }}</strong></div>
+          <div class="or-sub-list">
+            <div
+              v-for="(os, idx) in orderResult.orderSummary.orderSummaries"
+              :key="idx"
+              class="or-sub-row"
+            >
+              <span class="ord-dot" :style="{ background: orderColors[idx % orderColors.length] }"></span>
+              <strong>{{ os.orderNo }}</strong>
+              <span :class="os.packingLine.type === 'SMALL' ? 'text-yellow' : 'text-orange'">
+                {{ os.packingLine.type === 'SMALL' ? '→小線' : '→大線' }}
+              </span>
+              <span>{{ os.distanceM }}m / {{ formatSec(os.durationSec) }}</span>
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- 右側：真實建築比例連通平面圖畫布 ＋ 步驟播放器 -->
+      <!-- 右側：真實建築比例連通平面圖畫布 ＋ 逼真步行播放器 -->
       <div class="route-canvas-panel">
         <div class="canvas-toolbar">
           <div class="floor-pills">
@@ -116,10 +152,11 @@
                 {{ isPlaying ? '⏸ 暫停' : '▶ 播放' }}
               </el-button>
               <el-button size="mini" plain @click="resetAnimation">⏮ 重播</el-button>
-              <el-select v-model="playSpeed" size="mini" style="width: 76px;">
-                <el-option label="1x 速" :value="1" />
-                <el-option label="2x 速" :value="2" />
-                <el-option label="4x 速" :value="4" />
+              <el-select v-model="playSpeed" size="mini" style="width: 88px;">
+                <el-option label="0.5x 慢速" :value="0.5" />
+                <el-option label="1x 步行" :value="1" />
+                <el-option label="2x 快走" :value="2" />
+                <el-option label="4x 速覽" :value="4" />
               </el-select>
             </div>
           </div>
@@ -170,7 +207,6 @@
               ▲ 東側碼頭方向（柱心距 12m｜左 A → 右 D 連通視角）
             </text>
 
-            <!-- 底部西側標示 -->
             <text
               :x="connectedFloorPlan.widthM / 2"
               :y="connectedFloorPlan.depthM + 4.2"
@@ -217,7 +253,7 @@
               </text>
             </g>
 
-            <!-- 建築固定隔間（機房、樓梯、電梯、排煙管道） -->
+            <!-- 建築固定隔間 -->
             <g v-for="(rm, idx) in connectedFloorPlan.rooms" :key="'rm' + idx">
               <rect
                 :x="rm.x"
@@ -226,7 +262,6 @@
                 :height="rm.h"
                 :fill="rm.fill || 'rgba(51, 65, 85, 0.38)'"
                 :stroke="rm.stroke || '#475569'"
-                :stroke-dasharray="rm.dashed ? '1.2,0.8' : 'none'"
                 stroke-width="0.25"
                 rx="0.3"
               />
@@ -256,7 +291,20 @@
               />
             </g>
 
-            <!-- 真實貨架群（與樓層儲位平面配置圖同款樣式與儲位標示） -->
+            <!-- 圖2 紅線：重型架橫向穿越走道指示線 -->
+            <g v-for="(ca, idx) in connectedFloorPlan.crossAisles" :key="'ca' + idx">
+              <line
+                :x1="ca.x1"
+                :y1="ca.y"
+                :x2="ca.x2"
+                :y2="ca.y"
+                stroke="rgba(248, 113, 113, 0.28)"
+                stroke-width="0.55"
+                stroke-dasharray="1.8,1.2"
+              />
+            </g>
+
+            <!-- 真實貨架群 -->
             <g v-for="(rk, idx) in connectedFloorPlan.racks" :key="'rk' + idx">
               <rect
                 :x="rk.x"
@@ -284,7 +332,7 @@
               </text>
             </g>
 
-            <!-- 建築結構柱位 (12m 柱心方塊) -->
+            <!-- 建築結構柱位 -->
             <rect
               v-for="(col, cIdx) in connectedFloorPlan.columns"
               :key="'col' + cIdx"
@@ -297,7 +345,7 @@
               stroke-width="0.18"
             />
 
-            <!-- 7F 專用作業區標記（出發綠框、小線出貨黃框、大線出貨橘黃框） -->
+            <!-- 7F 專用作業區標記（調整後柱跨位置：小線左移1跨、大線與出發區下移1跨） -->
             <g v-for="(ov, idx) in connectedFloorPlan.overlays" :key="'ov' + idx">
               <rect
                 :x="ov.x"
@@ -322,22 +370,24 @@
               </text>
             </g>
 
-            <!-- 當前樓層完整路徑底線（虛線） -->
+            <!-- 當前樓層各步直角走道底線（淡虛線，絕無斜穿） -->
             <polyline
-              v-if="floorFullPolylinePoints"
-              :points="floorFullPolylinePoints"
+              v-for="(segPts, sIdx) in floorFullSegments"
+              :key="'fseg' + sIdx"
+              :points="segPts"
               fill="none"
-              stroke="rgba(56, 189, 248, 0.55)"
-              stroke-width="0.65"
-              stroke-dasharray="1.4,1"
+              stroke="rgba(56, 189, 248, 0.35)"
+              stroke-width="0.55"
+              stroke-dasharray="1.4,1.0"
             />
 
-            <!-- 已走過路徑（亮綠色實線） -->
+            <!-- 已走過路徑（依訂單編號分色，無斜穿建築物） -->
             <polyline
-              v-if="floorWalkedPolylinePoints"
-              :points="floorWalkedPolylinePoints"
+              v-for="(wSeg, wIdx) in floorWalkedSegments"
+              :key="'wseg' + wIdx"
+              :points="wSeg.points"
               fill="none"
-              stroke="#4ade80"
+              :stroke="wSeg.color"
               stroke-width="1.05"
               stroke-linecap="round"
               stroke-linejoin="round"
@@ -345,21 +395,42 @@
 
             <!-- 目標儲位標記點 -->
             <g v-for="(pt, idx) in floorPickMarkers" :key="'mk' + idx">
-              <circle :cx="pt.x" :cy="pt.y" r="1.35" fill="#facc15" stroke="#0f172a" stroke-width="0.3" />
-              <text :x="pt.x + 1.8" :y="pt.y + 0.7" fill="#fef08a" font-size="2.1" font-weight="bold">
+              <circle :cx="pt.x" :cy="pt.y" r="1.35" :fill="pt.color" stroke="#0f172a" stroke-width="0.3" />
+              <text :x="pt.x + 1.8" :y="pt.y + 0.7" fill="#fef08a" font-size="2.0" font-weight="bold">
                 #{{ pt.seq }} {{ pt.bin }}
               </text>
             </g>
 
-            <!-- 移動人員動態光點 -->
-            <g v-if="walkerPos && walkerPos.floor === activeFloor">
-              <circle :cx="walkerPos.x" :cy="walkerPos.y" r="2.6" fill="rgba(74, 222, 128, 0.35)">
-                <animate attributeName="r" values="1.8;3.6;1.8" dur="1.1s" repeatCount="indefinite" />
+            <!-- 逼真步行人員標記（外圈呼吸光環 + 方向箭頭 + 伸手揀貨狀態） -->
+            <g v-if="walkerPos && walkerPos.floor === activeFloor" :transform="`translate(${walkerPos.x}, ${walkerPos.y})`">
+              <circle r="3.2" :fill="walkerPos.isPicking ? 'rgba(250, 204, 21, 0.35)' : 'rgba(74, 222, 128, 0.3)'">
+                <animate attributeName="r" values="2.0;3.8;2.0" dur="1.2s" repeatCount="indefinite" />
               </circle>
-              <circle :cx="walkerPos.x" :cy="walkerPos.y" r="1.4" fill="#22c55e" stroke="#ffffff" stroke-width="0.35" />
+              <circle
+                r="1.55"
+                :fill="walkerPos.isPicking ? '#facc15' : '#22c55e'"
+                stroke="#ffffff"
+                stroke-width="0.38"
+              />
+              <!-- 行進方向小箭頭 -->
+              <polygon
+                v-if="!walkerPos.isPicking"
+                points="2.5,0 1.2,-0.85 1.2,0.85"
+                fill="#ffffff"
+                :transform="`rotate(${walkerPos.angleDeg})`"
+              />
+              <text
+                y="-2.4"
+                fill="#ffffff"
+                font-size="1.9"
+                font-weight="bold"
+                text-anchor="middle"
+              >
+                {{ walkerPos.isPicking ? '✋ 拿貨中...' : '🚶 步行中' }}
+              </text>
             </g>
           </svg>
-          <div class="canvas-tip-overlay">💡 滾輪可無段放大看清貨架儲位編號，按住滑鼠左鍵可拖曳平移</div>
+          <div class="canvas-tip-overlay">💡 滾輪無段放大、按住左鍵拖曳平移 ｜ 路線嚴格沿走道與紅線穿越道直角行進</div>
         </div>
       </div>
     </div>
@@ -510,7 +581,11 @@ export default {
       skuOptions: [],
       selectedSkuToAdd: '',
       addQty: 1,
-      cartItems: [],
+      orderColors: ['#4ade80', '#38bdf8', '#facc15', '#f472b6', '#c084fc'],
+      orderDrafts: [
+        { id: 1, orderNo: '訂單 #1', items: [] }
+      ],
+      activeDraftIdx: 0,
       simLoading: false,
       orderResult: null,
 
@@ -518,7 +593,7 @@ export default {
       isPlaying: false,
       playSpeed: 1,
       currentStepIdx: 0,
-      stepProgress: 0,
+      stepElapsedSec: 0,
       animTimer: null,
 
       zoomScale: 1,
@@ -548,6 +623,15 @@ export default {
     }
   },
   computed: {
+    currentDraft() {
+      return this.orderDrafts[this.activeDraftIdx] || this.orderDrafts[0]
+    },
+    hasAnyDraftItem() {
+      return this.orderDrafts.some(o => o.items.length > 0)
+    },
+    validDraftCount() {
+      return this.orderDrafts.filter(o => o.items.length > 0).length
+    },
     availableFloors() {
       return [
         { key: '7F', label: '7F 全層 (A~D連通)' },
@@ -566,7 +650,6 @@ export default {
       if (!this.orderResult || !this.orderResult.steps) return null
       return this.orderResult.steps[this.currentStepIdx] || null
     },
-    // 直接讀取真實樓層模組並旋轉/拼接為圖4統一方向（上東、下西，左A→右D）
     connectedFloorPlan() {
       const fl = this.activeFloor
 
@@ -575,7 +658,6 @@ export default {
         return m ? m[1] : xCode
       }
 
-      // 1. 7F 全層 (240m × 132m)：將 east-right (132m寬×60m深) 逆時針轉90度為 (60m寬×132m深)，並排 A, B, C, D
       if (fl === '7F') {
         const zoneKeys = [
           { key: '7F-A', title: '7F-A 區 (AGV + N55~69)', ox: 0 },
@@ -594,7 +676,6 @@ export default {
           const zRacks = FLOOR_7F.zoneRacks[zk.key] || []
           sections.push({ id: zk.key, ox: zk.ox, oy: 0, w: 60, h: 132, title: zk.title })
 
-          // 旋轉隔間：(x, y, w, h) -> (ox + y, 132 - x - w, h, w)
           ;(shell.rooms || []).forEach((rm) => {
             rooms.push({
               x: zk.ox + rm.y,
@@ -610,7 +691,6 @@ export default {
             })
           })
 
-          // 旋轉貨架
           zRacks.forEach((rk) => {
             const isClosed = String(rk.label || '').includes('關閉中')
             const isAgv = rk.xCode && rk.xCode.startsWith('M')
@@ -626,28 +706,20 @@ export default {
             })
           })
 
-          // 旋轉柱位
           ;(shell.columns || []).forEach((c) => {
-            columns.push({
-              x: zk.ox + c.y,
-              y: 132 - c.x
-            })
+            columns.push({ x: zk.ox + c.y, y: 132 - c.x })
           })
 
-          // 挑高區與夾層分隔線 (原 x=108 -> 新 y=24)
-          dividers.push({
-            x1: zk.ox,
-            y1: 24,
-            x2: zk.ox + 60,
-            y2: 24
-          })
+          dividers.push({ x1: zk.ox, y1: 24, x2: zk.ox + 60, y2: 24 })
         })
 
-        // 精準疊加在走道空地上的三個作業框（完全不壓到貨架）
+        // 圖1 修正後三個作業框精準座標：
+        // 1. 小線出貨區向左移一跨 (x=12~36, y=24~36)
+        // 2. 大線出貨區下移一跨 (x=61~119, y=36~46)
+        // 3. 出發區綠框同步下移一跨 (x=72~108, y=48~60)
         const overlays = [
-          // 圖1 黃色框：7F-A 小線出貨區（位於 A 區東側走道 x=24~48, y=24~36）
           {
-            x: 24,
+            x: 12,
             y: 24,
             w: 24,
             h: 12,
@@ -657,10 +729,20 @@ export default {
             textColor: '#fde047',
             fontSize: 1.9
           },
-          // 圖2 綠色框：7F-B 出發位置（位於 B 區東側走道 x=72~108, y=36~48）
+          {
+            x: 61,
+            y: 36,
+            w: 58,
+            h: 10,
+            label: '大線出貨區 (7F-B)',
+            fill: 'rgba(249, 115, 22, 0.24)',
+            stroke: '#fb923c',
+            textColor: '#fdba74',
+            fontSize: 2.2
+          },
           {
             x: 72,
-            y: 36,
+            y: 48,
             w: 36,
             h: 12,
             label: '出發區 (綠框起點)',
@@ -669,53 +751,55 @@ export default {
             textColor: '#4ade80',
             dashed: true,
             fontSize: 2.2
-          },
-          // 圖2 黃色框：7F-B 大線出貨區（緊鄰夾層線下方 x=60~118, y=25~34）
-          {
-            x: 61,
-            y: 25,
-            w: 58,
-            h: 8.5,
-            label: '大線出貨區 (7F-B)',
-            fill: 'rgba(249, 115, 22, 0.24)',
-            stroke: '#fb923c',
-            textColor: '#fdba74',
-            fontSize: 2.2
           }
         ]
 
-        return { widthM: 240, depthM: 132, sections, rooms, racks, columns, dividers, overlays }
+        // 圖2 紅線：4 條重型架合法橫向穿越走道
+        const crossAisles = [
+          { x1: 12, x2: 236, y: 35 },
+          { x1: 60, x2: 236, y: 73 },
+          { x1: 6, x2: 236, y: 102 },
+          { x1: 12, x2: 228, y: 128 }
+        ]
+
+        return { widthM: 240, depthM: 132, sections, rooms, racks, columns, dividers, overlays, crossAisles }
       }
 
-      // 2. 6F 東側 3 個區 (B, C, D 橫向相連 = 180m × 24m)
       if (fl === '6F') {
-        const zoneList = [
-          { key: '6F-B', title: '6F-B 區', ox: 0 },
-          { key: '6F-C', title: '6F-C 區', ox: 60 },
-          { key: '6F-D', title: '6F-D 區', ox: 120 }
-        ]
-        return this.buildHorizontalEastUpPlan(zoneList, SHELL_6F, FLOOR_6F.zoneRacks, 180, 24)
+        return this.buildHorizontalEastUpPlan(
+          [
+            { key: '6F-B', title: '6F-B 區', ox: 0 },
+            { key: '6F-C', title: '6F-C 區', ox: 60 },
+            { key: '6F-D', title: '6F-D 區', ox: 120 }
+          ],
+          SHELL_6F,
+          FLOOR_6F.zoneRacks,
+          180,
+          24
+        )
       }
 
-      // 3. 8F 東側 4 個區 (A, B, C, D 橫向相連 = 240m × 24m)
       if (fl === '8F') {
-        const zoneList = [
-          { key: '8F-A', title: '8F-A 區', ox: 0 },
-          { key: '8F-B', title: '8F-B 區', ox: 60 },
-          { key: '8F-C', title: '8F-C 區', ox: 120 },
-          { key: '8F-D', title: '8F-D 區', ox: 180 }
-        ]
-        return this.buildHorizontalEastUpPlan(zoneList, SHELL_8F, FLOOR_8F.zoneRacks, 240, 24)
+        return this.buildHorizontalEastUpPlan(
+          [
+            { key: '8F-A', title: '8F-A 區', ox: 0 },
+            { key: '8F-B', title: '8F-B 區', ox: 60 },
+            { key: '8F-C', title: '8F-C 區', ox: 120 },
+            { key: '8F-D', title: '8F-D 區', ox: 180 }
+          ],
+          SHELL_8F,
+          FLOOR_8F.zoneRacks,
+          240,
+          24
+        )
       }
 
-      // 4. 3F 中央重型架 (B/C 兩區連通 = 120m × 72m，對應 7F B/C 正中央)
       if (fl === '3F') {
         const racks3F = FLOOR_3F.zoneRacks['3F-BC-PICK'] || []
         const sections = [
           { id: '3F-B', ox: 0, oy: 0, w: 60, h: 72, title: '3F-B 區 (對應7F-B中央)' },
           { id: '3F-C', ox: 60, oy: 0, w: 60, h: 72, title: '3F-C 區 (對應7F-C中央)' }
         ]
-        // 將 east-right (72m×24m) 逆時針轉90度置於中央 (x=48~72, y=0~72)
         const rooms = (SHELL_3F_BC.rooms || []).map((rm) => ({
           x: 48 + rm.y,
           y: 72 - rm.x - rm.w,
@@ -748,14 +832,10 @@ export default {
           fill: '#1e3a8a',
           stroke: '#60a5fa'
         }))
-        const columns = (SHELL_3F_BC.columns || []).map((c) => ({
-          x: 48 + c.y,
-          y: 72 - c.x
-        }))
-        return { widthM: 120, depthM: 72, sections, rooms, racks, columns, dividers: [], overlays: [] }
+        const columns = (SHELL_3F_BC.columns || []).map((c) => ({ x: 48 + c.y, y: 72 - c.x }))
+        return { widthM: 120, depthM: 72, sections, rooms, racks, columns, dividers: [], overlays: [], crossAisles: [] }
       }
 
-      // 5. 4F 貴重區（直接用 6B 完整建築平面圖製作，並在東北側嵌入 80H01~18 貴重庫房）
       if (fl === '4F') {
         const shell4B = SHELL_6F['6F-B']
         const rooms = (shell4B.rooms || []).map((rm) => ({
@@ -771,19 +851,9 @@ export default {
           textColor: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#f3e8ff' : '#94a3b8'
         }))
 
-        // 4B 東北側貴重區外框（位於 x=45.5~53.8, y=2.0~9.2，緊鄰中央廁所與客梯上方）
         const vx = 45.5
         const vy = 2.0
-        rooms.push({
-          x: vx,
-          y: vy,
-          w: 8.2,
-          h: 7.2,
-          label: '',
-          fill: 'rgba(250, 204, 21, 0.22)',
-          stroke: '#facc15'
-        })
-        // 入口標記（東南角）
+        rooms.push({ x: vx, y: vy, w: 8.2, h: 7.2, label: '', fill: 'rgba(250, 204, 21, 0.22)', stroke: '#facc15' })
         rooms.push({
           x: vx + 6.8,
           y: vy + 7.2,
@@ -796,7 +866,6 @@ export default {
           fontSize: 0.8
         })
 
-        // 嵌入 FLOOR_4F 的 80H01~18 實際層架
         const racks4H = (FLOOR_4F.zoneRacks['4F-MAIN'] || []).map((rk) => ({
           x: Number((vx + 0.5 + rk.x).toFixed(2)),
           y: Number((vy + 0.4 + rk.y).toFixed(2)),
@@ -816,26 +885,35 @@ export default {
           racks: racks4H,
           columns: shell4B.columns || [],
           dividers: [],
-          overlays: []
+          overlays: [],
+          crossAisles: []
         }
       }
 
-      // 6. 2F 西側 2 個區 (B區 + C區已關閉 = 120m × 24m)
       if (fl === '2F西') {
-        const zoneList = [
-          { key: '2F-W-B', title: '2F西-B 區 (重型2層)', ox: 0 },
-          { key: '2F-W-C', title: '2F西-C 區 (🚫 已關閉)', ox: 60, closed: true }
-        ]
-        return this.buildHorizontalEastUpPlan(zoneList, SHELL_2F_WEST, FLOOR_2F.zoneRacks, 120, 24)
+        return this.buildHorizontalEastUpPlan(
+          [
+            { key: '2F-W-B', title: '2F西-B 區 (重型2層)', ox: 0 },
+            { key: '2F-W-C', title: '2F西-C 區 (🚫 已關閉)', ox: 60, closed: true }
+          ],
+          SHELL_2F_WEST,
+          FLOOR_2F.zoneRacks,
+          120,
+          24
+        )
       }
 
-      // 7. 2F 東側 3 個區 (A庫區 + B庫區 + C已關閉 = 180m × 24m)
-      const zoneList2E = [
-        { key: '2F-E-A', title: '2F東-A 區 (📦 庫區)', ox: 0 },
-        { key: '2F-E-B', title: '2F東-B 區 (📦 庫區)', ox: 60 },
-        { key: '2F-E-C', title: '2F東-C 區 (🚫 已關閉)', ox: 120, closed: true }
-      ]
-      return this.buildHorizontalEastUpPlan(zoneList2E, SHELL_2F_EAST, FLOOR_2F.zoneRacks, 180, 24)
+      return this.buildHorizontalEastUpPlan(
+        [
+          { key: '2F-E-A', title: '2F東-A 區 (📦 庫區)', ox: 0 },
+          { key: '2F-E-B', title: '2F東-B 區 (📦 庫區)', ox: 60 },
+          { key: '2F-E-C', title: '2F東-C 區 (🚫 已關閉)', ox: 120, closed: true }
+        ],
+        SHELL_2F_EAST,
+        FLOOR_2F.zoneRacks,
+        180,
+        24
+      )
     },
     floorPickMarkers() {
       if (!this.orderResult || !this.orderResult.steps) return []
@@ -847,43 +925,90 @@ export default {
             seq: seq++,
             x: st.to.x,
             y: st.to.y,
-            bin: st.item?.bin_code || ''
+            bin: st.item?.bin_code || '',
+            color: this.orderColors[(st.orderIndex || 0) % this.orderColors.length]
           })
         }
       })
       return list
     },
-    floorFullPolylinePoints() {
-      if (!this.orderResult || !this.orderResult.steps) return ''
-      const pts = []
-      this.orderResult.steps.forEach(st => {
-        if (st.floor === this.activeFloor && Array.isArray(st.waypoints)) {
-          st.waypoints.forEach(w => pts.push(`${w.x},${w.y}`))
-        }
-      })
-      return pts.join(' ')
+    // 每一步獨立產生折線，完全過濾 ELEVATOR，絕不產生跨樓層大斜線
+    floorFullSegments() {
+      if (!this.orderResult || !this.orderResult.steps) return []
+      return this.orderResult.steps
+        .filter(st => st.floor === this.activeFloor && st.type !== 'ELEVATOR' && Array.isArray(st.waypoints) && st.waypoints.length >= 2)
+        .map(st => st.waypoints.map(w => `${w.x},${w.y}`).join(' '))
     },
+    // 沿著折線實際走過的距離計算精確位置、方向角度與是否正在拿貨
     walkerPos() {
       const st = this.currentStepObj
       if (!st) return null
-      const x = st.from.x + (st.to.x - st.from.x) * this.stepProgress
-      const y = st.from.y + (st.to.y - st.from.y) * this.stepProgress
-      return { floor: st.floor, x: Number(x.toFixed(2)), y: Number(y.toFixed(2)) }
+      const pts = Array.isArray(st.waypoints) && st.waypoints.length >= 2
+        ? st.waypoints
+        : [st.from, st.to]
+
+      // 計算各子線段長度
+      const segs = []
+      let totalLen = 0
+      for (let i = 1; i < pts.length; i++) {
+        const dx = pts[i].x - pts[i - 1].x
+        const dy = pts[i].y - pts[i - 1].y
+        const len = Math.hypot(dx, dy)
+        segs.push({ p1: pts[i - 1], p2: pts[i], len, angleDeg: Math.round((Math.atan2(dy, dx) * 180) / Math.PI) })
+        totalLen += len
+      }
+
+      // 走路時間 vs 拿貨停留時間拆算
+      const walkTimeSec = totalLen > 0 ? totalLen / 1.1 : 0
+      const isPicking = st.type === 'PICK' && this.stepElapsedSec >= walkTimeSec
+      const walkRatio = walkTimeSec > 0 ? Math.min(1, Math.max(0, this.stepElapsedSec / walkTimeSec)) : 1
+
+      if (totalLen === 0 || segs.length === 0) {
+        return { floor: st.floor, x: st.to.x, y: st.to.y, angleDeg: 0, isPicking, partialPoints: [] }
+      }
+
+      const targetDist = totalLen * walkRatio
+      let acc = 0
+      const partialPoints = [{ x: pts[0].x, y: pts[0].y }]
+
+      for (const sg of segs) {
+        if (acc + sg.len >= targetDist) {
+          const r = sg.len > 0 ? (targetDist - acc) / sg.len : 1
+          const curX = Number((sg.p1.x + (sg.p2.x - sg.p1.x) * r).toFixed(2))
+          const curY = Number((sg.p1.y + (sg.p2.y - sg.p1.y) * r).toFixed(2))
+          partialPoints.push({ x: curX, y: curY })
+          return { floor: st.floor, x: curX, y: curY, angleDeg: sg.angleDeg, isPicking, partialPoints }
+        }
+        acc += sg.len
+        partialPoints.push({ x: sg.p2.x, y: sg.p2.y })
+      }
+
+      const last = pts[pts.length - 1]
+      return { floor: st.floor, x: last.x, y: last.y, angleDeg: segs[segs.length - 1].angleDeg, isPicking, partialPoints }
     },
-    floorWalkedPolylinePoints() {
-      if (!this.orderResult || !this.orderResult.steps) return ''
-      const pts = []
+    floorWalkedSegments() {
+      if (!this.orderResult || !this.orderResult.steps) return []
+      const resSegs = []
       for (let i = 0; i <= this.currentStepIdx; i++) {
         const st = this.orderResult.steps[i]
-        if (!st || st.floor !== this.activeFloor) continue
+        if (!st || st.floor !== this.activeFloor || st.type === 'ELEVATOR') continue
+        const color = this.orderColors[(st.orderIndex || 0) % this.orderColors.length]
+
         if (i < this.currentStepIdx) {
-          (st.waypoints || []).forEach(w => pts.push(`${w.x},${w.y}`))
-        } else if (this.walkerPos) {
-          pts.push(`${st.from.x},${st.from.y}`)
-          pts.push(`${this.walkerPos.x},${this.walkerPos.y}`)
+          if (Array.isArray(st.waypoints) && st.waypoints.length >= 2) {
+            resSegs.push({
+              color,
+              points: st.waypoints.map(w => `${w.x},${w.y}`).join(' ')
+            })
+          }
+        } else if (this.walkerPos && this.walkerPos.partialPoints.length >= 2) {
+          resSegs.push({
+            color,
+            points: this.walkerPos.partialPoints.map(w => `${w.x},${w.y}`).join(' ')
+          })
         }
       }
-      return pts.join(' ')
+      return resSegs
     }
   },
   mounted() {
@@ -893,7 +1018,6 @@ export default {
     this.stopTimer()
   },
   methods: {
-    // 共用橫向拼接產生器（用於 6F B~D、8F A~D、2F東 A~C、2F西 B~C）
     buildHorizontalEastUpPlan(zoneList, shellMap, rackMap, totalW, totalH) {
       const sections = []
       const rooms = []
@@ -948,7 +1072,7 @@ export default {
         })
       })
 
-      return { widthM: totalW, depthM: totalH, sections, rooms, racks, columns, dividers: [], overlays: [] }
+      return { widthM: totalW, depthM: totalH, sections, rooms, racks, columns, dividers: [], overlays: [], crossAisles: [] }
     },
     formatSec(sec) {
       const s = Math.max(0, Math.round(Number(sec || 0)))
@@ -980,6 +1104,21 @@ export default {
     endPan() {
       this.isPanning = false
     },
+    addNewOrderTab() {
+      const nextNum = this.orderDrafts.length + 1
+      this.orderDrafts.push({
+        id: Date.now() + nextNum,
+        orderNo: `訂單 #${nextNum}`,
+        items: []
+      })
+      this.activeDraftIdx = this.orderDrafts.length - 1
+    },
+    removeOrderTab(idx) {
+      this.orderDrafts.splice(idx, 1)
+      if (this.activeDraftIdx >= this.orderDrafts.length) {
+        this.activeDraftIdx = Math.max(0, this.orderDrafts.length - 1)
+      }
+    },
     async fetchLookupSkus() {
       try {
         const res = await axios.get('/api/storage-accuracy/lookup-options')
@@ -991,11 +1130,11 @@ export default {
     addCartItem() {
       const found = this.skuOptions.find(s => s.sku_id === this.selectedSkuToAdd)
       if (!found) return
-      const existing = this.cartItems.find(c => c.sku_id === found.sku_id)
+      const existing = this.currentDraft.items.find(c => c.sku_id === found.sku_id)
       if (existing) {
         existing.qty += this.addQty
       } else {
-        this.cartItems.push({
+        this.currentDraft.items.push({
           sku_id: found.sku_id,
           sku_name: found.sku_name,
           qty: this.addQty,
@@ -1013,14 +1152,19 @@ export default {
         const res = await axios.post('/api/storage-accuracy/simulate-order', { preset })
         if (res.data?.success) {
           this.orderResult = res.data
-          this.cartItems = (res.data.items || []).map(it => ({
-            sku_id: it.sku_id,
-            sku_name: it.sku_name,
-            qty: it.order_qty,
-            floor: it.floor,
-            bin_code: it.bin_code,
-            line_cf: it.line_cf
+          this.orderDrafts = (res.data.orders || []).map((ord, idx) => ({
+            id: Date.now() + idx,
+            orderNo: ord.orderNo,
+            items: (ord.items || []).map(it => ({
+              sku_id: it.sku_id,
+              sku_name: it.sku_name,
+              qty: it.order_qty,
+              floor: it.floor,
+              bin_code: it.bin_code,
+              line_cf: it.line_cf
+            }))
           }))
+          this.activeDraftIdx = 0
           this.startAnimation()
         }
       } catch (e) {
@@ -1029,23 +1173,32 @@ export default {
         this.simLoading = false
       }
     },
-    async simulateCustomCart() {
-      if (this.cartItems.length === 0) return
+    async simulateAllOrders() {
+      const validOrders = this.orderDrafts
+        .filter(o => o.items.length > 0)
+        .map(o => ({
+          orderNo: o.orderNo,
+          items: o.items.map(c => ({ sku_id: c.sku_id, qty: c.qty }))
+        }))
+      if (validOrders.length === 0) return
+
       this.simLoading = true
       this.stopTimer()
       try {
-        const res = await axios.post('/api/storage-accuracy/simulate-order', {
-          items: this.cartItems.map(c => ({ sku_id: c.sku_id, qty: c.qty }))
-        })
+        const res = await axios.post('/api/storage-accuracy/simulate-order', { orders: validOrders })
         if (res.data?.success) {
           this.orderResult = res.data
-          this.cartItems = (res.data.items || []).map(it => ({
-            sku_id: it.sku_id,
-            sku_name: it.sku_name,
-            qty: it.order_qty,
-            floor: it.floor,
-            bin_code: it.bin_code,
-            line_cf: it.line_cf
+          this.orderDrafts = (res.data.orders || []).map((ord, idx) => ({
+            id: Date.now() + idx,
+            orderNo: ord.orderNo,
+            items: (ord.items || []).map(it => ({
+              sku_id: it.sku_id,
+              sku_name: it.sku_name,
+              qty: it.order_qty,
+              floor: it.floor,
+              bin_code: it.bin_code,
+              line_cf: it.line_cf
+            }))
           }))
           this.startAnimation()
         }
@@ -1057,7 +1210,7 @@ export default {
     },
     startAnimation() {
       this.currentStepIdx = 0
-      this.stepProgress = 0
+      this.stepElapsedSec = 0
       if (this.orderResult?.steps?.[0]) {
         this.activeFloor = this.orderResult.steps[0].floor
       }
@@ -1072,9 +1225,11 @@ export default {
       if (this.isPlaying) {
         this.stopTimer()
       } else {
-        if (this.currentStepIdx >= (this.orderResult?.steps?.length || 1) - 1 && this.stepProgress >= 1) {
+        const steps = this.orderResult?.steps || []
+        const lastStep = steps[steps.length - 1]
+        if (this.currentStepIdx >= steps.length - 1 && this.stepElapsedSec >= (lastStep?.durationSec || 1)) {
           this.currentStepIdx = 0
-          this.stepProgress = 0
+          this.stepElapsedSec = 0
         }
         this.isPlaying = true
         this.runTimer()
@@ -1087,6 +1242,7 @@ export default {
         this.animTimer = null
       }
     },
+    // 逼真步行節奏：50ms 刷新一次，1x 速度每秒推進 5 秒作業時間（即 ~5.5m/s 真實步行節奏，轉彎與拿貨皆清晰可見）
     runTimer() {
       if (this.animTimer) clearInterval(this.animTimer)
       this.animTimer = setInterval(() => {
@@ -1094,21 +1250,24 @@ export default {
         const steps = this.orderResult.steps || []
         if (steps.length === 0) return
 
-        this.stepProgress += 0.08 * this.playSpeed
-        if (this.stepProgress >= 1) {
+        const curStep = steps[this.currentStepIdx]
+        const stepDur = Math.max(1.2, Number(curStep?.durationSec || 2))
+        this.stepElapsedSec += 0.25 * this.playSpeed
+
+        if (this.stepElapsedSec >= stepDur) {
           if (this.currentStepIdx < steps.length - 1) {
             this.currentStepIdx++
-            this.stepProgress = 0
+            this.stepElapsedSec = 0
             const nextStep = steps[this.currentStepIdx]
             if (nextStep && nextStep.floor && nextStep.floor !== this.activeFloor) {
               this.activeFloor = nextStep.floor
             }
           } else {
-            this.stepProgress = 1
+            this.stepElapsedSec = stepDur
             this.stopTimer()
           }
         }
-      }, 60)
+      }, 50)
     },
     manualSelectFloor(fl) {
       this.activeFloor = fl
@@ -1147,7 +1306,7 @@ export default {
 .route-workspace {
   flex: 1;
   display: grid;
-  grid-template-columns: 380px 1fr;
+  grid-template-columns: 390px 1fr;
   gap: 10px;
   min-height: 540px;
 }
@@ -1177,6 +1336,46 @@ export default {
   margin-left: 0 !important;
   flex: 1 1 auto;
 }
+
+.order-tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 6px 8px;
+  background: #0f172a;
+  border-bottom: 1px solid #334155;
+}
+.ord-tab-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #1e293b;
+  border: 1px solid #475569;
+  color: #cbd5e1;
+  padding: 3px 8px;
+  border-radius: 12px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.ord-tab-pill.active {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.18);
+  color: #ffffff;
+  font-weight: bold;
+}
+.ord-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.ord-close {
+  color: #94a3b8;
+  font-weight: bold;
+  margin-left: 2px;
+}
+.ord-close:hover { color: #f87171; }
+
 .sku-picker-box {
   display: flex;
   gap: 6px;
@@ -1190,13 +1389,13 @@ export default {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  min-height: 200px;
+  min-height: 180px;
 }
 .empty-cart-tip {
   color: #94a3b8;
   font-size: 12px;
   text-align: center;
-  padding: 32px 12px;
+  padding: 28px 12px;
   line-height: 1.6;
 }
 .cart-item-row {
@@ -1220,22 +1419,26 @@ export default {
   background: #0f172a;
   border: 1px solid #475569;
   border-radius: 6px;
-}
-.or-line-badge {
   font-size: 12px;
-  font-weight: bold;
-  padding: 4px 8px;
-  border-radius: 4px;
-  text-align: center;
-  margin-bottom: 6px;
 }
-.badge-small { background: rgba(250, 204, 21, 0.2); color: #fde047; border: 1px solid rgba(250, 204, 21, 0.5); }
-.badge-large { background: rgba(249, 115, 22, 0.2); color: #fdba74; border: 1px solid rgba(249, 115, 22, 0.5); }
-.or-stats-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+.or-total-head {
+  padding-bottom: 5px;
+  margin-bottom: 5px;
+  border-bottom: 1px solid #334155;
+}
+.or-sub-list {
+  display: flex;
+  flex-direction: column;
   gap: 4px;
-  font-size: 12px;
+  max-height: 95px;
+  overflow-y: auto;
+}
+.or-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
   color: #cbd5e1;
 }
 
@@ -1392,6 +1595,7 @@ export default {
 .tier-D { background: rgba(148, 163, 184, 0.2); color: #94a3b8; }
 .text-blue { color: #38bdf8; }
 .text-yellow { color: #facc15; }
+.text-orange { color: #fb923c; }
 .text-green { color: #4ade80; }
 .text-red { color: #f87171; }
 .text-dim { color: #94a3b8; }
