@@ -18,6 +18,13 @@
         >
           🗺️ 黃金區域最佳化配置建議（依庫存才數與熱度精算）
         </button>
+        <button
+          class="sub-tab-btn"
+          :class="{ active: subView === 'STATS' }"
+          @click="subView = 'STATS'"
+        >
+          📊 月銷量級距與優先移庫建議表
+        </button>
       </div>
       <div class="sub-hint">
         起點：<strong>7F-B 綠框出發區</strong> ｜ 終點：<strong>7F-A 小線出貨區 (≤30×21×39cm)</strong> 或 <strong>7F-B 大線出貨區</strong>
@@ -26,11 +33,11 @@
 
     <!-- ==================== 視角 1：模擬下單購買 ＋ 動態撿貨路線 ==================== -->
     <div v-if="subView === 'ROUTE'" class="route-workspace">
-      <!-- 左側：模擬購物車下單面板 -->
+      <!-- 左側：加寬版模擬購物車下單面板 -->
       <div class="order-builder-panel">
         <div class="panel-head">🛒 模擬下訂單購買品項</div>
 
-        <!-- 快速隨機下單按鈕 -->
+        <!-- 隨機下單按鈕（自適應換行不裁切） -->
         <div class="preset-btn-group">
           <el-button size="mini" type="primary" plain :loading="simLoading" @click="runPresetOrder('SMALL')">
             🎲 隨機小線訂單
@@ -51,7 +58,7 @@
             clearable
             size="mini"
             placeholder="搜尋商品ID或名稱加入訂單..."
-            style="flex: 1;"
+            style="flex: 1; min-width: 0;"
           >
             <el-option
               v-for="s in skuOptions.slice(0, 300)"
@@ -60,7 +67,7 @@
               :value="s.sku_id"
             />
           </el-select>
-          <el-input-number v-model="addQty" :min="1" :max="50" size="mini" style="width: 78px;" />
+          <el-input-number v-model="addQty" :min="1" :max="50" size="mini" style="width: 82px;" />
           <el-button size="mini" type="primary" :disabled="!selectedSkuToAdd" @click="addCartItem">
             +加入
           </el-button>
@@ -69,7 +76,7 @@
         <!-- 購物車明細 -->
         <div class="cart-list">
           <div v-if="cartItems.length === 0" class="empty-cart-tip">
-            請點上方「🎲 隨機生成訂單」或搜尋商品加入購物車，再按「開始模擬路線」！
+            請點上方「🎲 隨機生成訂單」或搜尋商品加入購物車，再按「送出模擬訂單」！
           </div>
           <div v-for="(item, idx) in cartItems" :key="item.sku_id + idx" class="cart-item-row">
             <div class="ci-main">
@@ -81,7 +88,7 @@
               </div>
             </div>
             <div class="ci-actions">
-              <el-input-number v-model="item.qty" :min="1" :max="99" size="mini" style="width: 74px;" />
+              <el-input-number v-model="item.qty" :min="1" :max="99" size="mini" style="width: 78px;" />
               <el-button size="mini" type="danger" icon="el-icon-delete" circle @click="cartItems.splice(idx, 1)" />
             </div>
           </div>
@@ -115,7 +122,7 @@
         </div>
       </div>
 
-      <!-- 右側：動態平面圖畫布 ＋ 步驟播放器 -->
+      <!-- 右側：寬螢幕 2×2 動態平面圖畫布 ＋ 步驟播放器 -->
       <div class="route-canvas-panel">
         <div class="canvas-toolbar">
           <div class="floor-pills">
@@ -126,21 +133,31 @@
               :class="{ active: activeFloor === fl, visited: visitedFloors.includes(fl) }"
               @click="manualSelectFloor(fl)"
             >
-              {{ fl === '7F' ? '7F 全層(A~D)' : fl }}
+              {{ fl === '7F' ? '7F 全層 (A~D 2×2)' : fl }}
               <span v-if="visitedFloors.includes(fl)" class="dot-ind">●</span>
             </button>
           </div>
 
-          <div v-if="orderResult" class="player-controls">
-            <el-button size="mini" type="primary" @click="togglePlay">
-              {{ isPlaying ? '⏸ 暫停' : '▶ 播放動態路線' }}
-            </el-button>
-            <el-button size="mini" plain @click="resetAnimation">⏮ 重播</el-button>
-            <el-select v-model="playSpeed" size="mini" style="width: 78px;">
-              <el-option label="1x 速" :value="1" />
-              <el-option label="2x 速" :value="2" />
-              <el-option label="4x 速" :value="4" />
-            </el-select>
+          <div class="toolbar-right-group">
+            <!-- 畫布縮放控制 -->
+            <div class="zoom-controls">
+              <el-button size="mini" plain @click="adjustZoom(-0.25)">－</el-button>
+              <span class="zoom-val">{{ Math.round(zoomScale * 100) }}%</span>
+              <el-button size="mini" plain @click="adjustZoom(0.25)">＋</el-button>
+              <el-button size="mini" plain @click="resetViewTransform">重置視角</el-button>
+            </div>
+
+            <div v-if="orderResult" class="player-controls">
+              <el-button size="mini" type="primary" @click="togglePlay">
+                {{ isPlaying ? '⏸ 暫停' : '▶ 播放' }}
+              </el-button>
+              <el-button size="mini" plain @click="resetAnimation">⏮ 重播</el-button>
+              <el-select v-model="playSpeed" size="mini" style="width: 76px;">
+                <el-option label="1x 速" :value="1" />
+                <el-option label="2x 速" :value="2" />
+                <el-option label="4x 速" :value="4" />
+              </el-select>
+            </div>
           </div>
         </div>
 
@@ -153,34 +170,42 @@
           </span>
         </div>
 
-        <!-- SVG 動態平面圖畫布 -->
-        <div class="svg-stage">
+        <!-- SVG 動態平面圖畫布（支援滾輪縮放與按住拖曳平移） -->
+        <div
+          class="svg-stage"
+          @wheel.prevent="onWheelZoom"
+          @mousedown="startPan"
+          @mousemove="onPan"
+          @mouseup="endPan"
+          @mouseleave="endPan"
+        >
           <svg
             :viewBox="`0 0 ${canvasMeta.widthM} ${canvasMeta.depthM}`"
             preserveAspectRatio="xMidYMid meet"
             class="sim-svg"
+            :style="{ transform: `translate(${panX}px, ${panY}px) scale(${zoomScale})` }"
           >
-            <!-- 7F 全層 A~D 拼接底圖 -->
+            <!-- 7F 全層 A~D 2×2 寬螢幕拼接底圖（上排 A、B；下排 C、D） -->
             <template v-if="activeFloor === '7F'">
-              <g v-for="(zName, zIdx) in ['A', 'B', 'C', 'D']" :key="zName">
+              <g v-for="zCfg in zones7F2x2" :key="zCfg.name">
                 <rect
-                  x="0"
-                  :y="zIdx * 60"
+                  :x="zCfg.ox"
+                  :y="zCfg.oy"
                   width="132"
                   height="60"
                   fill="#0b1120"
                   stroke="#334155"
                   stroke-width="0.6"
                 />
-                <text x="129" :y="zIdx * 60 + 6" fill="#38bdf8" font-size="3.2" font-weight="bold" text-anchor="end">
-                  7F-{{ zName }}區
+                <text :x="zCfg.ox + 129" :y="zCfg.oy + 5.5" fill="#38bdf8" font-size="3.4" font-weight="bold" text-anchor="end">
+                  7F-{{ zCfg.name }}區
                 </text>
                 <!-- 7F 貨架 -->
                 <rect
-                  v-for="(rk, rIdx) in get7FZoneRacks(zName)"
-                  :key="zName + rIdx"
-                  :x="rk.x"
-                  :y="zIdx * 60 + rk.y"
+                  v-for="(rk, rIdx) in get7FZoneRacks(zCfg.name)"
+                  :key="zCfg.name + rIdx"
+                  :x="zCfg.ox + rk.x"
+                  :y="zCfg.oy + rk.y"
                   :width="rk.w"
                   :height="rk.h"
                   fill="#1e293b"
@@ -189,46 +214,46 @@
                 />
               </g>
 
-              <!-- 圖2 綠色框：出發位置 (7F-B區) -->
+              <!-- 圖2 綠色框：出發位置 (7F-B區右上象限：ox=136, oy=0) -->
               <rect
-                x="72"
-                y="72"
+                :x="136 + 72"
+                :y="0 + 12"
                 width="12"
                 height="36"
-                fill="rgba(34, 197, 94, 0.18)"
+                fill="rgba(34, 197, 94, 0.2)"
                 stroke="#22c55e"
                 stroke-width="0.8"
                 stroke-dasharray="1.5,1"
               />
-              <text x="78" y="90" fill="#4ade80" font-size="2.6" font-weight="bold" text-anchor="middle">
+              <text :x="136 + 78" :y="0 + 30" fill="#4ade80" font-size="2.8" font-weight="bold" text-anchor="middle">
                 出發區(綠框)
               </text>
 
-              <!-- 圖1 黃色框：7F-A 小線出貨區 -->
+              <!-- 圖1 黃色框：7F-A 小線出貨區 (ox=0, oy=0) -->
               <rect
                 x="84"
                 y="12"
                 width="12"
                 height="24"
-                fill="rgba(250, 204, 21, 0.18)"
+                fill="rgba(250, 204, 21, 0.2)"
                 stroke="#facc15"
                 stroke-width="0.8"
               />
-              <text x="90" y="24" fill="#fde047" font-size="2.4" font-weight="bold" text-anchor="middle">
+              <text x="90" y="24" fill="#fde047" font-size="2.6" font-weight="bold" text-anchor="middle">
                 小線出貨區
               </text>
 
-              <!-- 圖2 黃色框：7F-B 大線出貨區 -->
+              <!-- 圖2 黃色框：7F-B 大線出貨區 (ox=136, oy=0) -->
               <rect
-                x="88"
-                y="60"
+                :x="136 + 88"
+                y="0"
                 width="7"
                 height="58"
-                fill="rgba(249, 115, 22, 0.2)"
+                fill="rgba(249, 115, 22, 0.22)"
                 stroke="#fb923c"
                 stroke-width="0.8"
               />
-              <text x="91.5" y="90" fill="#fdba74" font-size="2.3" font-weight="bold" text-anchor="middle">
+              <text :x="136 + 91.5" y="30" fill="#fdba74" font-size="2.5" font-weight="bold" text-anchor="middle">
                 大線出貨
               </text>
             </template>
@@ -273,7 +298,7 @@
               v-if="floorFullPolylinePoints"
               :points="floorFullPolylinePoints"
               fill="none"
-              stroke="rgba(56, 189, 248, 0.35)"
+              stroke="rgba(56, 189, 248, 0.4)"
               stroke-width="0.8"
               stroke-dasharray="1.5,1"
             />
@@ -292,7 +317,7 @@
             <!-- 目標儲位標記點 -->
             <g v-for="(pt, idx) in floorPickMarkers" :key="'mk' + idx">
               <circle :cx="pt.x" :cy="pt.y" r="1.4" fill="#facc15" stroke="#0f172a" stroke-width="0.3" />
-              <text :x="pt.x + 1.8" :y="pt.y + 0.8" fill="#fef08a" font-size="2.2" font-weight="bold">
+              <text :x="pt.x + 1.8" :y="pt.y + 0.8" fill="#fef08a" font-size="2.3" font-weight="bold">
                 #{{ pt.seq }} {{ pt.bin }}
               </text>
             </g>
@@ -305,12 +330,13 @@
               <circle :cx="walkerPos.x" :cy="walkerPos.y" r="1.5" fill="#22c55e" stroke="#ffffff" stroke-width="0.4" />
             </g>
           </svg>
+          <div class="canvas-tip-overlay">💡 滾輪可放大縮小，按住滑鼠左鍵可拖曳平移平面圖</div>
         </div>
       </div>
     </div>
 
     <!-- ==================== 視角 2：黃金區域最佳化配置建議平面圖 ==================== -->
-    <div v-else class="golden-workspace" v-loading="goldenLoading">
+    <div v-else-if="subView === 'GOLDEN'" class="golden-workspace" v-loading="goldenLoading">
       <div class="golden-header-bar">
         <div>
           <strong>📊 庫存精算總量：</strong>
@@ -354,6 +380,76 @@
         </div>
       </div>
     </div>
+
+    <!-- ==================== 視角 3：月銷量級距與優先移庫建議表 ==================== -->
+    <div v-else class="stats-workspace">
+      <div class="panel-card">
+        <div class="panel-head">📊 現況 80 庫月銷量級距與黃金區位佔比分析</div>
+        <div class="table-scroll">
+          <table class="dark-table">
+            <thead>
+              <tr>
+                <th>月銷級距</th>
+                <th>品項數</th>
+                <th>儲位筆數</th>
+                <th>月總銷量</th>
+                <th>月揀貨單天數</th>
+                <th>已放黃金區位</th>
+                <th>黃金區位佔比</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="t in simData.tierDistribution" :key="t.tier">
+                <td><span class="tier-pill" :class="`tier-${t.tier}`">{{ t.label }}</span></td>
+                <td class="font-bold">{{ t.skuCount.toLocaleString() }}</td>
+                <td>{{ t.binCount.toLocaleString() }}</td>
+                <td class="text-yellow font-bold">{{ Math.round(t.totalSales).toLocaleString() }}</td>
+                <td class="text-blue font-bold">{{ Math.round(t.pickFreq).toLocaleString() }}</td>
+                <td class="text-green font-bold">{{ t.goldenBins.toLocaleString() }}</td>
+                <td class="font-bold">
+                  {{ t.binCount > 0 ? ((t.goldenBins / t.binCount) * 100).toFixed(1) : 0 }}%
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-head">🚀 優先移庫建議：關閉中殘留庫存 / 庫區爆品 / 遠端爆品（Top 15）</div>
+        <div class="table-scroll">
+          <table class="dark-table">
+            <thead>
+              <tr>
+                <th>商品ID</th>
+                <th>商品名稱</th>
+                <th>月銷量</th>
+                <th>目前樓層/儲位</th>
+                <th>目前用途</th>
+                <th>往返距離</th>
+                <th>往返時間</th>
+                <th>優先處置建議</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="!simData.topMoveCandidates || simData.topMoveCandidates.length === 0">
+                <td colspan="8" class="empty-td">🎉 目前無關閉中殘留庫存或急需前移的爆品！</td>
+              </tr>
+              <tr v-for="(c, i) in simData.topMoveCandidates" :key="i">
+                <td class="text-blue font-bold clickable-sku" @click="$copySkuId(c.sku_id)">{{ c.sku_id }}</td>
+                <td class="text-left clickable-prod-name" @click="$openProductWeb(c.sku_id)">{{ c.sku_name }}</td>
+                <td class="text-yellow font-bold">{{ c.monthly_sales }}</td>
+                <td class="text-red font-bold">{{ c.floor }} / {{ c.bin_code }}</td>
+                <td><span class="role-pill" :class="`role-${c.zoneRole}`">{{ c.zone_role_label }}</span></td>
+                <td class="text-yellow font-bold">{{ c.roundTripM }} m</td>
+                <td class="text-blue font-bold">{{ c.roundTripTimeLabel || '-' }}</td>
+                <td class="text-left text-green">{{ c.moveReason }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -364,6 +460,12 @@ import { FLOOR_MODULES } from '../utils/floorLayoutData.js'
 
 export default {
   name: 'PickRouteSimulator',
+  props: {
+    simData: {
+      type: Object,
+      default: () => ({ tierDistribution: [], topMoveCandidates: [] })
+    }
+  },
   data() {
     return {
       subView: 'ROUTE',
@@ -381,6 +483,14 @@ export default {
       stepProgress: 0,
       animTimer: null,
 
+      // 畫布縮放與平移
+      zoomScale: 1,
+      panX: 0,
+      panY: 0,
+      isPanning: false,
+      panStartX: 0,
+      panStartY: 0,
+
       goldenLoading: false,
       goldenData: {
         hasData: false,
@@ -391,6 +501,14 @@ export default {
     }
   },
   computed: {
+    zones7F2x2() {
+      return [
+        { name: 'A', ox: 0, oy: 0 },
+        { name: 'B', ox: 136, oy: 0 },
+        { name: 'C', ox: 0, oy: 64 },
+        { name: 'D', ox: 136, oy: 64 }
+      ]
+    },
     availableFloors() {
       return ['7F', '6F', '8F', '3F', '4F', '2F西', '2F東']
     },
@@ -403,7 +521,8 @@ export default {
     },
     canvasMeta() {
       if (this.activeFloor === '7F') {
-        return { widthM: 132, depthM: 240, rooms: [], racks: [] }
+        // 2x2 寬螢幕並排：寬 268m × 深 124m
+        return { widthM: 268, depthM: 124, rooms: [], racks: [] }
       }
       const modKey = this.activeFloor === '2F西' || this.activeFloor === '2F東' ? '2F' : this.activeFloor
       const mod = FLOOR_MODULES[modKey] || FLOOR_MODULES[this.activeFloor]
@@ -429,10 +548,11 @@ export default {
       let seq = 1
       this.orderResult.steps.forEach(st => {
         if (st.type === 'PICK' && st.floor === this.activeFloor) {
+          const mapped = this.mapCoordTo2x2(st.floor, st.to.x, st.to.y)
           list.push({
             seq: seq++,
-            x: st.to.x,
-            y: st.to.y,
+            x: mapped.x,
+            y: mapped.y,
             bin: st.item?.bin_code || ''
           })
         }
@@ -444,7 +564,10 @@ export default {
       const pts = []
       this.orderResult.steps.forEach(st => {
         if (st.floor === this.activeFloor && Array.isArray(st.waypoints)) {
-          st.waypoints.forEach(w => pts.push(`${w.x},${w.y}`))
+          st.waypoints.forEach(w => {
+            const m = this.mapCoordTo2x2(st.floor, w.x, w.y)
+            pts.push(`${m.x},${m.y}`)
+          })
         }
       })
       return pts.join(' ')
@@ -452,8 +575,10 @@ export default {
     walkerPos() {
       const st = this.currentStepObj
       if (!st) return null
-      const x = st.from.x + (st.to.x - st.from.x) * this.stepProgress
-      const y = st.from.y + (st.to.y - st.from.y) * this.stepProgress
+      const p1 = this.mapCoordTo2x2(st.floor, st.from.x, st.from.y)
+      const p2 = this.mapCoordTo2x2(st.floor, st.to.x, st.to.y)
+      const x = p1.x + (p2.x - p1.x) * this.stepProgress
+      const y = p1.y + (p2.y - p1.y) * this.stepProgress
       return { floor: st.floor, x: Number(x.toFixed(2)), y: Number(y.toFixed(2)) }
     },
     floorWalkedPolylinePoints() {
@@ -463,9 +588,13 @@ export default {
         const st = this.orderResult.steps[i]
         if (!st || st.floor !== this.activeFloor) continue
         if (i < this.currentStepIdx) {
-          (st.waypoints || []).forEach(w => pts.push(`${w.x},${w.y}`))
+          (st.waypoints || []).forEach(w => {
+            const m = this.mapCoordTo2x2(st.floor, w.x, w.y)
+            pts.push(`${m.x},${m.y}`)
+          })
         } else if (this.walkerPos) {
-          pts.push(`${st.from.x},${st.from.y}`)
+          const p1 = this.mapCoordTo2x2(st.floor, st.from.x, st.from.y)
+          pts.push(`${p1.x},${p1.y}`)
           pts.push(`${this.walkerPos.x},${this.walkerPos.y}`)
         }
       }
@@ -479,6 +608,14 @@ export default {
     this.stopTimer()
   },
   methods: {
+    // 將後端回傳的 7F 垂直串接座標 (y: 0~240) 轉換為 2×2 寬螢幕並排座標
+    mapCoordTo2x2(floor, x, y) {
+      if (floor !== '7F') return { x, y }
+      if (y < 60) return { x, y }                         // A區 (左上)
+      if (y < 120) return { x: x + 136, y: y - 60 }       // B區 (右上)
+      if (y < 180) return { x, y: y - 120 + 64 }          // C區 (左下)
+      return { x: x + 136, y: y - 180 + 64 }              // D區 (右下)
+    },
     get7FZoneRacks(zLetter) {
       const mod = FLOOR_MODULES['7F']
       return mod?.zoneRacks?.[`7F-${zLetter}`] || []
@@ -488,6 +625,30 @@ export default {
       const m = Math.floor(s / 60)
       const r = s % 60
       return m > 0 ? `${m}分${String(r).padStart(2, '0')}秒` : `${r}秒`
+    },
+    adjustZoom(delta) {
+      this.zoomScale = Math.min(3.5, Math.max(0.75, Number((this.zoomScale + delta).toFixed(2))))
+    },
+    onWheelZoom(e) {
+      this.adjustZoom(e.deltaY < 0 ? 0.15 : -0.15)
+    },
+    resetViewTransform() {
+      this.zoomScale = 1
+      this.panX = 0
+      this.panY = 0
+    },
+    startPan(e) {
+      this.isPanning = true
+      this.panStartX = e.clientX - this.panX
+      this.panStartY = e.clientY - this.panY
+    },
+    onPan(e) {
+      if (!this.isPanning) return
+      this.panX = e.clientX - this.panStartX
+      this.panY = e.clientY - this.panStartY
+    },
+    endPan() {
+      this.isPanning = false
     },
     async fetchLookupSkus() {
       try {
@@ -608,7 +769,6 @@ export default {
           if (this.currentStepIdx < steps.length - 1) {
             this.currentStepIdx++
             this.stepProgress = 0
-            // 跨樓層搭電梯時自動切換畫布樓層
             const nextStep = steps[this.currentStepIdx]
             if (nextStep && nextStep.floor && nextStep.floor !== this.activeFloor) {
               this.activeFloor = nextStep.floor
@@ -622,6 +782,7 @@ export default {
     },
     manualSelectFloor(fl) {
       this.activeFloor = fl
+      this.resetViewTransform()
     },
     switchToGoldenView() {
       this.subView = 'GOLDEN'
@@ -648,14 +809,15 @@ export default {
 
 <style scoped>
 .sim-lab-wrap {
+  flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   background: #0f172a;
   border: 1px solid #334155;
   border-radius: 8px;
   padding: 10px;
-  min-height: 540px;
+  min-height: 600px;
 }
 .sub-mode-bar {
   display: flex;
@@ -666,29 +828,30 @@ export default {
   border-bottom: 1px solid #334155;
   padding-bottom: 8px;
 }
-.sub-tabs { display: flex; gap: 8px; }
+.sub-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
 .sub-tab-btn {
   background: #1e293b;
   color: #cbd5e1;
   border: 1px solid #475569;
-  padding: 6px 12px;
+  padding: 6px 14px;
   border-radius: 6px;
   font-size: 12px;
   font-weight: bold;
   cursor: pointer;
 }
 .sub-tab-btn.active {
-  background: rgba(56, 189, 248, 0.2);
+  background: rgba(56, 189, 248, 0.22);
   color: #38bdf8;
   border-color: #38bdf8;
 }
 .sub-hint { font-size: 12px; color: #94a3b8; }
 
 .route-workspace {
+  flex: 1;
   display: grid;
-  grid-template-columns: 350px 1fr;
+  grid-template-columns: 400px 1fr;
   gap: 10px;
-  min-height: 480px;
+  min-height: 540px;
 }
 .order-builder-panel, .route-canvas-panel {
   background: #1e293b;
@@ -706,11 +869,15 @@ export default {
   border-bottom: 1px solid #334155;
 }
 .preset-btn-group {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 8px;
   border-bottom: 1px solid #334155;
+}
+.preset-btn-group .el-button {
+  margin-left: 0 !important;
+  flex: 1 1 auto;
 }
 .sku-picker-box {
   display: flex;
@@ -725,13 +892,14 @@ export default {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 240px;
+  min-height: 200px;
 }
 .empty-cart-tip {
   color: #94a3b8;
   font-size: 12px;
   text-align: center;
-  padding: 24px 10px;
+  padding: 32px 12px;
+  line-height: 1.6;
 }
 .cart-item-row {
   display: flex;
@@ -788,7 +956,7 @@ export default {
   background: #1e293b;
   color: #94a3b8;
   border: 1px solid #334155;
-  padding: 4px 9px;
+  padding: 4px 10px;
   border-radius: 4px;
   font-size: 11px;
   cursor: pointer;
@@ -796,6 +964,10 @@ export default {
 .fl-pill.visited { color: #e2e8f0; border-color: #64748b; }
 .fl-pill.active { background: #0284c7; color: #ffffff; border-color: #38bdf8; font-weight: bold; }
 .dot-ind { color: #4ade80; margin-left: 3px; }
+
+.toolbar-right-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.zoom-controls { display: flex; align-items: center; gap: 4px; }
+.zoom-val { font-size: 11px; color: #cbd5e1; min-width: 38px; text-align: center; }
 .player-controls { display: flex; align-items: center; gap: 6px; }
 
 .step-banner {
@@ -815,21 +987,38 @@ export default {
 .sb-metrics { white-space: nowrap; color: #cbd5e1; }
 
 .svg-stage {
+  position: relative;
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
   background: #020617;
-  padding: 8px;
-  min-height: 420px;
+  overflow: hidden;
+  cursor: grab;
+  min-height: 480px;
 }
+.svg-stage:active { cursor: grabbing; }
 .sim-svg {
   width: 100%;
-  height: 440px;
-  max-height: 480px;
+  height: 100%;
+  min-height: 480px;
+  transform-origin: center center;
+  transition: transform 0.05s linear;
+}
+.canvas-tip-overlay {
+  position: absolute;
+  bottom: 8px;
+  right: 10px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid #334155;
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: #94a3b8;
+  pointer-events: none;
 }
 
-.golden-workspace {
+.golden-workspace, .stats-workspace {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -846,9 +1035,9 @@ export default {
 }
 .golden-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
   gap: 10px;
-  max-height: 480px;
+  max-height: 540px;
   overflow-y: auto;
 }
 .golden-zone-card {
@@ -875,9 +1064,38 @@ export default {
 .gz-cat-item { background: #0f172a; padding: 5px 8px; border-radius: 4px; border: 1px solid #334155; font-size: 11px; }
 .gz-cat-head { display: flex; justify-content: space-between; }
 .gz-sub-zones { color: #94a3b8; margin-top: 2px; }
+
+.panel-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
+.table-scroll { max-height: 280px; overflow: auto; }
+.dark-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.dark-table th {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: #0f172a;
+  color: #cbd5e1;
+  padding: 8px 6px;
+  border-bottom: 1px solid #475569;
+  border-right: 1px solid #334155;
+  white-space: nowrap;
+}
+.dark-table td { padding: 6px 8px; border-bottom: 1px solid #334155; border-right: 1px solid #334155; text-align: center; }
+.text-left { text-align: left !important; }
+.empty-td { padding: 24px !important; color: #94a3b8; }
+.role-pill { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: bold; }
+.role-PICK { background: rgba(74, 222, 128, 0.16); color: #4ade80; }
+.role-STORAGE { background: rgba(56, 189, 248, 0.16); color: #38bdf8; }
+.role-BOTH { background: rgba(250, 204, 21, 0.16); color: #facc15; }
+.role-CLOSED { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+.tier-pill { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: bold; }
+.tier-A { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+.tier-B { background: rgba(250, 204, 21, 0.2); color: #facc15; }
+.tier-C { background: rgba(56, 189, 248, 0.2); color: #38bdf8; }
+.tier-D { background: rgba(148, 163, 184, 0.2); color: #94a3b8; }
 .text-blue { color: #38bdf8; }
 .text-yellow { color: #facc15; }
 .text-green { color: #4ade80; }
+.text-red { color: #f87171; }
 .text-dim { color: #94a3b8; }
 .font-bold { font-weight: bold; }
 </style>
