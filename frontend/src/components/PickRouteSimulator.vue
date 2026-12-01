@@ -87,7 +87,7 @@
         </div>
       </div>
 
-      <!-- 右側：全樓層橫向連通平面圖畫布 ＋ 步驟播放器 -->
+      <!-- 右側：真實建築比例連通平面圖畫布 ＋ 步驟播放器 -->
       <div class="route-canvas-panel">
         <div class="canvas-toolbar">
           <div class="floor-pills">
@@ -133,7 +133,7 @@
           </span>
         </div>
 
-        <!-- SVG 橫向連通平面圖畫布 -->
+        <!-- SVG 高精細建築連通平面圖畫布 -->
         <div
           class="svg-stage"
           @wheel.prevent="onWheelZoom"
@@ -143,23 +143,57 @@
           @mouseleave="endPan"
         >
           <svg
-            :viewBox="`0 0 ${connectedFloorPlan.widthM} ${connectedFloorPlan.depthM}`"
+            :viewBox="`-4 -8 ${connectedFloorPlan.widthM + 8} ${connectedFloorPlan.depthM + 14}`"
             preserveAspectRatio="xMidYMid meet"
             class="sim-svg"
             :style="{ transform: `translate(${panX}px, ${panY}px) scale(${zoomScale})` }"
           >
+            <!-- 頂部東側碼頭橫幅 -->
+            <rect
+              x="0"
+              y="-6.5"
+              :width="connectedFloorPlan.widthM"
+              height="4.8"
+              rx="0.6"
+              fill="rgba(250, 204, 21, 0.14)"
+              stroke="rgba(250, 204, 21, 0.6)"
+              stroke-width="0.25"
+            />
+            <text
+              :x="connectedFloorPlan.widthM / 2"
+              y="-3.3"
+              fill="#fde047"
+              font-size="2.6"
+              font-weight="bold"
+              text-anchor="middle"
+            >
+              ▲ 東側碼頭方向（柱心距 12m｜左 A → 右 D 連通視角）
+            </text>
+
+            <!-- 底部西側標示 -->
+            <text
+              :x="connectedFloorPlan.widthM / 2"
+              :y="connectedFloorPlan.depthM + 4.2"
+              fill="#64748b"
+              font-size="2.4"
+              font-weight="bold"
+              text-anchor="middle"
+            >
+              ▼ 西側方向
+            </text>
+
+            <!-- 建築外框底板 -->
             <rect
               x="0"
               y="0"
               :width="connectedFloorPlan.widthM"
               :height="connectedFloorPlan.depthM"
-              fill="#0b1120"
-              stroke="#475569"
-              stroke-width="0.6"
+              fill="#090e1a"
+              stroke="#64748b"
+              stroke-width="0.45"
             />
-            <text x="4" y="4.2" fill="#64748b" font-size="3" font-weight="bold">▲ 東側（上）</text>
-            <text x="4" :y="connectedFloorPlan.depthM - 1.5" fill="#64748b" font-size="3" font-weight="bold">▼ 西側（下）</text>
 
+            <!-- 連通分區區塊 (A / B / C / D) -->
             <g v-for="sec in connectedFloorPlan.sections" :key="sec.id">
               <rect
                 :x="sec.ox"
@@ -168,14 +202,14 @@
                 :height="sec.h"
                 :fill="sec.closed ? 'rgba(239, 68, 68, 0.08)' : 'transparent'"
                 stroke="#334155"
-                stroke-width="0.5"
-                stroke-dasharray="2,1"
+                stroke-width="0.35"
+                stroke-dasharray="1.5,1"
               />
               <text
                 :x="sec.ox + sec.w / 2"
-                :y="sec.oy + 5"
+                :y="sec.oy + 3.6"
                 :fill="sec.closed ? '#f87171' : '#38bdf8'"
-                font-size="3.4"
+                font-size="2.8"
                 font-weight="bold"
                 text-anchor="middle"
               >
@@ -183,22 +217,25 @@
               </text>
             </g>
 
+            <!-- 建築固定隔間（機房、樓梯、電梯、排煙管道） -->
             <g v-for="(rm, idx) in connectedFloorPlan.rooms" :key="'rm' + idx">
               <rect
                 :x="rm.x"
                 :y="rm.y"
                 :width="rm.w"
                 :height="rm.h"
-                :fill="rm.fill || '#1e293b'"
+                :fill="rm.fill || 'rgba(51, 65, 85, 0.38)'"
                 :stroke="rm.stroke || '#475569'"
-                stroke-width="0.35"
+                :stroke-dasharray="rm.dashed ? '1.2,0.8' : 'none'"
+                stroke-width="0.25"
+                rx="0.3"
               />
               <text
-                v-if="rm.label"
+                v-if="rm.label && rm.w >= 2.2 && rm.h >= 2.0"
                 :x="rm.x + rm.w / 2"
-                :y="rm.y + rm.h / 2 + 1"
-                :fill="rm.textColor || '#cbd5e1'"
-                :font-size="rm.fontSize || 2.4"
+                :y="rm.y + rm.h / 2 + 0.6"
+                :fill="rm.textColor || '#94a3b8'"
+                :font-size="rm.fontSize || Math.min(2.1, Math.max(1.1, Math.min(rm.w, rm.h) * 0.28))"
                 font-weight="bold"
                 text-anchor="middle"
               >
@@ -206,52 +243,123 @@
               </text>
             </g>
 
+            <!-- 夾層／挑高分界線 -->
+            <g v-for="(dv, idx) in connectedFloorPlan.dividers" :key="'dv' + idx">
+              <line
+                :x1="dv.x1"
+                :y1="dv.y1"
+                :x2="dv.x2"
+                :y2="dv.y2"
+                stroke="#38bdf8"
+                stroke-width="0.3"
+                stroke-dasharray="1.5,1"
+              />
+            </g>
+
+            <!-- 真實貨架群（與樓層儲位平面配置圖同款樣式與儲位標示） -->
+            <g v-for="(rk, idx) in connectedFloorPlan.racks" :key="'rk' + idx">
+              <rect
+                :x="rk.x"
+                :y="rk.y"
+                :width="rk.w"
+                :height="rk.h"
+                :fill="rk.fill || '#1e293b'"
+                :stroke="rk.stroke || '#64748b'"
+                stroke-width="0.16"
+                rx="0.15"
+              >
+                <title>{{ rk.label }}</title>
+              </rect>
+              <text
+                v-if="rk.shortLabel && (rk.w >= 3.2 || rk.h >= 5.5)"
+                :x="rk.x + rk.w / 2"
+                :y="rk.y + rk.h / 2 + 0.35"
+                fill="#cbd5e1"
+                font-size="0.95"
+                font-weight="bold"
+                text-anchor="middle"
+                :transform="rk.h > rk.w * 1.6 ? `rotate(-90, ${rk.x + rk.w / 2}, ${rk.y + rk.h / 2})` : undefined"
+              >
+                {{ rk.shortLabel }}
+              </text>
+            </g>
+
+            <!-- 建築結構柱位 (12m 柱心方塊) -->
             <rect
-              v-for="(rk, idx) in connectedFloorPlan.racks"
-              :key="'rk' + idx"
-              :x="rk.x"
-              :y="rk.y"
-              :width="rk.w"
-              :height="rk.h"
-              :fill="rk.fill || '#1e293b'"
-              :stroke="rk.stroke || '#64748b'"
-              stroke-width="0.25"
+              v-for="(col, cIdx) in connectedFloorPlan.columns"
+              :key="'col' + cIdx"
+              :x="col.x - 0.45"
+              :y="col.y - 0.45"
+              width="0.9"
+              height="0.9"
+              fill="#020617"
+              stroke="#94a3b8"
+              stroke-width="0.18"
             />
 
+            <!-- 7F 專用作業區標記（出發綠框、小線出貨黃框、大線出貨橘黃框） -->
+            <g v-for="(ov, idx) in connectedFloorPlan.overlays" :key="'ov' + idx">
+              <rect
+                :x="ov.x"
+                :y="ov.y"
+                :width="ov.w"
+                :height="ov.h"
+                :fill="ov.fill"
+                :stroke="ov.stroke"
+                stroke-width="0.45"
+                :stroke-dasharray="ov.dashed ? '1.4,0.9' : 'none'"
+                rx="0.5"
+              />
+              <text
+                :x="ov.x + ov.w / 2"
+                :y="ov.y + ov.h / 2 + 0.7"
+                :fill="ov.textColor"
+                :font-size="ov.fontSize || 2.1"
+                font-weight="bold"
+                text-anchor="middle"
+              >
+                {{ ov.label }}
+              </text>
+            </g>
+
+            <!-- 當前樓層完整路徑底線（虛線） -->
             <polyline
               v-if="floorFullPolylinePoints"
               :points="floorFullPolylinePoints"
               fill="none"
-              stroke="rgba(56, 189, 248, 0.45)"
-              stroke-width="0.9"
-              stroke-dasharray="1.8,1.2"
+              stroke="rgba(56, 189, 248, 0.55)"
+              stroke-width="0.65"
+              stroke-dasharray="1.4,1"
             />
 
+            <!-- 已走過路徑（亮綠色實線） -->
             <polyline
               v-if="floorWalkedPolylinePoints"
               :points="floorWalkedPolylinePoints"
               fill="none"
               stroke="#4ade80"
-              stroke-width="1.4"
+              stroke-width="1.05"
               stroke-linecap="round"
               stroke-linejoin="round"
             />
 
+            <!-- 目標儲位標記點 -->
             <g v-for="(pt, idx) in floorPickMarkers" :key="'mk' + idx">
-              <circle :cx="pt.x" :cy="pt.y" r="1.6" fill="#facc15" stroke="#0f172a" stroke-width="0.35" />
-              <text :x="pt.x + 2.0" :y="pt.y + 0.9" fill="#fef08a" font-size="2.5" font-weight="bold">
+              <circle :cx="pt.x" :cy="pt.y" r="1.35" fill="#facc15" stroke="#0f172a" stroke-width="0.3" />
+              <text :x="pt.x + 1.8" :y="pt.y + 0.7" fill="#fef08a" font-size="2.1" font-weight="bold">
                 #{{ pt.seq }} {{ pt.bin }}
               </text>
             </g>
 
+            <!-- 移動人員動態光點 -->
             <g v-if="walkerPos && walkerPos.floor === activeFloor">
-              <circle :cx="walkerPos.x" :cy="walkerPos.y" r="3.0" fill="rgba(74, 222, 128, 0.35)">
-                <animate attributeName="r" values="2.2;4.2;2.2" dur="1.1s" repeatCount="indefinite" />
+              <circle :cx="walkerPos.x" :cy="walkerPos.y" r="2.6" fill="rgba(74, 222, 128, 0.35)">
+                <animate attributeName="r" values="1.8;3.6;1.8" dur="1.1s" repeatCount="indefinite" />
               </circle>
-              <circle :cx="walkerPos.x" :cy="walkerPos.y" r="1.7" fill="#22c55e" stroke="#ffffff" stroke-width="0.45" />
+              <circle :cx="walkerPos.x" :cy="walkerPos.y" r="1.4" fill="#22c55e" stroke="#ffffff" stroke-width="0.35" />
             </g>
           </svg>
-          <div class="canvas-tip-overlay">💡 視角：上東、下西，左 A → 右 D ｜ 滾輪縮放、按住拖曳平移</div>
+          <div class="canvas-tip-overlay">💡 滾輪可無段放大看清貨架儲位編號，按住滑鼠左鍵可拖曳平移</div>
         </div>
       </div>
     </div>
@@ -377,6 +485,13 @@
 <script>
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
+import { FLOOR_2F } from '../utils/floors/floor2F.js'
+import { FLOOR_3F } from '../utils/floors/floor3F.js'
+import { FLOOR_4F } from '../utils/floors/floor4F.js'
+import { FLOOR_6F } from '../utils/floors/floor6F.js'
+import { FLOOR_7F } from '../utils/floors/floor7F.js'
+import { FLOOR_8F } from '../utils/floors/floor8F.js'
+import { SHELL_2F_EAST, SHELL_2F_WEST, SHELL_3F_BC, SHELL_6F, SHELL_7F, SHELL_8F } from '../utils/architecturalShells.js'
 
 export default {
   name: 'PickRouteSimulator',
@@ -439,7 +554,7 @@ export default {
         { key: '6F', label: '6F 東側 (B~D 3區)' },
         { key: '8F', label: '8F 東側 (A~D 4區)' },
         { key: '3F', label: '3F 中央重型架 (B/C 2區)' },
-        { key: '4F', label: '4F 貴重區 (B區)' },
+        { key: '4F', label: '4F 貴重區 (4B完整圖)' },
         { key: '2F西', label: '2F 西側 (B/C 2區)' },
         { key: '2F東', label: '2F 東側 (A~C 3區)' }
       ]
@@ -451,172 +566,276 @@ export default {
       if (!this.orderResult || !this.orderResult.steps) return null
       return this.orderResult.steps[this.currentStepIdx] || null
     },
+    // 直接讀取真實樓層模組並旋轉/拼接為圖4統一方向（上東、下西，左A→右D）
     connectedFloorPlan() {
       const fl = this.activeFloor
 
+      const extractShortLabel = (label, xCode) => {
+        const m = String(label || '').match(/80([A-Z0-9]{2,4}\d{2,3})/)
+        return m ? m[1] : xCode
+      }
+
+      // 1. 7F 全層 (240m × 132m)：將 east-right (132m寬×60m深) 逆時針轉90度為 (60m寬×132m深)，並排 A, B, C, D
       if (fl === '7F') {
+        const zoneKeys = [
+          { key: '7F-A', title: '7F-A 區 (AGV + N55~69)', ox: 0 },
+          { key: '7F-B', title: '7F-B 區 (N35~53)', ox: 60 },
+          { key: '7F-C', title: '7F-C 區 (N15~34)', ox: 120 },
+          { key: '7F-D', title: '7F-D 區 (N01~14 + S01~05)', ox: 180 }
+        ]
+        const sections = []
+        const rooms = []
         const racks = []
-        for (let col = 0; col < 14; col++) {
-          racks.push({ x: 4 + col * 3.7, y: 46, w: 1.4, h: 52, fill: '#1e3a2f', stroke: '#4ade80' })
-          racks.push({ x: 4 + col * 3.7, y: 102, w: 1.4, h: 20 })
-        }
-        for (let col = 0; col < 18; col++) {
-          racks.push({ x: 62 + col * 3.1, y: 62, w: 1.3, h: 60 })
-        }
-        for (let col = 0; col < 18; col++) {
-          racks.push({ x: 122 + col * 3.1, y: 32, w: 1.3, h: 90 })
-        }
-        for (let col = 0; col < 17; col++) {
-          racks.push({ x: 182 + col * 3.1, y: 32, w: 1.3, h: 90 })
-        }
+        const columns = []
+        const dividers = []
 
-        return {
-          widthM: 240,
-          depthM: 132,
-          sections: [
-            { id: '7F-A', ox: 0, oy: 0, w: 60, h: 132, title: '7F-A 區 (AGV + N55~69)' },
-            { id: '7F-B', ox: 60, oy: 0, w: 60, h: 132, title: '7F-B 區 (N35~53)' },
-            { id: '7F-C', ox: 120, oy: 0, w: 60, h: 132, title: '7F-C 區 (N15~34)' },
-            { id: '7F-D', ox: 180, oy: 0, w: 60, h: 132, title: '7F-D 區 (N01~14 + S01~05)' }
-          ],
-          rooms: [
-            { x: 14, y: 24, w: 22, h: 18, label: '小線出貨區 (≤30×21×39)', fill: 'rgba(250, 204, 21, 0.22)', stroke: '#facc15', textColor: '#fde047', fontSize: 2.3 },
-            { x: 76, y: 58, w: 16, h: 20, label: '出發區 (綠框)', fill: 'rgba(34, 197, 94, 0.25)', stroke: '#22c55e', textColor: '#4ade80', fontSize: 2.5 },
-            { x: 64, y: 32, w: 52, h: 12, label: '大線出貨點名區 (7F-B)', fill: 'rgba(249, 115, 22, 0.22)', stroke: '#fb923c', textColor: '#fdba74', fontSize: 2.5 },
-            { x: 54, y: 6, w: 10, h: 8, label: '東側B貨梯', fill: 'rgba(56, 189, 248, 0.22)', stroke: '#38bdf8' },
-            { x: 118, y: 6, w: 10, h: 8, label: '東側C貨梯', fill: 'rgba(56, 189, 248, 0.22)', stroke: '#38bdf8' },
-            { x: 228, y: 6, w: 10, h: 8, label: '東側D貨梯', fill: 'rgba(56, 189, 248, 0.22)', stroke: '#38bdf8' },
-            { x: 110, y: 118, w: 20, h: 10, label: '西側 B/C 5T貨梯 & 客梯', fill: 'rgba(192, 132, 252, 0.25)', stroke: '#c084fc', textColor: '#f3e8ff', fontSize: 2.1 }
-          ],
-          racks
-        }
-      }
+        zoneKeys.forEach((zk) => {
+          const shell = SHELL_7F[zk.key]
+          const zRacks = FLOOR_7F.zoneRacks[zk.key] || []
+          sections.push({ id: zk.key, ox: zk.ox, oy: 0, w: 60, h: 132, title: zk.title })
 
-      if (fl === '6F') {
-        const racks = []
-        for (let z = 0; z < 3; z++) {
-          const ox = z * 60
-          for (let r = 0; r < 5; r++) racks.push({ x: ox + 14, y: 3 + r * 2.1, w: 34, h: 1.2 })
-          for (let c = 0; c < 18; c++) racks.push({ x: ox + 14 + c * 2.0, y: 15, w: 1.0, h: 8 })
-        }
-        return {
-          widthM: 180,
-          depthM: 24,
-          sections: [
-            { id: '6F-B', ox: 0, oy: 0, w: 60, h: 24, title: '6F-B 區 (K01~05 + L61~84)' },
-            { id: '6F-C', ox: 60, oy: 0, w: 60, h: 24, title: '6F-C 區 (K01~05 + L31~60)' },
-            { id: '6F-D', ox: 120, oy: 0, w: 60, h: 24, title: '6F-D 區 (L01~30)' }
-          ],
-          rooms: [
-            { x: 55, y: 18, w: 5, h: 6, label: '東B梯', fill: 'rgba(56, 189, 248, 0.28)', stroke: '#38bdf8', fontSize: 1.8 },
-            { x: 60, y: 18, w: 5, h: 6, label: '東C梯', fill: 'rgba(56, 189, 248, 0.28)', stroke: '#38bdf8', fontSize: 1.8 },
-            { x: 168, y: 1, w: 6, h: 12, label: '東D梯', fill: 'rgba(56, 189, 248, 0.28)', stroke: '#38bdf8', fontSize: 1.8 }
-          ],
-          racks
-        }
-      }
+          // 旋轉隔間：(x, y, w, h) -> (ox + y, 132 - x - w, h, w)
+          ;(shell.rooms || []).forEach((rm) => {
+            rooms.push({
+              x: zk.ox + rm.y,
+              y: 132 - rm.x - rm.w,
+              w: rm.h,
+              h: rm.w,
+              label: rm.label,
+              fill: rm.label.includes('電梯') || rm.label.includes('客梯')
+                ? 'rgba(56, 189, 248, 0.25)'
+                : 'rgba(51, 65, 85, 0.45)',
+              stroke: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#38bdf8' : '#64748b',
+              textColor: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#7dd3fc' : '#94a3b8'
+            })
+          })
 
-      if (fl === '8F') {
-        const racks = []
-        for (let c = 0; c < 24; c++) racks.push({ x: 14 + c * 1.6, y: 2, w: 0.9, h: 12 })
-        for (let z = 1; z < 4; z++) {
-          const ox = z * 60
-          for (let r = 0; r < 5; r++) racks.push({ x: ox + 14, y: 3 + r * 2.1, w: 34, h: 1.2 })
-          for (let c = 0; c < 18; c++) racks.push({ x: ox + 14 + c * 2.0, y: 15, w: 1.0, h: 8 })
-        }
-        return {
-          widthM: 240,
-          depthM: 24,
-          sections: [
-            { id: '8F-A', ox: 0, oy: 0, w: 60, h: 24, title: '8F-A 區 (R11~43)' },
-            { id: '8F-B', ox: 60, oy: 0, w: 60, h: 24, title: '8F-B 區 (R01~05 + Q61~84)' },
-            { id: '8F-C', ox: 120, oy: 0, w: 60, h: 24, title: '8F-C 區 (R01~05 + Q31~60)' },
-            { id: '8F-D', ox: 180, oy: 0, w: 60, h: 24, title: '8F-D 區 (R01~05 + Q01~30)' }
-          ],
-          rooms: [
-            { x: 6, y: 1, w: 6, h: 11, label: '東A梯', fill: 'rgba(56, 189, 248, 0.28)', stroke: '#38bdf8', fontSize: 1.8 },
-            { x: 115, y: 18, w: 5, h: 6, label: '東B梯', fill: 'rgba(56, 189, 248, 0.28)', stroke: '#38bdf8', fontSize: 1.8 },
-            { x: 120, y: 18, w: 5, h: 6, label: '東C梯', fill: 'rgba(56, 189, 248, 0.28)', stroke: '#38bdf8', fontSize: 1.8 },
-            { x: 228, y: 1, w: 6, h: 12, label: '東D梯', fill: 'rgba(56, 189, 248, 0.28)', stroke: '#38bdf8', fontSize: 1.8 }
-          ],
-          racks
-        }
-      }
+          // 旋轉貨架
+          zRacks.forEach((rk) => {
+            const isClosed = String(rk.label || '').includes('關閉中')
+            const isAgv = rk.xCode && rk.xCode.startsWith('M')
+            racks.push({
+              x: zk.ox + rk.y,
+              y: 132 - rk.x - rk.w,
+              w: rk.h,
+              h: rk.w,
+              label: rk.label,
+              shortLabel: extractShortLabel(rk.label, rk.xCode),
+              fill: isClosed ? '#334155' : (isAgv ? '#064e3b' : '#1e3a8a'),
+              stroke: isClosed ? '#94a3b8' : (isAgv ? '#34d399' : '#60a5fa')
+            })
+          })
 
-      if (fl === '3F') {
-        const racks = []
-        for (let i = 0; i < 4; i++) racks.push({ x: 48.5 + i * 2.6, y: 15, w: 1.6, h: 29, fill: '#3b3319', stroke: '#facc15' })
-        for (let i = 0; i < 4; i++) racks.push({ x: 61.5 + i * 2.6, y: 15, w: 1.6, h: 29, fill: '#3b3319', stroke: '#facc15' })
-        return {
-          widthM: 120,
-          depthM: 60,
-          sections: [
-            { id: '3F-B', ox: 0, oy: 0, w: 60, h: 60, title: '3F-B 區 (對應7F-B中央)' },
-            { id: '3F-C', ox: 60, oy: 0, w: 60, h: 60, title: '3F-C 區 (對應7F-C中央)' }
-          ],
-          rooms: [
-            { x: 47, y: 7, w: 26, h: 7, label: '出貨線 (東側)', fill: 'rgba(250, 204, 21, 0.2)', stroke: '#facc15', textColor: '#fde047', fontSize: 2.3 },
-            { x: 47, y: 45, w: 26, h: 7, label: '待上架區 (西側)', fill: 'rgba(56, 189, 248, 0.16)', stroke: '#38bdf8', fontSize: 2.2 },
-            { x: 52, y: 53, w: 16, h: 6, label: '西側 B/C 5T貨梯', fill: 'rgba(192, 132, 252, 0.28)', stroke: '#c084fc', textColor: '#f3e8ff', fontSize: 2.0 }
-          ],
-          racks
-        }
-      }
+          // 旋轉柱位
+          ;(shell.columns || []).forEach((c) => {
+            columns.push({
+              x: zk.ox + c.y,
+              y: 132 - c.x
+            })
+          })
 
-      if (fl === '4F') {
-        const racks = []
-        for (let r = 0; r < 3; r++) {
-          for (let c = 0; c < 6; c++) {
-            racks.push({ x: 41 + c * 1.1, y: 1.2 + r * 2.0, w: 0.7, h: 1.3, fill: '#42380f', stroke: '#facc15' })
+          // 挑高區與夾層分隔線 (原 x=108 -> 新 y=24)
+          dividers.push({
+            x1: zk.ox,
+            y1: 24,
+            x2: zk.ox + 60,
+            y2: 24
+          })
+        })
+
+        // 精準疊加在走道空地上的三個作業框（完全不壓到貨架）
+        const overlays = [
+          // 圖1 黃色框：7F-A 小線出貨區（位於 A 區東側走道 x=24~48, y=24~36）
+          {
+            x: 24,
+            y: 24,
+            w: 24,
+            h: 12,
+            label: '小線出貨區 (≤30×21×39)',
+            fill: 'rgba(250, 204, 21, 0.22)',
+            stroke: '#facc15',
+            textColor: '#fde047',
+            fontSize: 1.9
+          },
+          // 圖2 綠色框：7F-B 出發位置（位於 B 區東側走道 x=72~108, y=36~48）
+          {
+            x: 72,
+            y: 36,
+            w: 36,
+            h: 12,
+            label: '出發區 (綠框起點)',
+            fill: 'rgba(34, 197, 94, 0.25)',
+            stroke: '#22c55e',
+            textColor: '#4ade80',
+            dashed: true,
+            fontSize: 2.2
+          },
+          // 圖2 黃色框：7F-B 大線出貨區（緊鄰夾層線下方 x=60~118, y=25~34）
+          {
+            x: 61,
+            y: 25,
+            w: 58,
+            h: 8.5,
+            label: '大線出貨區 (7F-B)',
+            fill: 'rgba(249, 115, 22, 0.24)',
+            stroke: '#fb923c',
+            textColor: '#fdba74',
+            fontSize: 2.2
           }
-        }
+        ]
+
+        return { widthM: 240, depthM: 132, sections, rooms, racks, columns, dividers, overlays }
+      }
+
+      // 2. 6F 東側 3 個區 (B, C, D 橫向相連 = 180m × 24m)
+      if (fl === '6F') {
+        const zoneList = [
+          { key: '6F-B', title: '6F-B 區', ox: 0 },
+          { key: '6F-C', title: '6F-C 區', ox: 60 },
+          { key: '6F-D', title: '6F-D 區', ox: 120 }
+        ]
+        return this.buildHorizontalEastUpPlan(zoneList, SHELL_6F, FLOOR_6F.zoneRacks, 180, 24)
+      }
+
+      // 3. 8F 東側 4 個區 (A, B, C, D 橫向相連 = 240m × 24m)
+      if (fl === '8F') {
+        const zoneList = [
+          { key: '8F-A', title: '8F-A 區', ox: 0 },
+          { key: '8F-B', title: '8F-B 區', ox: 60 },
+          { key: '8F-C', title: '8F-C 區', ox: 120 },
+          { key: '8F-D', title: '8F-D 區', ox: 180 }
+        ]
+        return this.buildHorizontalEastUpPlan(zoneList, SHELL_8F, FLOOR_8F.zoneRacks, 240, 24)
+      }
+
+      // 4. 3F 中央重型架 (B/C 兩區連通 = 120m × 72m，對應 7F B/C 正中央)
+      if (fl === '3F') {
+        const racks3F = FLOOR_3F.zoneRacks['3F-BC-PICK'] || []
+        const sections = [
+          { id: '3F-B', ox: 0, oy: 0, w: 60, h: 72, title: '3F-B 區 (對應7F-B中央)' },
+          { id: '3F-C', ox: 60, oy: 0, w: 60, h: 72, title: '3F-C 區 (對應7F-C中央)' }
+        ]
+        // 將 east-right (72m×24m) 逆時針轉90度置於中央 (x=48~72, y=0~72)
+        const rooms = (SHELL_3F_BC.rooms || []).map((rm) => ({
+          x: 48 + rm.y,
+          y: 72 - rm.x - rm.w,
+          w: rm.h,
+          h: rm.w,
+          label: rm.label,
+          fill: rm.label.includes('出貨') ? 'rgba(250, 204, 21, 0.2)' : 'rgba(56, 189, 248, 0.18)',
+          stroke: rm.label.includes('出貨') ? '#facc15' : '#38bdf8',
+          textColor: rm.label.includes('出貨') ? '#fde047' : '#7dd3fc'
+        }))
+        rooms.push({
+          x: 52,
+          y: 72,
+          w: 16,
+          h: 5,
+          label: '西側 B/C 5T貨梯',
+          fill: 'rgba(192, 132, 252, 0.28)',
+          stroke: '#c084fc',
+          textColor: '#f3e8ff',
+          fontSize: 1.8
+        })
+
+        const racks = racks3F.map((rk) => ({
+          x: 48 + rk.y,
+          y: 72 - rk.x - rk.w,
+          w: rk.h,
+          h: rk.w,
+          label: rk.label,
+          shortLabel: extractShortLabel(rk.label, rk.xCode),
+          fill: '#1e3a8a',
+          stroke: '#60a5fa'
+        }))
+        const columns = (SHELL_3F_BC.columns || []).map((c) => ({
+          x: 48 + c.y,
+          y: 72 - c.x
+        }))
+        return { widthM: 120, depthM: 72, sections, rooms, racks, columns, dividers: [], overlays: [] }
+      }
+
+      // 5. 4F 貴重區（直接用 6B 完整建築平面圖製作，並在東北側嵌入 80H01~18 貴重庫房）
+      if (fl === '4F') {
+        const shell4B = SHELL_6F['6F-B']
+        const rooms = (shell4B.rooms || []).map((rm) => ({
+          x: rm.x,
+          y: rm.y,
+          w: rm.w,
+          h: rm.h,
+          label: rm.label,
+          fill: rm.label.includes('電梯') || rm.label.includes('客梯')
+            ? 'rgba(192, 132, 252, 0.28)'
+            : 'rgba(51, 65, 85, 0.45)',
+          stroke: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#c084fc' : '#64748b',
+          textColor: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#f3e8ff' : '#94a3b8'
+        }))
+
+        // 4B 東北側貴重區外框（位於 x=45.5~53.8, y=2.0~9.2，緊鄰中央廁所與客梯上方）
+        const vx = 45.5
+        const vy = 2.0
+        rooms.push({
+          x: vx,
+          y: vy,
+          w: 8.2,
+          h: 7.2,
+          label: '',
+          fill: 'rgba(250, 204, 21, 0.22)',
+          stroke: '#facc15'
+        })
+        // 入口標記（東南角）
+        rooms.push({
+          x: vx + 6.8,
+          y: vy + 7.2,
+          w: 1.4,
+          h: 1.0,
+          label: '入口',
+          fill: '#f59e0b',
+          stroke: '#fef08a',
+          textColor: '#0f172a',
+          fontSize: 0.8
+        })
+
+        // 嵌入 FLOOR_4F 的 80H01~18 實際層架
+        const racks4H = (FLOOR_4F.zoneRacks['4F-MAIN'] || []).map((rk) => ({
+          x: Number((vx + 0.5 + rk.x).toFixed(2)),
+          y: Number((vy + 0.4 + rk.y).toFixed(2)),
+          w: rk.w,
+          h: rk.h,
+          label: rk.label,
+          shortLabel: rk.xCode,
+          fill: '#78350f',
+          stroke: '#facc15'
+        }))
+
         return {
-          widthM: 120,
+          widthM: 60,
           depthM: 24,
-          sections: [
-            { id: '4F-B', ox: 0, oy: 0, w: 60, h: 24, title: '4F-B 區' },
-            { id: '4F-C', ox: 60, oy: 0, w: 60, h: 24, title: '4F-C 區' }
-          ],
-          rooms: [
-            { x: 40, y: 0.5, w: 8.5, h: 7.5, label: '貴重區80H', fill: 'rgba(250, 204, 21, 0.28)', stroke: '#facc15', textColor: '#fde047', fontSize: 1.7 },
-            { x: 48, y: 18, w: 12, h: 6, label: '中間客梯/電梯', fill: 'rgba(192, 132, 252, 0.28)', stroke: '#c084fc', textColor: '#f3e8ff', fontSize: 1.8 }
-          ],
-          racks
+          sections: [{ id: '4F-B', ox: 0, oy: 0, w: 60, h: 24, title: '4F-B 區（同 6B 結構｜東北側為貴重區 80H01~18）' }],
+          rooms,
+          racks: racks4H,
+          columns: shell4B.columns || [],
+          dividers: [],
+          overlays: []
         }
       }
 
+      // 6. 2F 西側 2 個區 (B區 + C區已關閉 = 120m × 24m)
       if (fl === '2F西') {
-        const racks = []
-        for (let r = 0; r < 6; r++) racks.push({ x: 8, y: 2 + r * 3.0, w: 38, h: 1.2 })
-        return {
-          widthM: 120,
-          depthM: 24,
-          sections: [
-            { id: '2F-W-B', ox: 0, oy: 0, w: 60, h: 24, title: '2F西-B 區 (重型架低+落地)' },
-            { id: '2F-W-C', ox: 60, oy: 0, w: 60, h: 24, title: '2F西-C 區 (🚫 已關閉)', closed: true }
-          ],
-          rooms: [
-            { x: 54, y: 6, w: 6, h: 6, label: '西B梯', fill: 'rgba(192, 132, 252, 0.28)', stroke: '#c084fc', fontSize: 1.8 }
-          ],
-          racks
-        }
+        const zoneList = [
+          { key: '2F-W-B', title: '2F西-B 區 (重型2層)', ox: 0 },
+          { key: '2F-W-C', title: '2F西-C 區 (🚫 已關閉)', ox: 60, closed: true }
+        ]
+        return this.buildHorizontalEastUpPlan(zoneList, SHELL_2F_WEST, FLOOR_2F.zoneRacks, 120, 24)
       }
 
-      const racks2E = []
-      for (let z = 0; z < 2; z++) {
-        for (let c = 0; c < 18; c++) racks2E.push({ x: z * 60 + 15 + c * 2.0, y: 4, w: 1.0, h: 14 })
-      }
-      return {
-        widthM: 180,
-        depthM: 24,
-        sections: [
-          { id: '2F-E-A', ox: 0, oy: 0, w: 60, h: 24, title: '2F東-A 區 (📦 庫區)' },
-          { id: '2F-E-B', ox: 60, oy: 0, w: 60, h: 24, title: '2F東-B 區 (📦 庫區)' },
-          { id: '2F-E-C', ox: 120, oy: 0, w: 60, h: 24, title: '2F東-C 區 (🚫 已關閉)', closed: true }
-        ],
-        rooms: [],
-        racks: racks2E
-      }
+      // 7. 2F 東側 3 個區 (A庫區 + B庫區 + C已關閉 = 180m × 24m)
+      const zoneList2E = [
+        { key: '2F-E-A', title: '2F東-A 區 (📦 庫區)', ox: 0 },
+        { key: '2F-E-B', title: '2F東-B 區 (📦 庫區)', ox: 60 },
+        { key: '2F-E-C', title: '2F東-C 區 (🚫 已關閉)', ox: 120, closed: true }
+      ]
+      return this.buildHorizontalEastUpPlan(zoneList2E, SHELL_2F_EAST, FLOOR_2F.zoneRacks, 180, 24)
     },
     floorPickMarkers() {
       if (!this.orderResult || !this.orderResult.steps) return []
@@ -674,6 +893,63 @@ export default {
     this.stopTimer()
   },
   methods: {
+    // 共用橫向拼接產生器（用於 6F B~D、8F A~D、2F東 A~C、2F西 B~C）
+    buildHorizontalEastUpPlan(zoneList, shellMap, rackMap, totalW, totalH) {
+      const sections = []
+      const rooms = []
+      const racks = []
+      const columns = []
+
+      zoneList.forEach((zk) => {
+        const shell = shellMap[zk.key] || { rooms: [], columns: [] }
+        const zRacks = rackMap[zk.key] || []
+        sections.push({
+          id: zk.key,
+          ox: zk.ox,
+          oy: 0,
+          w: 60,
+          h: totalH,
+          title: zk.title,
+          closed: Boolean(zk.closed)
+        })
+
+        ;(shell.rooms || []).forEach((rm) => {
+          rooms.push({
+            x: zk.ox + rm.x,
+            y: rm.y,
+            w: rm.w,
+            h: rm.h,
+            label: rm.label,
+            fill: rm.label.includes('電梯') || rm.label.includes('客梯')
+              ? 'rgba(56, 189, 248, 0.25)'
+              : 'rgba(51, 65, 85, 0.45)',
+            stroke: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#38bdf8' : '#64748b',
+            textColor: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#7dd3fc' : '#94a3b8'
+          })
+        })
+
+        zRacks.forEach((rk) => {
+          const isClosed = zk.closed || String(rk.label || '').includes('不使用')
+          const m = String(rk.label || '').match(/80([A-Z0-9]{2,4}\d{2,3})/)
+          racks.push({
+            x: zk.ox + rk.x,
+            y: rk.y,
+            w: rk.w,
+            h: rk.h,
+            label: rk.label,
+            shortLabel: m ? m[1] : rk.xCode,
+            fill: isClosed ? '#334155' : '#1e3a8a',
+            stroke: isClosed ? '#94a3b8' : '#60a5fa'
+          })
+        })
+
+        ;(shell.columns || []).forEach((c) => {
+          columns.push({ x: zk.ox + c.x, y: c.y })
+        })
+      })
+
+      return { widthM: totalW, depthM: totalH, sections, rooms, racks, columns, dividers: [], overlays: [] }
+    },
     formatSec(sec) {
       const s = Math.max(0, Math.round(Number(sec || 0)))
       const m = Math.floor(s / 60)
@@ -681,7 +957,7 @@ export default {
       return m > 0 ? `${m}分${String(r).padStart(2, '0')}秒` : `${r}秒`
     },
     adjustZoom(delta) {
-      this.zoomScale = Math.min(4.0, Math.max(0.75, Number((this.zoomScale + delta).toFixed(2))))
+      this.zoomScale = Math.min(4.5, Math.max(0.75, Number((this.zoomScale + delta).toFixed(2))))
     },
     onWheelZoom(e) {
       this.adjustZoom(e.deltaY < 0 ? 0.15 : -0.15)
@@ -1017,13 +1293,13 @@ export default {
   background: #020617;
   overflow: hidden;
   cursor: grab;
-  min-height: 480px;
+  min-height: 490px;
 }
 .svg-stage:active { cursor: grabbing; }
 .sim-svg {
   width: 100%;
   height: 100%;
-  min-height: 480px;
+  min-height: 490px;
   transform-origin: center center;
   transition: transform 0.05s linear;
 }
