@@ -360,7 +360,7 @@
 <script>
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
-import { FLOOR_MODULES } from '../utils/floorModules.js'
+import { FLOOR_MODULES } from '../utils/floorLayoutData.js'
 
 export default {
   name: 'PickRouteSimulator',
@@ -405,13 +405,17 @@ export default {
       if (this.activeFloor === '7F') {
         return { widthM: 132, depthM: 240, rooms: [], racks: [] }
       }
-      const mod = FLOOR_MODULES[this.activeFloor]
+      const modKey = this.activeFloor === '2F西' || this.activeFloor === '2F東' ? '2F' : this.activeFloor
+      const mod = FLOOR_MODULES[modKey] || FLOOR_MODULES[this.activeFloor]
       if (!mod || !mod.zones || mod.zones.length === 0) {
         return { widthM: 72, depthM: 24, rooms: [], racks: [] }
       }
-      const firstZone = mod.zones[0]
-      const shell = firstZone.shell || { widthM: 72, depthM: 24, rooms: [] }
-      const racks = mod.zoneRacks?.[firstZone.id] || []
+      const targetZone = mod.zones.find(z =>
+        (this.activeFloor === '2F西' && z.id.startsWith('2F-W')) ||
+        (this.activeFloor === '2F東' && z.id.startsWith('2F-E'))
+      ) || mod.zones[0]
+      const shell = targetZone.shell || { widthM: 72, depthM: 24, rooms: [] }
+      const racks = mod.zoneRacks?.[targetZone.id] || []
       return {
         widthM: shell.widthM || 72,
         depthM: shell.depthM || 24,
