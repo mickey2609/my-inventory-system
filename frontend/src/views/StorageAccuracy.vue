@@ -2194,15 +2194,20 @@ export default {
       return node.left <= box.right && nRight >= box.left && node.top <= box.bottom && nBottom >= box.top
     },
 
-    // 支援 80N53052~075C~E、80M53001~052A~E、80N34030~051A(落地)、80C2A41A~I 等儲位標籤的座號與層別解析
+    // 支援 80E08001A~039E（層別夾在中間）與 80N53052~075C~E（層別在最後）兩種標籤格式
     parseRackYRange(label, xCode) {
       const str = String(label || '').trim().toUpperCase()
       const mRange = str.match(/80([A-Z0-9]{2,5}?)(\d{2,3})([A-Z])?~(\d{2,3})(?:([A-Z])(?:~([A-Z]))?)?/)
       if (mRange) {
         const n1 = parseInt(mRange[2], 10)
         const n2 = parseInt(mRange[4], 10)
-        const l1 = mRange[5] || mRange[3] || ''
-        const l2 = mRange[6] || l1
+        // 若同時有前層(mRange[3])與後層(mRange[5])且沒有 ~L2(mRange[6])，代表範圍為 前層~後層（例如 001A~039E -> A~E）
+        const l1 = mRange[3] && mRange[5] && !mRange[6]
+          ? mRange[3]
+          : (mRange[5] || mRange[3] || '')
+        const l2 = mRange[3] && mRange[5] && !mRange[6]
+          ? mRange[5]
+          : (mRange[6] || l1)
         return {
           hasYRange: true,
           yStart: Math.min(n1, n2),
@@ -2243,21 +2248,30 @@ export default {
       }
       return { hasYRange: false, yStart: 0, yEnd: 999, hasLayerRange: false, layerStart: '', layerEnd: '' }
     },
+    getEffectiveLayerBounds(rackObj) {
+      const range = this.parseRackYRange(rackObj.label, rackObj.xCode)
+      const ruleFl = this.currentRuleFloorKey
+      const defaultRole = this.currentZoneObj?.defaultRole
+
+      // 若目前分頁明確區分 PICK(撿貨區 A~B) 與 STORAGE(庫區 C~E)，以分頁角色層別為準
+      if (defaultRole === 'PICK') {
+        return { hasLayer: true, layerStart: 'A', layerEnd: 'B' }
+      }
+      if (defaultRole === 'STORAGE') {
+        return { hasLayer: true, layerStart: 'C', layerEnd: ruleFl === '6F' ? 'C' : 'E' }
+      }
+      return {
+        hasLayer: range.hasLayerRange,
+        layerStart: range.layerStart,
+        layerEnd: range.layerEnd
+      }
+    },
     filterRackExceptions(rackObj) {
       const xCode = rackObj.xCode
       const range = this.parseRackYRange(rackObj.label, xCode)
       const fl = this.selectedMapFloor
       const ruleFl = this.currentRuleFloorKey
-
-      // 若標籤未帶層別，依目前頁籤預設用途補上層別範圍（PICK=A~B, STORAGE=C~E）
-      let layerStart = range.layerStart
-      let layerEnd = range.layerEnd
-      let hasLayer = range.hasLayerRange
-      if (!hasLayer && (this.currentZoneObj?.defaultRole === 'PICK' || this.currentZoneObj?.defaultRole === 'STORAGE')) {
-        hasLayer = true
-        layerStart = this.currentZoneObj.defaultRole === 'PICK' ? 'A' : 'C'
-        layerEnd = this.currentZoneObj.defaultRole === 'PICK' ? 'B' : (ruleFl === '6F' ? 'C' : 'E')
-      }
+      const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds(rackObj)
 
       return (this.report.exceptions || []).filter(item => {
         const itemFl = String(item.floor || '').trim()
@@ -2279,6 +2293,7 @@ export default {
       const fl = this.selectedMapFloor
       const ruleFl = this.currentRuleFloorKey
       const range = this.parseRackYRange(label, xCode)
+      const { hasLayer } = this.getEffectiveLayerBounds({ xCode, label })
       const bySlot = this.report.bySlot || {}
 
       if (range.hasYRange && Object.keys(bySlot).length > 0) {
@@ -2298,7 +2313,7 @@ export default {
             agg.tiers[t] += st.tiers?.[t] || 0
           })
         }
-        if (range.hasLayerRange) {
+        if (hasLayer) {
           const layerFailed = this.filterRackExceptions({ xCode, label }).length
           agg.failed = layerFailed
           agg.passed = Math.max(0, agg.total - layerFailed)
@@ -2307,7 +2322,7 @@ export default {
       }
 
       const base = this.report.byXRow?.[`${fl}|${xCode}`] || this.report.byXRow?.[`${ruleFl}|${xCode}`] || null
-      if (base && range.hasLayerRange) {
+      if (base && hasLayer) {
         const layerFailed = this.filterRackExceptions({ xCode, label }).length
         return { ...base, failed: layerFailed, passed: Math.max(0, base.total - layerFailed) }
       }
