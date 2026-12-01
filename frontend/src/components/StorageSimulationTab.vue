@@ -72,6 +72,9 @@
         </div>
       </div>
 
+      <!-- 動態撿貨路線模擬器 ＋ 黃金區域最佳化配置建議 -->
+      <PickRouteSimulator />
+
       <div class="sim-bottom-grid">
         <div class="panel-card">
           <div class="panel-head">📊 現況 80 庫月銷量級距與黃金區位佔比分析</div>
@@ -159,9 +162,13 @@
 <script>
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
+import PickRouteSimulator from './PickRouteSimulator.vue'
 
 export default {
   name: 'StorageSimulationTab',
+  components: {
+    PickRouteSimulator
+  },
   props: {
     activeMode: {
       type: String,
@@ -206,7 +213,7 @@ export default {
 </script>
 
 <style scoped>
-.tab-content { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+.tab-content { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; padding-right: 2px; }
 
 .empty-guide-card {
   background: #1e293b;
@@ -232,7 +239,7 @@ export default {
 .sm-val { font-size: 16px; font-weight: 800; }
 .sm-sub { font-size: 10px; }
 .sim-desc-box { font-size: 12px; color: #cbd5e1; line-height: 1.5; }
-.sim-bottom-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1.35fr; gap: 10px; }
+.sim-bottom-grid { min-height: 280px; display: grid; grid-template-columns: 1fr 1.35fr; gap: 10px; flex-shrink: 0; }
 
 .panel-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
 .panel-head { background: #0f172a; padding: 7px 12px; font-size: 13px; font-weight: bold; border-bottom: 1px solid #334155; flex-shrink: 0; }
