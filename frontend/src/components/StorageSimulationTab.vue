@@ -7,7 +7,7 @@
     </div>
 
     <template v-else>
-      <!-- 可收合的三模式精簡比較橫條（節省畫面高度） -->
+      <!-- 可收合的三模式精簡比較橫條 -->
       <div class="modes-compact-wrapper">
         <div class="modes-compact-header">
           <div class="mch-left">
@@ -75,8 +75,8 @@
         </div>
       </div>
 
-      <!-- 寬敞版動態模擬器（內含路線動畫、黃金配置建議、與移庫建議表切換） -->
-      <PickRouteSimulator :simData="simData" />
+      <!-- 動態模擬器（由頂部導覽列 subView 控制切換） -->
+      <PickRouteSimulator :simData="simData" :subView="subView" />
     </template>
   </div>
 </template>
@@ -99,6 +99,10 @@ export default {
     isSysAdmin: {
       type: Boolean,
       default: false
+    },
+    subView: {
+      type: String,
+      default: 'ROUTE'
     }
   },
   emits: ['apply-mode'],

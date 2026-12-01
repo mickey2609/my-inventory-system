@@ -1,36 +1,6 @@
 <!-- frontend/src/components/PickRouteSimulator.vue -->
 <template>
   <div class="sim-lab-wrap">
-    <!-- 頂部功能子切換 -->
-    <div class="sub-mode-bar">
-      <div class="sub-tabs">
-        <button
-          class="sub-tab-btn"
-          :class="{ active: subView === 'ROUTE' }"
-          @click="subView = 'ROUTE'"
-        >
-          🎬 模擬下單購買 ＋ 跨樓層動態撿貨路線
-        </button>
-        <button
-          class="sub-tab-btn"
-          :class="{ active: subView === 'GOLDEN' }"
-          @click="switchToGoldenView"
-        >
-          🗺️ 黃金區域最佳化配置建議（依庫存才數與熱度精算）
-        </button>
-        <button
-          class="sub-tab-btn"
-          :class="{ active: subView === 'STATS' }"
-          @click="subView = 'STATS'"
-        >
-          📊 月銷量級距與優先移庫建議表
-        </button>
-      </div>
-      <div class="sub-hint">
-        視角：<strong>上東、下西，左 A → 右 D 橫向連通</strong> ｜ 起點：<strong>7F-B 綠框出發區</strong>
-      </div>
-    </div>
-
     <!-- ==================== 視角 1：模擬下單購買 ＋ 動態撿貨路線 ==================== -->
     <div v-if="subView === 'ROUTE'" class="route-workspace">
       <!-- 左側：模擬購物車下單面板 -->
@@ -178,7 +148,6 @@
             class="sim-svg"
             :style="{ transform: `translate(${panX}px, ${panY}px) scale(${zoomScale})` }"
           >
-            <!-- 外框與方位標示（上東、下西） -->
             <rect
               x="0"
               y="0"
@@ -191,7 +160,6 @@
             <text x="4" y="4.2" fill="#64748b" font-size="3" font-weight="bold">▲ 東側（上）</text>
             <text x="4" :y="connectedFloorPlan.depthM - 1.5" fill="#64748b" font-size="3" font-weight="bold">▼ 西側（下）</text>
 
-            <!-- 連通分區區塊 (A / B / C / D 橫向相連) -->
             <g v-for="sec in connectedFloorPlan.sections" :key="sec.id">
               <rect
                 :x="sec.ox"
@@ -215,7 +183,6 @@
               </text>
             </g>
 
-            <!-- 固定建築隔間／電梯／出貨線／待上架區 -->
             <g v-for="(rm, idx) in connectedFloorPlan.rooms" :key="'rm' + idx">
               <rect
                 :x="rm.x"
@@ -239,7 +206,6 @@
               </text>
             </g>
 
-            <!-- 貨架群 -->
             <rect
               v-for="(rk, idx) in connectedFloorPlan.racks"
               :key="'rk' + idx"
@@ -252,7 +218,6 @@
               stroke-width="0.25"
             />
 
-            <!-- 當前樓層完整路徑底線（虛線） -->
             <polyline
               v-if="floorFullPolylinePoints"
               :points="floorFullPolylinePoints"
@@ -262,7 +227,6 @@
               stroke-dasharray="1.8,1.2"
             />
 
-            <!-- 已走過路徑（亮綠色實線） -->
             <polyline
               v-if="floorWalkedPolylinePoints"
               :points="floorWalkedPolylinePoints"
@@ -273,7 +237,6 @@
               stroke-linejoin="round"
             />
 
-            <!-- 目標儲位標記點 -->
             <g v-for="(pt, idx) in floorPickMarkers" :key="'mk' + idx">
               <circle :cx="pt.x" :cy="pt.y" r="1.6" fill="#facc15" stroke="#0f172a" stroke-width="0.35" />
               <text :x="pt.x + 2.0" :y="pt.y + 0.9" fill="#fef08a" font-size="2.5" font-weight="bold">
@@ -281,7 +244,6 @@
               </text>
             </g>
 
-            <!-- 移動人員動態光點 -->
             <g v-if="walkerPos && walkerPos.floor === activeFloor">
               <circle :cx="walkerPos.x" :cy="walkerPos.y" r="3.0" fill="rgba(74, 222, 128, 0.35)">
                 <animate attributeName="r" values="2.2;4.2;2.2" dur="1.1s" repeatCount="indefinite" />
@@ -289,7 +251,7 @@
               <circle :cx="walkerPos.x" :cy="walkerPos.y" r="1.7" fill="#22c55e" stroke="#ffffff" stroke-width="0.45" />
             </g>
           </svg>
-          <div class="canvas-tip-overlay">💡 滾輪可放大縮小，按住滑鼠左鍵可拖曳平移平面圖</div>
+          <div class="canvas-tip-overlay">💡 視角：上東、下西，左 A → 右 D ｜ 滾輪縮放、按住拖曳平移</div>
         </div>
       </div>
     </div>
@@ -422,11 +384,14 @@ export default {
     simData: {
       type: Object,
       default: () => ({ tierDistribution: [], topMoveCandidates: [] })
+    },
+    subView: {
+      type: String,
+      default: 'ROUTE'
     }
   },
   data() {
     return {
-      subView: 'ROUTE',
       skuOptions: [],
       selectedSkuToAdd: '',
       addQty: 1,
@@ -457,6 +422,16 @@ export default {
       }
     }
   },
+  watch: {
+    subView: {
+      immediate: true,
+      handler(val) {
+        if (val === 'GOLDEN' && !this.goldenData.hasData) {
+          this.fetchGoldenPlan()
+        }
+      }
+    }
+  },
   computed: {
     availableFloors() {
       return [
@@ -476,27 +451,21 @@ export default {
       if (!this.orderResult || !this.orderResult.steps) return null
       return this.orderResult.steps[this.currentStepIdx] || null
     },
-    // 全樓層統一方向（上東、下西，左A→右D橫向連通）平面圖幾何產生器
     connectedFloorPlan() {
       const fl = this.activeFloor
 
-      // 1. 7F 全層 (240m × 132m：A=0~60, B=60~120, C=120~180, D=180~240)
       if (fl === '7F') {
         const racks = []
-        // A區 AGV 貨架區 (x=4~56, y=46~98) + N55~69 (y=102~124)
         for (let col = 0; col < 14; col++) {
           racks.push({ x: 4 + col * 3.7, y: 46, w: 1.4, h: 52, fill: '#1e3a2f', stroke: '#4ade80' })
           racks.push({ x: 4 + col * 3.7, y: 102, w: 1.4, h: 20 })
         }
-        // B區 N35~53 (x=62~118, y=62~122)
         for (let col = 0; col < 18; col++) {
           racks.push({ x: 62 + col * 3.1, y: 62, w: 1.3, h: 60 })
         }
-        // C區 N15~34 (x=122~178, y=32~122)
         for (let col = 0; col < 18; col++) {
           racks.push({ x: 122 + col * 3.1, y: 32, w: 1.3, h: 90 })
         }
-        // D區 N01~14 + S01~05 (x=182~236, y=32~122)
         for (let col = 0; col < 17; col++) {
           racks.push({ x: 182 + col * 3.1, y: 32, w: 1.3, h: 90 })
         }
@@ -511,24 +480,18 @@ export default {
             { id: '7F-D', ox: 180, oy: 0, w: 60, h: 132, title: '7F-D 區 (N01~14 + S01~05)' }
           ],
           rooms: [
-            // 小線出貨區 (7F-A 東側)
             { x: 14, y: 24, w: 22, h: 18, label: '小線出貨區 (≤30×21×39)', fill: 'rgba(250, 204, 21, 0.22)', stroke: '#facc15', textColor: '#fde047', fontSize: 2.3 },
-            // 出發區綠框 (7F-B)
             { x: 76, y: 58, w: 16, h: 20, label: '出發區 (綠框)', fill: 'rgba(34, 197, 94, 0.25)', stroke: '#22c55e', textColor: '#4ade80', fontSize: 2.5 },
-            // 大線出貨區 (7F-B 東側)
             { x: 64, y: 32, w: 52, h: 12, label: '大線出貨點名區 (7F-B)', fill: 'rgba(249, 115, 22, 0.22)', stroke: '#fb923c', textColor: '#fdba74', fontSize: 2.5 },
-            // 東側貨梯群
             { x: 54, y: 6, w: 10, h: 8, label: '東側B貨梯', fill: 'rgba(56, 189, 248, 0.22)', stroke: '#38bdf8' },
             { x: 118, y: 6, w: 10, h: 8, label: '東側C貨梯', fill: 'rgba(56, 189, 248, 0.22)', stroke: '#38bdf8' },
             { x: 228, y: 6, w: 10, h: 8, label: '東側D貨梯', fill: 'rgba(56, 189, 248, 0.22)', stroke: '#38bdf8' },
-            // 西側中央雙電梯（通往 3F B/C、2F-C側B、4F客梯）
             { x: 110, y: 118, w: 20, h: 10, label: '西側 B/C 5T貨梯 & 客梯', fill: 'rgba(192, 132, 252, 0.25)', stroke: '#c084fc', textColor: '#f3e8ff', fontSize: 2.1 }
           ],
           racks
         }
       }
 
-      // 2. 6F 東側 3 個區 (B, C, D 橫向相連 = 180m × 24m)
       if (fl === '6F') {
         const racks = []
         for (let z = 0; z < 3; z++) {
@@ -553,7 +516,6 @@ export default {
         }
       }
 
-      // 3. 8F 東側 4 個區 (A, B, C, D 橫向相連 = 240m × 24m)
       if (fl === '8F') {
         const racks = []
         for (let c = 0; c < 24; c++) racks.push({ x: 14 + c * 1.6, y: 2, w: 0.9, h: 12 })
@@ -581,12 +543,9 @@ export default {
         }
       }
 
-      // 4. 3F 中央重型架 (圖2：B區 80E05~08 左側 4 排 + C區 80E01~04 右側 4 排，對齊 7F B/C 正中央 = 120m × 60m)
       if (fl === '3F') {
         const racks = []
-        // B區 80E08~E05 (x=48.5 ~ 58.5, y=15 ~ 44)
         for (let i = 0; i < 4; i++) racks.push({ x: 48.5 + i * 2.6, y: 15, w: 1.6, h: 29, fill: '#3b3319', stroke: '#facc15' })
-        // C區 80E04~E01 (x=61.5 ~ 71.5, y=15 ~ 44)
         for (let i = 0; i < 4; i++) racks.push({ x: 61.5 + i * 2.6, y: 15, w: 1.6, h: 29, fill: '#3b3319', stroke: '#facc15' })
         return {
           widthM: 120,
@@ -604,7 +563,6 @@ export default {
         }
       }
 
-      // 5. 4F 貴重區 (圖1：B區東北側緊鄰中央電梯/客梯 = 120m × 24m)
       if (fl === '4F') {
         const racks = []
         for (let r = 0; r < 3; r++) {
@@ -627,7 +585,6 @@ export default {
         }
       }
 
-      // 6. 2F 西側 2 個區 (B區 + C區已關閉 = 120m × 24m)
       if (fl === '2F西') {
         const racks = []
         for (let r = 0; r < 6; r++) racks.push({ x: 8, y: 2 + r * 3.0, w: 38, h: 1.2 })
@@ -645,7 +602,6 @@ export default {
         }
       }
 
-      // 7. 2F 東側 3 個區 (A庫區 + B庫區 + C已關閉 = 180m × 24m)
       const racks2E = []
       for (let z = 0; z < 2; z++) {
         for (let c = 0; c < 18; c++) racks2E.push({ x: z * 60 + 15 + c * 2.0, y: 4, w: 1.0, h: 14 })
@@ -882,12 +838,6 @@ export default {
       this.activeFloor = fl
       this.resetViewTransform()
     },
-    switchToGoldenView() {
-      this.subView = 'GOLDEN'
-      if (!this.goldenData.hasData) {
-        this.fetchGoldenPlan()
-      }
-    },
     async fetchGoldenPlan() {
       this.goldenLoading = true
       try {
@@ -917,32 +867,6 @@ export default {
   padding: 10px;
   min-height: 600px;
 }
-.sub-mode-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  border-bottom: 1px solid #334155;
-  padding-bottom: 8px;
-}
-.sub-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
-.sub-tab-btn {
-  background: #1e293b;
-  color: #cbd5e1;
-  border: 1px solid #475569;
-  padding: 6px 14px;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: bold;
-  cursor: pointer;
-}
-.sub-tab-btn.active {
-  background: rgba(56, 189, 248, 0.22);
-  color: #38bdf8;
-  border-color: #38bdf8;
-}
-.sub-hint { font-size: 12px; color: #94a3b8; }
 
 .route-workspace {
   flex: 1;

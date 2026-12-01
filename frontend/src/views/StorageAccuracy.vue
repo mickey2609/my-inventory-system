@@ -70,6 +70,28 @@
           >
             🛠️ 參數設定
           </button>
+           <!-- 在頂部主分頁列的「參數設定」按鈕後面加入： -->
+          <button
+            class="nav-tab-btn"
+            :class="{ active: activeTab === 'SIMULATION' && simSubView === 'ROUTE' }"
+            @click="activeTab = 'SIMULATION'; simSubView = 'ROUTE'"
+          >
+            🎬 模擬下單＋動態路線
+          </button>
+          <button
+            class="nav-tab-btn"
+            :class="{ active: activeTab === 'SIMULATION' && simSubView === 'GOLDEN' }"
+            @click="activeTab = 'SIMULATION'; simSubView = 'GOLDEN'"
+          >
+           🗺️ 黃金區域配置建議
+          </button>
+          <button
+            class="nav-tab-btn"
+            :class="{ active: activeTab === 'SIMULATION' && simSubView === 'STATS' }"
+            @click="activeTab = 'SIMULATION'; simSubView = 'STATS'"
+          >
+           📊 銷量級距與移庫表
+          </button>
         </div>
       </div>
 
