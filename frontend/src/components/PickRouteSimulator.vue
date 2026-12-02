@@ -794,17 +794,16 @@ export default {
 
       if (fl === '3F') {
         const zoneKeys = [
-          { key: '7F-A', title: '3F-A 區（空置／非庫區）', ox: 0 },
-          { key: '7F-B', title: '3F-B 區（重型架 80E05~08）', ox: 60 },
-          { key: '7F-C', title: '3F-C 區（重型架 80E01~04）', ox: 120 },
-          { key: '7F-D', title: '3F-D 區（空置／非庫區）', ox: 180 }
+          { key: '7F-A', title: '3F-A 區（跨庫調撥／西側緩衝線）', ox: 0 },
+          { key: '7F-B', title: '3F-B 區（AS/RS左庫＋重型架80E05~08）', ox: 60 },
+          { key: '7F-C', title: '3F-C 區（AS/RS右庫＋重型架80E01~04）', ox: 120 },
+          { key: '7F-D', title: '3F-D 區（自動化工作站＋循環分揀線）', ox: 180 }
         ]
         const sections = []
         const rooms = []
         const columns = []
         const dividers = []
 
-        // 沿用 7F 全層 240m × 132m 建築外殼、柱位與核心筒（排除 7F 貨架）
         zoneKeys.forEach((zk) => {
           const shell = SHELL_7F[zk.key]
           sections.push({ id: zk.key.replace('7F', '3F'), ox: zk.ox, oy: 0, w: 60, h: 132, title: zk.title })
@@ -831,31 +830,103 @@ export default {
           dividers.push({ x1: zk.ox, y1: 24, x2: zk.ox + 60, y2: 24 })
         })
 
-        // 3F 正中央作業區（x = 108 ~ 132，橫跨 B/C 交界線 x=120，緊鄰西側 B/C 雙電梯上方）
+        // 1. A 區西北側「跨庫調撥區」與西南側緩衝工位
         rooms.push({
-          x: 108,
-          y: 36,
-          w: 24,
-          h: 12,
+          x: 34, y: 11, w: 20, h: 7,
+          label: '跨庫調撥區',
+          fill: 'rgba(34, 197, 94, 0.14)',
+          stroke: '#22c55e',
+          textColor: '#4ade80',
+          fontSize: 2.0
+        })
+        for (let b = 0; b < 5; b++) {
+          rooms.push({
+            x: 18 + b * 8.4, y: 113, w: 7.6, h: 7,
+            label: `緩衝線${b + 1}`,
+            fill: 'rgba(245, 158, 11, 0.16)',
+            stroke: '#f59e0b',
+            textColor: '#fcd34d',
+            fontSize: 1.4
+          })
+        }
+
+        // 2. B/C 區左右兩座大型自動化立體倉 (AS/RS 雙庫體，緊夾中央重型架兩側)
+        rooms.push({
+          x: 70, y: 36, w: 34, h: 80,
+          label: '自動化立體倉 (AS/RS 左庫)',
+          fill: 'rgba(148, 163, 184, 0.22)',
+          stroke: '#94a3b8',
+          textColor: '#e2e8f0',
+          fontSize: 2.3
+        })
+        rooms.push({
+          x: 136, y: 36, w: 34, h: 80,
+          label: '自動化立體倉 (AS/RS 右庫)',
+          fill: 'rgba(148, 163, 184, 0.22)',
+          stroke: '#94a3b8',
+          textColor: '#e2e8f0',
+          fontSize: 2.3
+        })
+
+        // 3. 東側橫向主輸送幹線（貫通 B / C / D 區連接雙立體倉與右側工作站）
+        rooms.push({
+          x: 68, y: 27.5, w: 148, h: 3.2,
+          label: '═══ 自動化主輸送幹線 ═══',
+          fill: 'rgba(249, 115, 22, 0.24)',
+          stroke: '#fb923c',
+          textColor: '#fdba74',
+          fontSize: 1.7
+        })
+
+        // 4. D 區東側 6 組自動化工作站／分揀線 (y = 36 ~ 90)
+        for (let st = 0; st < 6; st++) {
+          const wy = 36 + st * 9.0
+          rooms.push({
+            x: 186, y: wy, w: 16, h: 6.5,
+            label: `自動化工作站 #${st + 1}`,
+            fill: 'rgba(34, 197, 94, 0.22)',
+            stroke: '#4ade80',
+            textColor: '#86efac',
+            fontSize: 1.4
+          })
+          rooms.push({
+            x: 206, y: wy, w: 16, h: 6.5,
+            label: `分揀滑道 #${st + 1}`,
+            fill: 'rgba(16, 185, 129, 0.18)',
+            stroke: '#34d399',
+            textColor: '#6ee7b7',
+            fontSize: 1.4
+          })
+        }
+
+        // 5. D 區東南角循環分揀環線 (y = 93 ~ 121)
+        rooms.push({
+          x: 186, y: 93, w: 36, h: 28,
+          label: '自動化循環分揀環線',
+          fill: 'rgba(56, 189, 248, 0.14)',
+          stroke: '#38bdf8',
+          textColor: '#7dd3fc',
+          fontSize: 2.0
+        })
+
+        // 6. 3F 正中央作業區與重型層架 80E01~08 (x = 108 ~ 132)
+        rooms.push({
+          x: 108, y: 36, w: 24, h: 12,
           label: '出貨區 (12m)',
-          fill: 'rgba(250, 204, 21, 0.2)',
+          fill: 'rgba(250, 204, 21, 0.22)',
           stroke: '#facc15',
           textColor: '#fde047',
           fontSize: 2.2
         })
         rooms.push({
-          x: 108,
-          y: 96,
-          w: 24,
-          h: 12,
+          x: 108, y: 96, w: 24, h: 12,
           label: '待上架區 (12m)',
-          fill: 'rgba(56, 189, 248, 0.18)',
+          fill: 'rgba(56, 189, 248, 0.20)',
           stroke: '#38bdf8',
           textColor: '#7dd3fc',
           fontSize: 2.2
         })
 
-        // 3F 重型層架 80E01~08 精準置於正中央 (x = 108 ~ 132, y = 48 ~ 96)
         const racks3F = FLOOR_3F.zoneRacks['3F-BC-PICK'] || []
         const racks = racks3F.map((rk) => ({
           x: 108 + rk.y,
@@ -870,7 +941,7 @@ export default {
 
         return { widthM: 240, depthM: 132, sections, rooms, racks, columns, dividers, overlays: [], crossAisles: [] }
       }
-
+      
       if (fl === '4F') {
         const shell4B = SHELL_6F['6F-B']
         const rooms = (shell4B.rooms || []).map((rm) => ({
