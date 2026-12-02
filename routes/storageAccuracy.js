@@ -2145,8 +2145,8 @@ module.exports = function(db) {
                   waitSec: 90,
                   x7F: zKey === 'C' ? 124.0 : 116.0,
                   y7F: 128.0,
-                  xTarget: fl === '3F' ? (zKey === 'C' ? 64.0 : 56.0) : 57.0,
-                  yTarget: fl === '3F' ? 72.0 : 9.0
+                  xTarget: fl === '3F' ? (zKey === 'C' ? 124.0 : 116.0) : 57.0,
+                  yTarget: fl === '3F' ? 112.0 : 9.0
                 };
               };
 
@@ -2192,10 +2192,11 @@ module.exports = function(db) {
                 }
 
                 if (fl === '3F') {
+                  // 3F 全層 (240m × 132m) 正中央重型架：x=109~131, y=48~96
                   const rowNum = parsed ? parseInt(parsed.x.replace(/\D/g, '') || '1', 10) : 4;
                   const yVal = parsed ? parsed.y : 20;
-                  const px = Number((49.0 + (8 - Math.min(8, Math.max(1, rowNum))) * 2.8).toFixed(1));
-                  const py = Number((12.6 + (Math.min(39, yVal) / 39) * 46.8).toFixed(1));
+                  const px = Number((109.0 + (8 - Math.min(8, Math.max(1, rowNum))) * 2.8).toFixed(1));
+                  const py = Number((48.6 + (Math.min(39, yVal) / 39) * 46.8).toFixed(1));
                   return { floor: '3F', x: px, y: py };
                 }
 

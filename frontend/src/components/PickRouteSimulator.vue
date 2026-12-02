@@ -636,7 +636,7 @@ export default {
         { key: '7F', label: '7F 全層 (A~D連通)' },
         { key: '6F', label: '6F 東側 (B~D 3區)' },
         { key: '8F', label: '8F 東側 (A~D 4區)' },
-        { key: '3F', label: '3F 中央重型架 (B/C 2區)' },
+        { key: '3F', label: '3F 全層 (正中央重型架)' },
         { key: '4F', label: '4F 貴重區 (4B完整圖)' },
         { key: '2F西', label: '2F 西側 (B/C 2區)' },
         { key: '2F東', label: '2F 東側 (A~C 3區)' }
@@ -793,36 +793,73 @@ export default {
       }
 
       if (fl === '3F') {
-        const racks3F = FLOOR_3F.zoneRacks['3F-BC-PICK'] || []
-        const sections = [
-          { id: '3F-B', ox: 0, oy: 0, w: 60, h: 72, title: '3F-B 區 (對應7F-B中央)' },
-          { id: '3F-C', ox: 60, oy: 0, w: 60, h: 72, title: '3F-C 區 (對應7F-C中央)' }
+        const zoneKeys = [
+          { key: '7F-A', title: '3F-A 區（空置／非庫區）', ox: 0 },
+          { key: '7F-B', title: '3F-B 區（重型架 80E05~08）', ox: 60 },
+          { key: '7F-C', title: '3F-C 區（重型架 80E01~04）', ox: 120 },
+          { key: '7F-D', title: '3F-D 區（空置／非庫區）', ox: 180 }
         ]
-        const rooms = (SHELL_3F_BC.rooms || []).map((rm) => ({
-          x: 48 + rm.y,
-          y: 72 - rm.x - rm.w,
-          w: rm.h,
-          h: rm.w,
-          label: rm.label,
-          fill: rm.label.includes('出貨') ? 'rgba(250, 204, 21, 0.2)' : 'rgba(56, 189, 248, 0.18)',
-          stroke: rm.label.includes('出貨') ? '#facc15' : '#38bdf8',
-          textColor: rm.label.includes('出貨') ? '#fde047' : '#7dd3fc'
-        }))
-        rooms.push({
-          x: 52,
-          y: 72,
-          w: 16,
-          h: 5,
-          label: '西側 B/C 5T貨梯',
-          fill: 'rgba(192, 132, 252, 0.28)',
-          stroke: '#c084fc',
-          textColor: '#f3e8ff',
-          fontSize: 1.8
+        const sections = []
+        const rooms = []
+        const columns = []
+        const dividers = []
+
+        // 沿用 7F 全層 240m × 132m 建築外殼、柱位與核心筒（排除 7F 貨架）
+        zoneKeys.forEach((zk) => {
+          const shell = SHELL_7F[zk.key]
+          sections.push({ id: zk.key.replace('7F', '3F'), ox: zk.ox, oy: 0, w: 60, h: 132, title: zk.title })
+
+          ;(shell.rooms || []).forEach((rm) => {
+            rooms.push({
+              x: zk.ox + rm.y,
+              y: 132 - rm.x - rm.w,
+              w: rm.h,
+              h: rm.w,
+              label: rm.label,
+              fill: rm.label.includes('電梯') || rm.label.includes('客梯')
+                ? 'rgba(56, 189, 248, 0.25)'
+                : 'rgba(51, 65, 85, 0.45)',
+              stroke: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#38bdf8' : '#64748b',
+              textColor: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#7dd3fc' : '#94a3b8'
+            })
+          })
+
+          ;(shell.columns || []).forEach((c) => {
+            columns.push({ x: zk.ox + c.y, y: 132 - c.x })
+          })
+
+          dividers.push({ x1: zk.ox, y1: 24, x2: zk.ox + 60, y2: 24 })
         })
 
+        // 3F 正中央作業區（x = 108 ~ 132，橫跨 B/C 交界線 x=120，緊鄰西側 B/C 雙電梯上方）
+        rooms.push({
+          x: 108,
+          y: 36,
+          w: 24,
+          h: 12,
+          label: '出貨區 (12m)',
+          fill: 'rgba(250, 204, 21, 0.2)',
+          stroke: '#facc15',
+          textColor: '#fde047',
+          fontSize: 2.2
+        })
+        rooms.push({
+          x: 108,
+          y: 96,
+          w: 24,
+          h: 12,
+          label: '待上架區 (12m)',
+          fill: 'rgba(56, 189, 248, 0.18)',
+          stroke: '#38bdf8',
+          textColor: '#7dd3fc',
+          fontSize: 2.2
+        })
+
+        // 3F 重型層架 80E01~08 精準置於正中央 (x = 108 ~ 132, y = 48 ~ 96)
+        const racks3F = FLOOR_3F.zoneRacks['3F-BC-PICK'] || []
         const racks = racks3F.map((rk) => ({
-          x: 48 + rk.y,
-          y: 72 - rk.x - rk.w,
+          x: 108 + rk.y,
+          y: 108 - rk.x - rk.w,
           w: rk.h,
           h: rk.w,
           label: rk.label,
@@ -830,8 +867,8 @@ export default {
           fill: '#1e3a8a',
           stroke: '#60a5fa'
         }))
-        const columns = (SHELL_3F_BC.columns || []).map((c) => ({ x: 48 + c.y, y: 72 - c.x }))
-        return { widthM: 120, depthM: 72, sections, rooms, racks, columns, dividers: [], overlays: [], crossAisles: [] }
+
+        return { widthM: 240, depthM: 132, sections, rooms, racks, columns, dividers, overlays: [], crossAisles: [] }
       }
 
       if (fl === '4F') {
