@@ -579,7 +579,19 @@
 
           <tfoot v-if="visibleSkills.length > 0">
             <tr>
-              <td :colspan="leftColCount" class="sticky-col-1 sticky-right-edge tfoot-title">各項目會做人數 / 覆蓋率</td>
+              <td v-if="expandStaffInfo" class="sticky-col-1 tfoot-cell"></td>
+              <td v-if="expandStaffInfo" class="sticky-col-2 tfoot-cell"></td>
+              <td :class="expandStaffInfo ? 'sticky-col-3' : 'sticky-compact-1'" class="tfoot-title">各項目</td>
+              <td :class="expandStaffInfo ? 'sticky-col-4' : 'sticky-compact-2'" class="tfoot-title">會做人數</td>
+              <td v-if="expandStaffInfo" class="sticky-col-5 tfoot-cell"></td>
+              <td
+                :class="[expandStaffInfo ? 'sticky-col-6' : 'sticky-compact-3', !expandStaffInfo ? 'sticky-right-edge' : '']"
+                class="tfoot-title"
+              >
+                / 覆蓋率
+              </td>
+              <td v-if="expandStaffInfo" class="sticky-col-7 sticky-right-edge tfoot-cell"></td>
+
               <td v-for="s in visibleSkills" :key="'foot_' + s.id" class="tfoot-cell">
                 <div :class="getSkillPct(s.id) === 0 ? 'text-red' : (getSkillPct(s.id) >= 80 ? 'text-green' : 'text-yellow')">
                   {{ skillCapableCounts[s.id] || 0 }}人
@@ -3059,30 +3071,33 @@ export default {
   min-width: 100%;
   border-collapse: separate !important;
   border-spacing: 0 !important;
+  table-layout: fixed;
   font-size: 12px;
   color: #f8fafc;
 }
 .competency-table th, .competency-table td {
+  box-sizing: border-box !important;
   border-top: none !important;
   border-left: none !important;
   border-right: 1px solid #334155 !important;
   border-bottom: 1px solid #334155 !important;
   text-align: center;
   vertical-align: middle;
+  padding: 5px 4px;
 }
 
 thead th { position: sticky; z-index: 20; }
 thead tr:nth-child(1) th { top: 0; height: 32px; }
 thead tr:nth-child(2) th { top: 32px; height: 48px; }
 
-.th-base { background: #0f172a; color: #cbd5e1; font-weight: bold; padding: 0 6px; }
+.th-base { background: #0f172a; color: #cbd5e1; font-weight: bold; padding: 0 4px !important; }
 .th-merged-group { color: #ffffff; font-weight: bold; padding: 0 8px; font-size: 12px; letter-spacing: 0.3px; }
 
 .th-toggle-wrap {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   white-space: nowrap;
 }
 .section-toggle-btn {
@@ -3091,7 +3106,7 @@ thead tr:nth-child(2) th { top: 32px; height: 48px; }
   color: #7dd3fc;
   font-size: 10px;
   font-weight: bold;
-  padding: 1px 5px;
+  padding: 1px 4px;
   border-radius: 4px;
   cursor: pointer;
   line-height: 1.3;
@@ -3115,45 +3130,46 @@ thead tr:nth-child(2) th { top: 32px; height: 48px; }
 .th-sub-special { background: #b45309; color: #fef3c7; }
 .th-sub-cadre { background: #6b21a8; color: #f3e8ff; }
 
-.skill-col-th, .skill-cell { width: 76px; min-width: 76px; max-width: 76px; contain: content; }
-.skill-col-th { padding: 4px 3px; line-height: 1.25; font-size: 11px; word-break: break-word; }
+.skill-col-th, .skill-cell { width: 76px; min-width: 76px; max-width: 76px; }
+.skill-col-th { padding: 4px 3px !important; line-height: 1.25; font-size: 11px; word-break: break-word; }
 .th-skill-field { background: #0c4a6e; color: #bae6fd; }
 .th-skill-special { background: #78350f; color: #fde68a; }
 .th-skill-cadre { background: #4c1d95; color: #e9d5ff; }
 
-.th-sum-field { background: #0c4a6e; color: #38bdf8; min-width: 44px; }
-.th-sum-special { background: #78350f; color: #facc15; min-width: 44px; }
-.th-sum-cadre { background: #4c1d95; color: #c084fc; min-width: 44px; }
-.th-sum-total { background: #064e3b; color: #4ade80; min-width: 82px; }
+.th-sum-field { background: #0c4a6e; color: #38bdf8; width: 48px; min-width: 48px; }
+.th-sum-special { background: #78350f; color: #facc15; width: 48px; min-width: 48px; }
+.th-sum-cadre { background: #4c1d95; color: #c084fc; width: 48px; min-width: 48px; }
+.th-sum-total { background: #064e3b; color: #4ade80; width: 92px; min-width: 92px; }
 .border-left-heavy { border-left: 2px solid #64748b !important; }
 
-/* 第一區：精簡收合狀態下的左側凍結欄 (員編 74px + 姓名 80px + 該組進度 100px = 254px) */
+/* 左側凍結欄位統一設定：box-sizing: border-box 讓 width 與 left 座標 100% 嚴絲合縫 */
 .sticky-compact-1, .sticky-compact-2, .sticky-compact-3,
 .sticky-col-1, .sticky-col-2, .sticky-col-3,
 .sticky-col-4, .sticky-col-5, .sticky-col-6, .sticky-col-7 {
   position: sticky !important;
   z-index: 22 !important;
-  transform: translateZ(0);
-  backface-visibility: hidden;
-  box-shadow: inset -1px 0 0 #334155, inset 0 -1px 0 #334155;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-right: 1px solid #475569 !important;
 }
 
-.sticky-compact-1 { left: 0; width: 74px; min-width: 74px; max-width: 74px; }
-.sticky-compact-2 { left: 74px; width: 80px; min-width: 80px; max-width: 80px; }
-.sticky-compact-3 { left: 154px; width: 100px; min-width: 100px; max-width: 100px; }
+/* 第一區：精簡收合狀態 (員編 76px + 姓名 88px + 該組進度 116px = 280px) */
+.sticky-compact-1 { left: 0px; width: 76px; min-width: 76px; max-width: 76px; }
+.sticky-compact-2 { left: 76px; width: 88px; min-width: 88px; max-width: 88px; }
+.sticky-compact-3 { left: 164px; width: 116px; min-width: 116px; max-width: 116px; }
 
-/* 第一區：展開全部 7 欄狀態下的左側凍結欄 (總寬 530px) */
-.sticky-col-1 { left: 0; width: 74px; min-width: 74px; max-width: 74px; }
-.sticky-col-2 { left: 74px; width: 64px; min-width: 64px; max-width: 64px; }
-.sticky-col-3 { left: 138px; width: 72px; min-width: 72px; max-width: 72px; }
-.sticky-col-4 { left: 210px; width: 76px; min-width: 76px; max-width: 76px; }
-.sticky-col-5 { left: 286px; width: 76px; min-width: 76px; max-width: 76px; }
-.sticky-col-6 { left: 362px; width: 84px; min-width: 84px; max-width: 84px; }
-.sticky-col-7 { left: 446px; width: 84px; min-width: 84px; max-width: 84px; }
+/* 第一區：展開全部 7 欄狀態 (總寬 556px) */
+.sticky-col-1 { left: 0px; width: 78px; min-width: 78px; max-width: 78px; }
+.sticky-col-2 { left: 78px; width: 64px; min-width: 64px; max-width: 64px; }
+.sticky-col-3 { left: 142px; width: 74px; min-width: 74px; max-width: 74px; }
+.sticky-col-4 { left: 216px; width: 84px; min-width: 84px; max-width: 84px; }
+.sticky-col-5 { left: 300px; width: 78px; min-width: 78px; max-width: 78px; }
+.sticky-col-6 { left: 378px; width: 92px; min-width: 92px; max-width: 92px; }
+.sticky-col-7 { left: 470px; width: 86px; min-width: 86px; max-width: 86px; }
 
 .sticky-right-edge {
   border-right: 2px solid #64748b !important;
-  box-shadow: inset -2px 0 0 #64748b, inset 0 -1px 0 #334155 !important;
 }
 
 thead .sticky-compact-1, thead .sticky-compact-2, thead .sticky-compact-3,
@@ -3163,7 +3179,6 @@ thead .sticky-col-4, thead .sticky-col-5, thead .sticky-col-6, thead .sticky-col
   background-color: #0f172a !important;
 }
 
-/* 強制儲存格底色 100% 實心不透明，杜絕一般帳號唯讀列穿透殘影 */
 tbody tr.row-even td { background-color: #0f172a !important; }
 tbody tr.row-odd td { background-color: #131c31 !important; }
 tbody tr.row-locked td > * { opacity: 0.78; }
@@ -3395,7 +3410,9 @@ tfoot td {
   padding: 5px 4px;
   font-weight: bold;
 }
-tfoot .sticky-col-1 {
+tfoot .sticky-compact-1, tfoot .sticky-compact-2, tfoot .sticky-compact-3,
+tfoot .sticky-col-1, tfoot .sticky-col-2, tfoot .sticky-col-3,
+tfoot .sticky-col-4, tfoot .sticky-col-5, tfoot .sticky-col-6, tfoot .sticky-col-7 {
   z-index: 35 !important;
   background-color: #1e293b !important;
 }
