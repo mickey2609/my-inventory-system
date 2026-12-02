@@ -209,7 +209,7 @@
 
             <text
               :x="connectedFloorPlan.widthM / 2"
-              :y="connectedFloorPlan.depthM + 4.2"
+              y="connectedFloorPlan.depthM + 4.2"
               fill="#64748b"
               font-size="2.4"
               font-weight="bold"
@@ -849,7 +849,6 @@ export default {
           textColor: '#34d399',
           fontSize: 2.2
         })
-        // AGV-F 機器人行駛格網導引線與巡航機器人標記
         for (let gx = 18; gx <= 52; gx += 6.8) {
           dividers.push({ x1: gx, y1: 28, x2: gx, y2: 108 })
         }
@@ -886,7 +885,6 @@ export default {
           textColor: '#e2e8f0',
           fontSize: 2.3
         })
-        // 立體倉內部穿梭軌道紋理
         for (let rx = 74; rx <= 100; rx += 5.2) {
           dividers.push({ x1: rx, y1: 37, x2: rx, y2: 115 })
         }
@@ -894,8 +892,7 @@ export default {
           dividers.push({ x1: rx, y1: 37, x2: rx, y2: 115 })
         }
 
-        // 5. 完整 3F 自動化輸送帶迴路（東側主幹線 + 左右立體倉側邊縱向輸送線 + 西側底部橫向輸送線）
-        // (a) 東側橫向主輸送幹線 (x = 64 ~ 216, y = 27.5)
+        // 5. 完整 3F 自動化輸送帶迴路
         rooms.push({
           x: 64, y: 27.5, w: 152, h: 2.8,
           label: '═══ 東側自動化主輸送幹線 ═══',
@@ -904,28 +901,24 @@ export default {
           textColor: '#fdba74',
           fontSize: 1.6
         })
-        // (b) 左立體倉西側（A/B 交界右側 x=64.5）縱向輸送幹線（連接上方幹線、左下緩衝線與西側底部幹線）
         rooms.push({
           x: 64.5, y: 30.3, w: 2.4, h: 95.2,
           label: '',
           fill: 'rgba(245, 158, 11, 0.30)',
           stroke: '#f59e0b'
         })
-        // (c) 右立體倉東側（C/D 交界左側 x=174.5）縱向輸送幹線（連接上方幹線與西側底部幹線）
         rooms.push({
           x: 174.5, y: 30.3, w: 2.4, h: 95.2,
           label: '',
           fill: 'rgba(245, 158, 11, 0.30)',
           stroke: '#f59e0b'
         })
-        // (d) D 區工作站主縱向接駁輸送線 (x = 181.5, y = 30.3 ~ 115)
         rooms.push({
           x: 181.5, y: 30.3, w: 2.4, h: 85.0,
           label: '',
           fill: 'rgba(249, 115, 22, 0.28)',
           stroke: '#fb923c'
         })
-        // (e) 西側底部橫向主輸送幹線 (x = 64.5 ~ 186, y = 123.0)
         rooms.push({
           x: 64.5, y: 123.0, w: 121.5, h: 2.6,
           label: '═══ 西側自動化主輸送幹線 ═══',
@@ -935,7 +928,7 @@ export default {
           fontSize: 1.6
         })
 
-        // 6. D 區東側 6 組自動化工作站／分揀線 + 接駁支線 (y = 36 ~ 90)
+        // 6. D 區東側 6 組自動化工作站／分揀線 + 接駁支線
         for (let st = 0; st < 6; st++) {
           const wy = 36 + st * 9.0
           rooms.push({
@@ -962,7 +955,7 @@ export default {
           })
         }
 
-        // 7. D 區東南角循環分揀環線 (y = 93 ~ 121)
+        // 7. D 區東南角循環分揀環線
         rooms.push({
           x: 186.5, y: 93, w: 36, h: 28,
           label: '自動化循環分揀環線',
@@ -972,7 +965,7 @@ export default {
           fontSize: 2.0
         })
 
-        // 8. 3F 正中央作業區與重型層架 80E01~08 (x = 108 ~ 132)
+        // 8. 3F 正中央作業區與重型層架 80E01~08
         rooms.push({
           x: 108, y: 36, w: 24, h: 12,
           label: '出貨區 (12m)',
@@ -1020,7 +1013,6 @@ export default {
           textColor: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#f3e8ff' : '#94a3b8'
         }))
 
-        // 貴重區 80H01~18 右邊界切齊 x=48m 柱心紅線 (x=39.8 ~ 48.0, y=1.5 ~ 8.7)
         const vx = 39.8
         const vy = 1.5
         rooms.push({ x: vx, y: vy, w: 8.2, h: 7.2, label: '', fill: 'rgba(250, 204, 21, 0.22)', stroke: '#facc15' })
@@ -1105,15 +1097,15 @@ export default {
     floorFullSegments() {
       if (!this.orderResult || !this.orderResult.steps) return []
       return this.orderResult.steps
-        .filter(st => st.floor === this.activeFloor && st.type !== 'ELEVATOR' && Array.isArray(st.waypoints) && st.waypoints.length >= 2)
-        .map(st => st.waypoints.map(w => `${w.x},${w.y}`).join(' '))
+        .filter(st => st.floor === this.activeFloor && st.type !== 'ELEVATOR')
+        .map(st => this.getSafeWaypoints(st))
+        .filter(pts => pts.length >= 2)
+        .map(pts => pts.map(w => `${w.x},${w.y}`).join(' '))
     },
     walkerPos() {
       const st = this.currentStepObj
       if (!st) return null
-      const pts = Array.isArray(st.waypoints) && st.waypoints.length >= 2
-        ? st.waypoints
-        : [st.from, st.to]
+      const pts = this.getSafeWaypoints(st)
 
       const segs = []
       let totalLen = 0
@@ -1161,10 +1153,11 @@ export default {
         const color = this.orderColors[(st.orderIndex || 0) % this.orderColors.length]
 
         if (i < this.currentStepIdx) {
-          if (Array.isArray(st.waypoints) && st.waypoints.length >= 2) {
+          const pts = this.getSafeWaypoints(st)
+          if (pts.length >= 2) {
             resSegs.push({
               color,
-              points: st.waypoints.map(w => `${w.x},${w.y}`).join(' ')
+              points: pts.map(w => `${w.x},${w.y}`).join(' ')
             })
           }
         } else if (this.walkerPos && this.walkerPos.partialPoints.length >= 2) {
@@ -1184,6 +1177,38 @@ export default {
     this.stopTimer()
   },
   methods: {
+    // 修正 7A AGV 區橫向路線：確保任何橫向穿越 x < 56 的線段都沿著紅虛線走道 (y = 65, 81.5, 98) 行進
+    getSafeWaypoints(st) {
+      const rawPts = Array.isArray(st?.waypoints) && st.waypoints.length >= 2
+        ? st.waypoints
+        : (st?.from && st?.to ? [st.from, st.to] : [])
+      if (st?.floor !== '7F' || rawPts.length < 2) return rawPts
+
+      const agvCrossYs = [65, 81.5, 98]
+      const snapToRedAisle = (yVal) => agvCrossYs.reduce((best, cur) =>
+        Math.abs(cur - yVal) < Math.abs(best - yVal) ? cur : best, agvCrossYs[0])
+
+      const fixed = [{ x: rawPts[0].x, y: rawPts[0].y }]
+      for (let i = 1; i < rawPts.length; i++) {
+        const prev = fixed[fixed.length - 1]
+        const curr = { x: rawPts[i].x, y: rawPts[i].y }
+        const isHorizontal = Math.abs(prev.y - curr.y) < 0.5 && Math.abs(prev.x - curr.x) > 0.5
+        const crossesAgvRack = isHorizontal && Math.min(prev.x, curr.x) < 56 && prev.y > 46 && prev.y < 110
+        const onValidAisle = agvCrossYs.some(ay => Math.abs(prev.y - ay) < 0.8)
+
+        if (crossesAgvRack && !onValidAisle) {
+          const safeY = snapToRedAisle(curr.y)
+          fixed.push({ x: prev.x, y: safeY })
+          fixed.push({ x: curr.x, y: safeY })
+          if (Math.abs(curr.y - safeY) > 0.1) {
+            fixed.push({ x: curr.x, y: curr.y })
+          }
+        } else {
+          fixed.push(curr)
+        }
+      }
+      return fixed
+    },
     buildHorizontalEastUpPlan(zoneList, shellMap, rackMap, totalW, totalH) {
       const sections = []
       const rooms = []
