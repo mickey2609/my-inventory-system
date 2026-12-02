@@ -794,7 +794,7 @@ export default {
 
       if (fl === '3F') {
         const zoneKeys = [
-          { key: '7F-A', title: '3F-A 區（跨庫調撥／西側緩衝線）', ox: 0 },
+          { key: '7F-A', title: '3F-A 區（跨庫調撥／AGV貨架F機器人區）', ox: 0 },
           { key: '7F-B', title: '3F-B 區（AS/RS左庫＋重型架80E05~08）', ox: 60 },
           { key: '7F-C', title: '3F-C 區（AS/RS右庫＋重型架80E01~04）', ox: 120 },
           { key: '7F-D', title: '3F-D 區（自動化工作站＋循環分揀線）', ox: 180 }
@@ -830,7 +830,7 @@ export default {
           dividers.push({ x1: zk.ox, y1: 24, x2: zk.ox + 60, y2: 24 })
         })
 
-        // 1. A 區西北側「跨庫調撥區」與西南側緩衝工位
+        // 1. A 區西北側「跨庫調撥區」
         rooms.push({
           x: 34, y: 11, w: 20, h: 7,
           label: '跨庫調撥區',
@@ -839,6 +839,25 @@ export default {
           textColor: '#4ade80',
           fontSize: 2.0
         })
+
+        // 2. A 區中央大片「AGV貨架F 機器人行駛區」(x = 12 ~ 58, y = 27 ~ 109)
+        rooms.push({
+          x: 12, y: 27, w: 46, h: 82,
+          label: '🤖 3A AGV貨架F 機器人行駛區',
+          fill: 'rgba(16, 185, 129, 0.08)',
+          stroke: '#10b981',
+          textColor: '#34d399',
+          fontSize: 2.2
+        })
+        // AGV-F 機器人行駛格網導引線與巡航機器人標記
+        for (let gx = 18; gx <= 52; gx += 6.8) {
+          dividers.push({ x1: gx, y1: 28, x2: gx, y2: 108 })
+        }
+        rooms.push({ x: 22, y: 44, w: 3.2, h: 3.2, label: 'AGV', fill: '#10b981', stroke: '#ffffff', textColor: '#020617', fontSize: 1.0 })
+        rooms.push({ x: 42, y: 68, w: 3.2, h: 3.2, label: 'AGV', fill: '#10b981', stroke: '#ffffff', textColor: '#020617', fontSize: 1.0 })
+        rooms.push({ x: 28, y: 92, w: 3.2, h: 3.2, label: 'AGV', fill: '#10b981', stroke: '#ffffff', textColor: '#020617', fontSize: 1.0 })
+
+        // 3. A 區西南側 5 組緩衝工位 (y = 113 ~ 120)
         for (let b = 0; b < 5; b++) {
           rooms.push({
             x: 18 + b * 8.4, y: 113, w: 7.6, h: 7,
@@ -850,7 +869,7 @@ export default {
           })
         }
 
-        // 2. B/C 區左右兩座大型自動化立體倉 (AS/RS 雙庫體，緊夾中央重型架兩側)
+        // 4. B/C 區左右兩座大型自動化立體倉 (AS/RS 雙庫體，緊夾中央重型架兩側)
         rooms.push({
           x: 70, y: 36, w: 34, h: 80,
           label: '自動化立體倉 (AS/RS 左庫)',
@@ -867,22 +886,66 @@ export default {
           textColor: '#e2e8f0',
           fontSize: 2.3
         })
+        // 立體倉內部穿梭軌道紋理
+        for (let rx = 74; rx <= 100; rx += 5.2) {
+          dividers.push({ x1: rx, y1: 37, x2: rx, y2: 115 })
+        }
+        for (let rx = 140; rx <= 166; rx += 5.2) {
+          dividers.push({ x1: rx, y1: 37, x2: rx, y2: 115 })
+        }
 
-        // 3. 東側橫向主輸送幹線（貫通 B / C / D 區連接雙立體倉與右側工作站）
+        // 5. 完整 3F 自動化輸送帶迴路（東側主幹線 + 左右立體倉側邊縱向輸送線 + 西側底部橫向輸送線）
+        // (a) 東側橫向主輸送幹線 (x = 64 ~ 216, y = 27.5)
         rooms.push({
-          x: 68, y: 27.5, w: 148, h: 3.2,
-          label: '═══ 自動化主輸送幹線 ═══',
-          fill: 'rgba(249, 115, 22, 0.24)',
+          x: 64, y: 27.5, w: 152, h: 2.8,
+          label: '═══ 東側自動化主輸送幹線 ═══',
+          fill: 'rgba(249, 115, 22, 0.28)',
           stroke: '#fb923c',
           textColor: '#fdba74',
-          fontSize: 1.7
+          fontSize: 1.6
+        })
+        // (b) 左立體倉西側（A/B 交界右側 x=64.5）縱向輸送幹線（連接上方幹線、左下緩衝線與西側底部幹線）
+        rooms.push({
+          x: 64.5, y: 30.3, w: 2.4, h: 95.2,
+          label: '',
+          fill: 'rgba(245, 158, 11, 0.30)',
+          stroke: '#f59e0b'
+        })
+        // (c) 右立體倉東側（C/D 交界左側 x=174.5）縱向輸送幹線（連接上方幹線與西側底部幹線）
+        rooms.push({
+          x: 174.5, y: 30.3, w: 2.4, h: 95.2,
+          label: '',
+          fill: 'rgba(245, 158, 11, 0.30)',
+          stroke: '#f59e0b'
+        })
+        // (d) D 區工作站主縱向接駁輸送線 (x = 181.5, y = 30.3 ~ 115)
+        rooms.push({
+          x: 181.5, y: 30.3, w: 2.4, h: 85.0,
+          label: '',
+          fill: 'rgba(249, 115, 22, 0.28)',
+          stroke: '#fb923c'
+        })
+        // (e) 西側底部橫向主輸送幹線 (x = 64.5 ~ 186, y = 123.0)
+        rooms.push({
+          x: 64.5, y: 123.0, w: 121.5, h: 2.6,
+          label: '═══ 西側自動化主輸送幹線 ═══',
+          fill: 'rgba(249, 115, 22, 0.28)',
+          stroke: '#fb923c',
+          textColor: '#fdba74',
+          fontSize: 1.6
         })
 
-        // 4. D 區東側 6 組自動化工作站／分揀線 (y = 36 ~ 90)
+        // 6. D 區東側 6 組自動化工作站／分揀線 + 接駁支線 (y = 36 ~ 90)
         for (let st = 0; st < 6; st++) {
           const wy = 36 + st * 9.0
           rooms.push({
-            x: 186, y: wy, w: 16, h: 6.5,
+            x: 183.9, y: wy + 2.2, w: 2.6, h: 2.0,
+            label: '',
+            fill: 'rgba(249, 115, 22, 0.35)',
+            stroke: '#fb923c'
+          })
+          rooms.push({
+            x: 186.5, y: wy, w: 16, h: 6.5,
             label: `自動化工作站 #${st + 1}`,
             fill: 'rgba(34, 197, 94, 0.22)',
             stroke: '#4ade80',
@@ -890,7 +953,7 @@ export default {
             fontSize: 1.4
           })
           rooms.push({
-            x: 206, y: wy, w: 16, h: 6.5,
+            x: 206.5, y: wy, w: 16, h: 6.5,
             label: `分揀滑道 #${st + 1}`,
             fill: 'rgba(16, 185, 129, 0.18)',
             stroke: '#34d399',
@@ -899,9 +962,9 @@ export default {
           })
         }
 
-        // 5. D 區東南角循環分揀環線 (y = 93 ~ 121)
+        // 7. D 區東南角循環分揀環線 (y = 93 ~ 121)
         rooms.push({
-          x: 186, y: 93, w: 36, h: 28,
+          x: 186.5, y: 93, w: 36, h: 28,
           label: '自動化循環分揀環線',
           fill: 'rgba(56, 189, 248, 0.14)',
           stroke: '#38bdf8',
@@ -909,7 +972,7 @@ export default {
           fontSize: 2.0
         })
 
-        // 6. 3F 正中央作業區與重型層架 80E01~08 (x = 108 ~ 132)
+        // 8. 3F 正中央作業區與重型層架 80E01~08 (x = 108 ~ 132)
         rooms.push({
           x: 108, y: 36, w: 24, h: 12,
           label: '出貨區 (12m)',
@@ -941,7 +1004,7 @@ export default {
 
         return { widthM: 240, depthM: 132, sections, rooms, racks, columns, dividers, overlays: [], crossAisles: [] }
       }
-      
+
       if (fl === '4F') {
         const shell4B = SHELL_6F['6F-B']
         const rooms = (shell4B.rooms || []).map((rm) => ({
