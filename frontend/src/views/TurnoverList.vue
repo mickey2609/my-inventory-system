@@ -1,3 +1,4 @@
+<!-- frontend/src/views/TurnoverList.vue -->
 <template>
   <div class="turnover-page dark-bg">
     <!-- 頂部操作與篩選列 -->
@@ -16,6 +17,17 @@
       </div>
 
       <div class="controls-group">
+        <el-button
+          v-if="hasCustomColOrder"
+          type="info"
+          size="small"
+          plain
+          title="將表格欄位順序恢復為系統預設排列"
+          @click="resetColumnPrefs"
+        >
+          ↺ 恢復預設欄位
+        </el-button>
+
         <el-button 
           v-if="isSysAdmin"
           type="warning" 
@@ -101,113 +113,156 @@
       </div>
     </div>
 
-    <!-- 總計摘要面板 -->
+    <!-- 總計摘要面板（支援個人記憶收合／展開） -->
     <div class="summary-overview-card" v-loading="loading">
       <div class="summary-header">
-        【摘要】{{ warehouseLabel }} 門檻：迴轉(月) ≥ {{ minTurnover }} | 庫齡 ≥ {{ minAge }} 天 | 
-        <span v-if="minMonthlySales !== null || maxMonthlySales !== null">
-          月銷量：{{ minMonthlySales !== null ? '≥ ' + minMonthlySales : '' }} {{ (minMonthlySales !== null && maxMonthlySales !== null) ? '且' : '' }} {{ maxMonthlySales !== null ? '≤ ' + maxMonthlySales : '' }} | 
-        </span>
-        <span v-if="minPallets > 0">板數 ≥ {{ minPallets }} | </span>
-        <span v-if="excludeGifts" class="text-orange">[已排除贈品] | </span>
-        筆數 Top {{ summary.limitCount || limitCount }}
+        <div class="summary-header-text">
+          【摘要】{{ warehouseLabel }} 門檻：迴轉(月) ≥ {{ minTurnover }} | 庫齡 ≥ {{ minAge }} 天 | 
+          <span v-if="minMonthlySales !== null || maxMonthlySales !== null">
+            月銷量：{{ minMonthlySales !== null ? '≥ ' + minMonthlySales : '' }} {{ (minMonthlySales !== null && maxMonthlySales !== null) ? '且' : '' }} {{ maxMonthlySales !== null ? '≤ ' + maxMonthlySales : '' }} | 
+          </span>
+          <span v-if="minPallets > 0">板數 ≥ {{ minPallets }} | </span>
+          <span v-if="excludeGifts" class="text-orange">[已排除贈品] | </span>
+          筆數 Top {{ summary.limitCount || limitCount }}
+          <span v-if="!summaryExpanded" class="collapsed-inline-kpi">
+            （品項 <strong>{{ formatNumber(summary.totalItems) }}</strong> ｜ PCS <strong>{{ formatNumber(summary.totalPcs) }}</strong> ｜ 才數 <strong>{{ formatNumber(summary.totalVolume, 2) }}</strong> ｜ 板數 <strong>{{ formatNumber(summary.totalPallets, 2) }}</strong>）
+          </span>
+        </div>
+
+        <button
+          type="button"
+          class="summary-toggle-btn"
+          @click="toggleSummaryExpanded"
+        >
+          {{ summaryExpanded ? '▲ 收合摘要' : '▼ 展開摘要' }}
+        </button>
       </div>
 
-      <div class="summary-totals-grid">
-        <div class="total-box"><span class="lbl">筆數上限內品項</span><span class="val text-blue">{{ formatNumber(summary.totalItems) }}</span></div>
-        <div class="total-box"><span class="lbl">PCS 數總計</span><span class="val text-green">{{ formatNumber(summary.totalPcs) }}</span></div>
-        <div class="total-box"><span class="lbl">總才數總計</span><span class="val text-orange">{{ formatNumber(summary.totalVolume, 2) }}</span></div>
-        <div class="total-box"><span class="lbl">總板數總計</span><span class="val text-cyan">{{ formatNumber(summary.totalPallets, 2) }}</span></div>
-      </div>
+      <template v-if="summaryExpanded">
+        <div class="summary-totals-grid">
+          <div class="total-box"><span class="lbl">筆數上限內品項</span><span class="val text-blue">{{ formatNumber(summary.totalItems) }}</span></div>
+          <div class="total-box"><span class="lbl">PCS 數總計</span><span class="val text-green">{{ formatNumber(summary.totalPcs) }}</span></div>
+          <div class="total-box"><span class="lbl">總才數總計</span><span class="val text-orange">{{ formatNumber(summary.totalVolume, 2) }}</span></div>
+          <div class="total-box"><span class="lbl">總板數總計</span><span class="val text-cyan">{{ formatNumber(summary.totalPallets, 2) }}</span></div>
+        </div>
 
-      <!-- 動態級距門檻統計表格 -->
-      <div class="tier-table-wrapper">
-        <table class="tier-table">
-          <thead>
-            <tr>
-              <th>級距門檻 (年限)</th>
-              <th>品項數</th>
-              <th>PCS 數</th>
-              <th>才數</th>
-              <th>板數</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="t in tiers" :key="t.key" :class="{ 'highlight-滞銷': t.key === 'y99999' }">
-              <td class="tier-label font-bold">{{ t.label }}</td>
-              <td class="text-right">{{ formatNumber(t.items) }}</td>
-              <td class="text-right">{{ formatNumber(t.pcs) }}</td>
-              <td class="text-right">{{ formatNumber(t.vol, 2) }}</td>
-              <td class="text-right font-bold text-cyan">{{ formatNumber(t.pallets, 2) }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+        <!-- 動態級距門檻統計表格 -->
+        <div class="tier-table-wrapper">
+          <table class="tier-table">
+            <thead>
+              <tr>
+                <th>級距門檻 (年限)</th>
+                <th>品項數</th>
+                <th>PCS 數</th>
+                <th>才數</th>
+                <th>板數</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="t in tiers" :key="t.key" :class="{ 'highlight-滞銷': t.key === 'y99999' }">
+                <td class="tier-label font-bold">{{ t.label }}</td>
+                <td class="text-right">{{ formatNumber(t.items) }}</td>
+                <td class="text-right">{{ formatNumber(t.pcs) }}</td>
+                <td class="text-right">{{ formatNumber(t.vol, 2) }}</td>
+                <td class="text-right font-bold text-cyan">{{ formatNumber(t.pallets, 2) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
     </div>
 
-    <!-- 數據表格 -->
+    <!-- 數據表格（表頭支援拖曳調換順序 + 商品ID/商品名稱固定左側 + 個人帳號獨立記憶） -->
     <div class="data-table-card" v-loading="loading">
+      <div class="col-drag-tip-bar">
+        <span>💡 提示：可直接<strong>按住上方欄位名稱左右拖曳</strong>調整欄位順序（「商品ID」與「商品名稱」橫向滑動時自動固定在左側）</span>
+        <span class="pref-owner-tag">👤 個人版面偏好已獨立記憶（帳號：<strong>{{ currentUserKey }}</strong>）</span>
+      </div>
+
       <el-table 
+        :key="tableRenderKey"
         :data="tableData" 
         border 
         stripe 
         size="mini" 
         class="dark-table"
-        height="calc(100vh - 430px)"
+        :height="summaryExpanded ? 'calc(100vh - 455px)' : 'calc(100vh - 235px)'"
       >
-        <!-- 商品ID (點選可開啟標記) -->
-        <el-table-column prop="item_id" label="商品ID" width="180" fixed="left" sortable>
-          <template #default="scope">
-            <span class="font-bold text-blue clickable-link" @click="openQuickTagModal(scope.row)">
-              {{ scope.row.item_id }} 🏷️
-            </span>
+        <el-table-column
+          v-for="(col, idx) in orderedColumns"
+          :key="col.key"
+          :prop="col.prop"
+          :label="col.label"
+          :width="col.width"
+          :min-width="col.minWidth"
+          :align="col.align || 'left'"
+          :sortable="col.sortable"
+          :fixed="col.fixed || false"
+          :show-overflow-tooltip="col.showOverflowTooltip"
+        >
+          <!-- 自訂可拖曳表頭 -->
+          <template #header>
+            <div
+              class="draggable-th-box"
+              :class="{
+                'th-dragging': draggingColIdx === idx,
+                'th-drag-over': dragOverColIdx === idx && draggingColIdx !== idx
+              }"
+              draggable="true"
+              title="按住滑鼠左鍵左右拖曳可調整此欄位順序"
+              @dragstart="onColDragStart($event, idx)"
+              @dragover.prevent="onColDragOver($event, idx)"
+              @dragleave="onColDragLeave(idx)"
+              @drop.prevent="onColDrop($event, idx)"
+              @dragend="onColDragEnd"
+            >
+              <span class="drag-grip">⋮⋮</span>
+              <span>{{ col.label }}</span>
+              <span v-if="col.fixed === 'left'" class="pin-dot" title="橫向滾動時固定顯示">📌</span>
+            </div>
           </template>
-        </el-table-column>
 
-        <el-table-column prop="item_name" label="商品名稱" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="borrow_proc" label="借/採" width="75" align="center" />
-        <el-table-column prop="total_qty" label="加總庫存數" width="105" align="right" sortable>
-          <template #default="scope">{{ formatNumber(scope.row.total_qty) }}</template>
-        </el-table-column>
-        <el-table-column prop="max_age" label="最長庫齡" width="95" align="right" sortable />
-        <el-table-column prop="zone_id" label="區編" width="80" align="center" />
-        <el-table-column prop="zone_name" label="區名" width="100" align="center" />
-        
-        <el-table-column prop="total_cubic_feet" label="總才數" width="115" align="right" sortable>
-          <template #default="scope"><span class="text-orange">{{ formatNumber(scope.row.total_cubic_feet, 2) }}</span></template>
-        </el-table-column>
-
-        <el-table-column prop="turnover_month" label="迴轉(月)" width="105" align="right" sortable>
+          <!-- 各欄位內容渲染 -->
           <template #default="scope">
-            <span :class="scope.row.turnover_month === 99999 ? 'tag-stagnant' : 'text-blue'">
-              {{ scope.row.turnover_month === 99999 ? '滯銷(99999)' : scope.row.turnover_month }}
-            </span>
-          </template>
-        </el-table-column>
+            <template v-if="col.key === 'item_id'">
+              <span class="font-bold text-blue clickable-link" @click="openQuickTagModal(scope.row)">
+                {{ scope.row.item_id }} 🏷️
+              </span>
+            </template>
 
-        <el-table-column prop="monthly_sales" label="月銷量" width="95" align="right" sortable>
-          <template #default="scope">{{ formatNumber(scope.row.monthly_sales) }}</template>
-        </el-table-column>
+            <template v-else-if="col.key === 'total_qty' || col.key === 'monthly_sales'">
+              {{ formatNumber(scope.row[col.prop]) }}
+            </template>
 
-        <el-table-column prop="pallets" label="板數" width="115" align="right" sortable>
-          <template #default="scope"><span class="text-cyan font-bold">{{ formatNumber(scope.row.pallets, 2) }}</span></template>
-        </el-table-column>
+            <template v-else-if="col.key === 'total_cubic_feet'">
+              <span class="text-orange">{{ formatNumber(scope.row.total_cubic_feet, 2) }}</span>
+            </template>
 
-        <!-- 純文字標籤：商品屬性 -->
-        <el-table-column prop="item_tag" label="商品屬性" width="110" align="center" sortable fixed="right">
-          <template #default="scope">
-            <span class="tag-badge" :class="getTagBadgeClass(scope.row.item_tag)">
-              {{ formatTagText(scope.row.item_tag) }}
-            </span>
-          </template>
-        </el-table-column>
+            <template v-else-if="col.key === 'turnover_month'">
+              <span :class="scope.row.turnover_month === 99999 ? 'tag-stagnant' : 'text-blue'">
+                {{ scope.row.turnover_month === 99999 ? '滯銷(99999)' : scope.row.turnover_month }}
+              </span>
+            </template>
 
-        <!-- 純文字顯示：自訂備註 -->
-        <el-table-column prop="remark" label="自訂備註" min-width="150" show-overflow-tooltip fixed="right">
-          <template #default="scope">
-            <span :class="scope.row.remark ? 'text-light' : 'text-gray'">
-              {{ scope.row.remark || '-' }}
-            </span>
+            <template v-else-if="col.key === 'pallets'">
+              <span class="text-cyan font-bold">{{ formatNumber(scope.row.pallets, 2) }}</span>
+            </template>
+
+            <template v-else-if="col.key === 'item_tag'">
+              <span class="tag-badge" :class="getTagBadgeClass(scope.row.item_tag)">
+                {{ formatTagText(scope.row.item_tag) }}
+              </span>
+            </template>
+
+            <template v-else-if="col.key === 'remark'">
+              <span :class="scope.row.remark ? 'text-light' : 'text-gray'">
+                {{ scope.row.remark || '-' }}
+              </span>
+            </template>
+
+            <template v-else>
+              {{ scope.row[col.prop] }}
+            </template>
           </template>
         </el-table-column>
       </el-table>
@@ -234,7 +289,6 @@
       class="custom-turnover-dialog"
     >
       <div v-if="activeItem" class="modal-body-content">
-        <!-- 🌟 商品編號列：加入複製按鈕 -->
         <div class="item-info-line">
           <span class="info-lbl">商品編號：</span>
           <span class="info-val text-blue">{{ activeItem.item_id }}</span>
@@ -326,6 +380,22 @@ import { ElMessage } from 'element-plus'
 
 const ALL_TIER_KEYS = ['y_under_1', 'y_1_5', 'y_5_10', 'y_over_10', 'y99999'];
 
+const DEFAULT_COLUMNS_CONFIG = [
+  { key: 'item_id', prop: 'item_id', label: '商品ID', width: 180, sortable: true },
+  { key: 'item_name', prop: 'item_name', label: '商品名稱', width: 220, showOverflowTooltip: true },
+  { key: 'borrow_proc', prop: 'borrow_proc', label: '借/採', width: 75, align: 'center' },
+  { key: 'total_qty', prop: 'total_qty', label: '加總庫存數', width: 105, align: 'right', sortable: true },
+  { key: 'max_age', prop: 'max_age', label: '最長庫齡', width: 95, align: 'right', sortable: true },
+  { key: 'zone_id', prop: 'zone_id', label: '區編', width: 80, align: 'center' },
+  { key: 'zone_name', prop: 'zone_name', label: '區名', width: 100, align: 'center' },
+  { key: 'total_cubic_feet', prop: 'total_cubic_feet', label: '總才數', width: 115, align: 'right', sortable: true },
+  { key: 'turnover_month', prop: 'turnover_month', label: '迴轉(月)', width: 105, align: 'right', sortable: true },
+  { key: 'monthly_sales', prop: 'monthly_sales', label: '月銷量', width: 95, align: 'right', sortable: true },
+  { key: 'pallets', prop: 'pallets', label: '板數', width: 115, align: 'right', sortable: true },
+  { key: 'item_tag', prop: 'item_tag', label: '商品屬性', width: 110, align: 'center', sortable: true },
+  { key: 'remark', prop: 'remark', label: '自訂備註', minWidth: 160, showOverflowTooltip: true }
+];
+
 export default {
   name: 'TurnoverList',
   props: {
@@ -346,6 +416,14 @@ export default {
       sortBy: 'pallets',
       sortOrder: 'desc',
       excludeGifts: false,
+
+      // 個人版面偏好設定（依登入帳號獨立記憶）
+      currentUserKey: 'guest',
+      summaryExpanded: true,
+      columnOrderKeys: DEFAULT_COLUMNS_CONFIG.map(c => c.key),
+      draggingColIdx: -1,
+      dragOverColIdx: -1,
+      tableRenderKey: 0,
 
       checkAllTiers: true,
       isIndeterminate: false,
@@ -372,13 +450,129 @@ export default {
       if (this.warehouseType === '15') return '15庫 (自動化倉)';
       if (this.warehouseType === '80') return '80庫 (人工倉)';
       return '雙庫合併 (15+80)';
+    },
+    orderedColumns() {
+      const colMap = new Map(DEFAULT_COLUMNS_CONFIG.map(c => [c.key, c]));
+      const result = [];
+      this.columnOrderKeys.forEach(k => {
+        if (colMap.has(k)) {
+          result.push({ ...colMap.get(k) });
+          colMap.delete(k);
+        }
+      });
+      colMap.forEach(c => result.push({ ...c }));
+
+      // 橫向滾動時，永遠自動固定「商品ID」與「商品名稱」在左側（不論使用者將它們拖到哪個順序）
+      return result.map(col => {
+        if (col.key === 'item_id' || col.key === 'item_name') {
+          col.fixed = 'left';
+        } else {
+          col.fixed = false;
+        }
+        return col;
+      });
+    },
+    hasCustomColOrder() {
+      const defKeys = DEFAULT_COLUMNS_CONFIG.map(c => c.key);
+      return JSON.stringify(this.columnOrderKeys) !== JSON.stringify(defKeys);
     }
+  },
+  created() {
+    this.initUserPreferences();
   },
   mounted() {
     this.updateReportTime();
     this.fetchTurnoverData();
   },
   methods: {
+    // ==================== 個人帳號獨立偏好讀寫 ====================
+    getPreferenceStorageKey() {
+      try {
+        const sess = JSON.parse(localStorage.getItem('auth_session') || '{}');
+        const uname = String(sess.username || '').trim();
+        this.currentUserKey = uname || 'guest';
+      } catch (e) {
+        this.currentUserKey = 'guest';
+      }
+      return `turnover_list_prefs_${this.currentUserKey}`;
+    },
+    initUserPreferences() {
+      const storageKey = this.getPreferenceStorageKey();
+      try {
+        const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
+        if (saved && typeof saved === 'object') {
+          if (typeof saved.summaryExpanded === 'boolean') {
+            this.summaryExpanded = saved.summaryExpanded;
+          }
+          if (Array.isArray(saved.columnOrderKeys) && saved.columnOrderKeys.length > 0) {
+            const validSet = new Set(DEFAULT_COLUMNS_CONFIG.map(c => c.key));
+            const cleaned = saved.columnOrderKeys.filter(k => validSet.has(k));
+            DEFAULT_COLUMNS_CONFIG.forEach(c => {
+              if (!cleaned.includes(c.key)) cleaned.push(c.key);
+            });
+            this.columnOrderKeys = cleaned;
+          }
+        }
+      } catch (e) {}
+    },
+    saveUserPreferences() {
+      const storageKey = this.getPreferenceStorageKey();
+      try {
+        localStorage.setItem(storageKey, JSON.stringify({
+          summaryExpanded: this.summaryExpanded,
+          columnOrderKeys: this.columnOrderKeys,
+          updatedAt: new Date().toISOString()
+        }));
+      } catch (e) {}
+    },
+    toggleSummaryExpanded() {
+      this.summaryExpanded = !this.summaryExpanded;
+      this.saveUserPreferences();
+    },
+    resetColumnPrefs() {
+      this.columnOrderKeys = DEFAULT_COLUMNS_CONFIG.map(c => c.key);
+      this.tableRenderKey++;
+      this.saveUserPreferences();
+      ElMessage.success('已恢復為預設欄位順序！');
+    },
+
+    // ==================== 表頭拖曳左右移動欄位 ====================
+    onColDragStart(e, idx) {
+      this.draggingColIdx = idx;
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', String(idx));
+      }
+    },
+    onColDragOver(e, idx) {
+      if (this.draggingColIdx === -1 || this.draggingColIdx === idx) return;
+      this.dragOverColIdx = idx;
+    },
+    onColDragLeave(idx) {
+      if (this.dragOverColIdx === idx) {
+        this.dragOverColIdx = -1;
+      }
+    },
+    onColDrop(e, targetIdx) {
+      const fromIdx = this.draggingColIdx;
+      this.draggingColIdx = -1;
+      this.dragOverColIdx = -1;
+      if (fromIdx === -1 || fromIdx === targetIdx) return;
+
+      const nextKeys = this.orderedColumns.map(c => c.key);
+      const [moved] = nextKeys.splice(fromIdx, 1);
+      nextKeys.splice(targetIdx, 0, moved);
+
+      this.columnOrderKeys = nextKeys;
+      this.tableRenderKey++;
+      this.saveUserPreferences();
+      ElMessage.success('已調整欄位順序並儲存至您的個人偏好');
+    },
+    onColDragEnd() {
+      this.draggingColIdx = -1;
+      this.dragOverColIdx = -1;
+    },
+
     updateReportTime() {
       const now = new Date();
       this.reportTime = `${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,'0')}/${String(now.getDate()).padStart(2,'0')} ${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
@@ -437,7 +631,6 @@ export default {
       return 'y_under_1';
     },
 
-    // 🌟 一鍵複製商品編號
     copyItemId(id) {
       if (!id) return;
       if (navigator.clipboard && window.isSecureContext) {
@@ -665,20 +858,21 @@ export default {
         });
 
         aoa.push([]);
-        aoa.push(['商品ID', '商品名稱', '借/採', '加總庫存數', '最長庫齡', '區編', '區名', '總才數', '迴轉(月)', '月銷量', '板數', '商品屬性', '自訂備註']);
+        const cols = this.orderedColumns;
+        aoa.push(cols.map(c => c.label));
 
         exportList.forEach(r => {
-          aoa.push([
-            r.item_id, r.item_name, r.borrow_proc, r.total_qty, r.max_age,
-            r.zone_id, r.zone_name, r.total_cubic_feet, r.turnover_month, r.monthly_sales, r.pallets,
-            r.item_tag || '主商品', r.remark || ''
-          ]);
+          aoa.push(cols.map(c => {
+            if (c.key === 'item_tag') return r.item_tag || '主商品';
+            if (c.key === 'remark') return r.remark || '';
+            return r[c.prop] ?? '';
+          }));
         });
 
         const ws = XLSX.utils.aoa_to_sheet(aoa);
         XLSX.utils.book_append_sheet(wb, ws, `${whName}_迴轉率年限清單`);
         XLSX.writeFile(wb, `${whName}_迴轉率年限清單_${new Date().toISOString().split('T')[0]}.xlsx`);
-        ElMessage.success('🎉 成功匯出迴轉率 Excel 報表！');
+        ElMessage.success('🎉 成功匯出迴轉率 Excel 報表（已依您目前欄位順序匯出）！');
       } catch (e) {
         ElMessage.error('匯出 Excel 失敗：' + e.message);
       } finally {
@@ -713,7 +907,38 @@ export default {
 .unit-lbl, .split-lbl { font-size: 11px; color: #64748b; }
 
 .summary-overview-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 8px 14px; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
-.summary-header { background: #312e81; color: #c7d2fe; padding: 4px 10px; border-radius: 4px; font-size: 11px; font-weight: bold; }
+.summary-header {
+  background: #312e81;
+  color: #c7d2fe;
+  padding: 5px 10px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: bold;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.summary-header-text { flex: 1; min-width: 0; }
+.collapsed-inline-kpi { color: #fde047; margin-left: 6px; }
+.summary-toggle-btn {
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid rgba(199, 210, 254, 0.45);
+  color: #e0e7ff;
+  font-size: 11px;
+  font-weight: bold;
+  padding: 2px 9px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.summary-toggle-btn:hover {
+  background: #4f46e5;
+  color: #ffffff;
+  border-color: #a5b4fc;
+}
+
 .summary-totals-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .total-box { background: #0f172a; border: 1px solid #334155; border-radius: 6px; padding: 4px 10px; display: flex; flex-direction: column; }
 .total-box .lbl { font-size: 11px; color: #94a3b8; }
@@ -724,6 +949,52 @@ export default {
 .tier-table th, .tier-table td { border: 1px solid #334155; padding: 4px 8px; }
 .tier-table th { background: #1e293b; color: #38bdf8; font-weight: bold; text-align: center; }
 .tier-table tr.highlight-滞銷 td { background: rgba(244, 63, 94, 0.1); color: #f43f5e; }
+
+.col-drag-tip-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 5px;
+  padding: 3px 10px;
+  font-size: 11px;
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+.pref-owner-tag { color: #7dd3fc; }
+
+.draggable-th-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: grab;
+  padding: 2px 4px;
+  border-radius: 4px;
+  user-select: none;
+  transition: background 0.15s, border-color 0.15s;
+}
+.draggable-th-box:hover {
+  background: rgba(56, 189, 248, 0.14);
+}
+.draggable-th-box:active {
+  cursor: grabbing;
+}
+.th-dragging {
+  opacity: 0.45;
+}
+.th-drag-over {
+  background: rgba(56, 189, 248, 0.28) !important;
+  outline: 1px dashed #38bdf8;
+}
+.drag-grip {
+  color: #64748b;
+  font-size: 11px;
+  letter-spacing: -1px;
+}
+.pin-dot {
+  font-size: 10px;
+}
 
 .text-right { text-align: right; }
 .text-blue { color: #38bdf8; }
