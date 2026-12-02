@@ -238,8 +238,11 @@
           <el-option label="30 天內已更新" value="fresh" />
         </el-select>
 
-        <el-select v-model="sortBy" size="mini" style="width: 120px;" @change="sortSnapshotVersion++; changePage(1)">
+        <el-select v-model="sortBy" size="mini" style="width: 145px;" @change="sortSnapshotVersion++; changePage(1)">
           <el-option label="預設順序" value="default" />
+          <el-option label="同組同職排名優先" value="roleRankAsc" />
+          <el-option label="組內掌握度排名優先" value="groupRankAsc" />
+          <el-option label="綜合戰力分高到低" value="powerDesc" />
           <el-option label="總分高到低" value="rankAsc" />
           <el-option label="總分低到高" value="rankDesc" />
           <el-option label="最久未更新優先" value="staleFirst" />
@@ -318,7 +321,7 @@
                 {{ seg.mergedTitle }} ({{ seg.count }})
               </th>
 
-              <!-- 第三區：總分、排名、狀態、更新時間、操作（預設精簡 3 欄，點擊按鈕展開全部 8 欄） -->
+              <!-- 第三區：總分、三方案多維度排名、狀態、更新時間、操作 -->
               <th v-if="expandSummaryCols" rowspan="2" class="th-sum-field border-left-heavy">現場</th>
               <th v-if="expandSummaryCols" rowspan="2" class="th-sum-special">異動</th>
               <th v-if="expandSummaryCols" rowspan="2" class="th-sum-cadre">幹部</th>
@@ -328,17 +331,54 @@
                   <button
                     type="button"
                     class="section-toggle-btn btn-sum-toggle"
-                    :title="expandSummaryCols ? '收合細項分數與備註更新欄' : '展開現場/異動/幹部細項、狀態備註與最後更新'"
+                    :title="expandSummaryCols ? '收合細項分數、三維排名與備註更新欄' : '展開現場/異動/幹部細項、組內/同職/戰力三維排名、備註與更新時間'"
                     @click.stop="expandSummaryCols = !expandSummaryCols"
                   >
                     {{ expandSummaryCols ? '◀ 收合' : '▶ 明細' }}
                   </button>
                 </div>
               </th>
-              <th rowspan="2" class="th-base">排名</th>
-              <th v-if="expandSummaryCols" rowspan="2" class="th-base" style="min-width: 112px;">狀態備註</th>
-              <th v-if="expandSummaryCols" rowspan="2" class="th-base" style="min-width: 116px;">最後更新</th>
-              <th rowspan="2" class="th-base" style="min-width: 110px;">操作</th>
+
+              <!-- 收合時：顯示「同職排名」單欄（Hover 顯示三方案完整成績） -->
+              <th
+                v-if="!expandSummaryCols"
+                rowspan="2"
+                class="th-base"
+                style="width: 72px; min-width: 72px;"
+                title="預設顯示「同組同職排名」（避免各組項目數不同與幹部/現場基準差異），展開明細可同時檢視三種排名"
+              >
+                同職排名
+              </th>
+
+              <!-- 展開時：同時呈現方案 A（組內排名）、方案 C（同職排名）、方案 B（綜合戰力分） -->
+              <th
+                v-if="expandSummaryCols"
+                rowspan="2"
+                class="th-rank-group"
+                title="【方案A】依「該組掌握度%」在所屬組別內排名（拉平各組題數差異，同分比跨組總分）"
+              >
+                組內排名
+              </th>
+              <th
+                v-if="expandSummaryCols"
+                rowspan="2"
+                class="th-rank-role"
+                title="【方案C】同組且同職務（現場比現場、幹部比幹部）之公平排名"
+              >
+                同職排名
+              </th>
+              <th
+                v-if="expandSummaryCols"
+                rowspan="2"
+                class="th-rank-power"
+                title="【方案B】綜合戰力分 ＝ 該組掌握度(%) ＋ 跨組學會項目數 × 1分（鼓勵跨組支援多能工）"
+              >
+                綜合戰力
+              </th>
+
+              <th v-if="expandSummaryCols" rowspan="2" class="th-base" style="width: 112px; min-width: 112px;">狀態備註</th>
+              <th v-if="expandSummaryCols" rowspan="2" class="th-base" style="width: 116px; min-width: 116px;">最後更新</th>
+              <th rowspan="2" class="th-base" style="width: 110px; min-width: 110px;">操作</th>
             </tr>
 
             <tr>
@@ -462,11 +502,48 @@
               >
                 {{ row.totalScore }}
               </td>
-              <td>
-                <span class="rank-badge" :class="row.totalScore > 0 && row.rank <= 3 ? `rank-${row.rank}` : ''">
-                  {{ row.rank }}
+
+              <!-- 收合時：單一「同職排名」欄（Hover 顯示方案 A / B / C 完整成績） -->
+              <td
+                v-if="!expandSummaryCols"
+                :title="`【三維度排名明細】\n• 同職排名（${row.emp.staffGroup || '未分組'}-${row.emp.jobTitle || '現場人員'}）：第 ${row.roleRank} / ${row.roleTotalCount} 名\n• 組內排名（${row.emp.staffGroup || '未分組'}全組）：第 ${row.groupRank} / ${row.groupTotalCount} 名\n• 綜合戰力分：${row.powerScore} 分（本組 ${row.groupPct}% + 跨組 ${row.crossGroupDone} 項｜全倉第 ${row.powerRank} 名）`"
+              >
+                <span class="rank-badge" :class="row.roleGrpDone > 0 && row.roleRank <= 3 ? `rank-${row.roleRank}` : ''">
+                  {{ row.roleRank }}
                 </span>
               </td>
+
+              <!-- 展開時：三方案同時獨立呈現 -->
+              <template v-if="expandSummaryCols">
+                <!-- 方案 A：組內排名 -->
+                <td :title="`${row.emp.staffGroup || '未分組'} 組內掌握度排名：第 ${row.groupRank} / ${row.groupTotalCount} 名（掌握度 ${row.groupPct}%）`">
+                  <div class="rank-detail-cell">
+                    <span class="rank-badge" :class="row.roleGrpDone > 0 && row.groupRank <= 3 ? `rank-${row.groupRank}` : ''">
+                      {{ row.groupRank }}
+                    </span>
+                    <span class="rank-sub-txt">/{{ row.groupTotalCount }}</span>
+                  </div>
+                </td>
+
+                <!-- 方案 C：同職排名 -->
+                <td :title="`${row.emp.staffGroup || '未分組'}【${row.emp.jobTitle || '現場人員'}】同職排名：第 ${row.roleRank} / ${row.roleTotalCount} 名`">
+                  <div class="rank-detail-cell">
+                    <span class="rank-badge" :class="row.roleGrpDone > 0 && row.roleRank <= 3 ? `rank-${row.roleRank}` : ''">
+                      {{ row.roleRank }}
+                    </span>
+                    <span class="rank-sub-txt">/{{ row.roleTotalCount }}</span>
+                  </div>
+                </td>
+
+                <!-- 方案 B：綜合戰力分（本組掌握度% + 跨組支援加分） -->
+                <td :title="`綜合戰力分 = 本組掌握度 ${row.groupPct}% + 跨組學會 ${row.crossGroupDone} 項（全倉戰力第 ${row.powerRank} 名）`">
+                  <div class="power-score-cell">
+                    <span class="font-bold text-cyan">{{ row.powerScore }}</span>
+                    <span v-if="row.crossGroupDone > 0" class="cross-bonus-tag" :title="`跨組多學 ${row.crossGroupDone} 項`">+{{ row.crossGroupDone }}</span>
+                    <span class="rank-sub-txt">#{{ row.powerRank }}</span>
+                  </div>
+                </td>
+              </template>
 
               <!-- 人員狀態備註欄 -->
               <td v-if="expandSummaryCols" class="remark-cell" @mousedown.stop>
@@ -1005,7 +1082,7 @@ export default {
       },
       renderTick: 0,
 
-      // 第一區（人員資訊）與第三區（總分與管理）展開／隱藏控制（預設收合保持畫面乾淨）
+      // 第一區（人員資訊）與第三區（總分與三維排名/管理）展開／隱藏控制
       expandStaffInfo: false,
       expandSummaryCols: false,
 
@@ -1096,10 +1173,10 @@ export default {
       return this.expandStaffInfo ? 7 : 3;
     },
     rightColCount() {
-      return this.expandSummaryCols ? 8 : 3;
+      return this.expandSummaryCols ? 10 : 3;
     },
     stickyLeftTotalPx() {
-      return this.expandStaffInfo ? 530 : 254;
+      return this.expandStaffInfo ? 556 : 280;
     },
     isStrictlySysAdmin() {
       return this.isSysAdmin || this.currentUserRole === 'sys_admin' || this.currentUsername === 'admin';
@@ -1315,13 +1392,21 @@ export default {
         const totalScore = f + sp + ca;
         const pct = totalSkillCnt > 0 ? Math.round((totalScore / totalSkillCnt) * 100) : 0;
 
-        const grpTotal = grpCntMap[emp.staffGroup] || 0;
+        const grpName = emp.staffGroup || '未分組';
+        const jobName = emp.jobTitle || '現場人員';
+        const grpTotal = grpCntMap[grpName] || 0;
         const grpDone = emp._grpDone || 0;
         const groupPct = grpTotal > 0 ? Math.round((grpDone / grpTotal) * 100) : 0;
+
+        // 方案 B：跨組學會項目數與綜合戰力分（本組掌握度% + 跨組學會項目數 × 1分）
+        const crossGroupDone = Math.max(0, totalScore - grpDone);
+        const powerScore = groupPct + crossGroupDone;
         const canEdit = !this.viewingSnapshotId && this.canEditEmployeeRecord(emp);
 
         return {
           emp,
+          grpName,
+          jobName,
           fieldScore: f,
           specialScore: sp,
           cadreScore: ca,
@@ -1330,18 +1415,74 @@ export default {
           groupPct,
           roleGrpDone: grpDone,
           roleGrpTotal: grpTotal,
+          crossGroupDone,
+          powerScore,
           rank: 1,
+          groupRank: 1,
+          groupTotalCount: 1,
+          roleRank: 1,
+          roleTotalCount: 1,
+          powerRank: 1,
           canEdit
         };
       });
 
-      const sortedScores = [...rows].map(r => r.totalScore).sort((a, b) => b - a);
-      const rankLookup = new Map();
-      sortedScores.forEach((sc, idx) => {
-        if (!rankLookup.has(sc)) rankLookup.set(sc, idx + 1);
+      // 1. 全倉總分排名（舊基準保留備用）
+      const sortedTotals = [...rows].map(r => r.totalScore).sort((a, b) => b - a);
+      const totalRankLookup = new Map();
+      sortedTotals.forEach((sc, idx) => {
+        if (!totalRankLookup.has(sc)) totalRankLookup.set(sc, idx + 1);
       });
+
+      // 2. 方案 B：全倉綜合戰力排名（powerScore 由高到低，同分比 groupPct 與 totalScore）
+      const powerKey = (r) => r.powerScore * 100000 + r.groupPct * 100 + r.totalScore;
+      const sortedPowers = [...rows].map(powerKey).sort((a, b) => b - a);
+      const powerRankLookup = new Map();
+      sortedPowers.forEach((pk, idx) => {
+        if (!powerRankLookup.has(pk)) powerRankLookup.set(pk, idx + 1);
+      });
+
+      // 3. 方案 A（組內排名）與 方案 C（同組同職排名）
+      const groupBuckets = new Map();
+      const roleBuckets = new Map();
       rows.forEach(r => {
-        r.rank = rankLookup.get(r.totalScore) || 1;
+        if (!groupBuckets.has(r.grpName)) groupBuckets.set(r.grpName, []);
+        groupBuckets.get(r.grpName).push(r);
+
+        const rKey = `${r.grpName}|||${r.jobName}`;
+        if (!roleBuckets.has(rKey)) roleBuckets.set(rKey, []);
+        roleBuckets.get(rKey).push(r);
+      });
+
+      const fairKey = (r) => r.groupPct * 100000 + r.totalScore;
+
+      groupBuckets.forEach(list => {
+        const sorted = [...list].map(fairKey).sort((a, b) => b - a);
+        const lookup = new Map();
+        sorted.forEach((k, idx) => {
+          if (!lookup.has(k)) lookup.set(k, idx + 1);
+        });
+        list.forEach(r => {
+          r.groupRank = lookup.get(fairKey(r)) || 1;
+          r.groupTotalCount = list.length;
+        });
+      });
+
+      roleBuckets.forEach(list => {
+        const sorted = [...list].map(fairKey).sort((a, b) => b - a);
+        const lookup = new Map();
+        sorted.forEach((k, idx) => {
+          if (!lookup.has(k)) lookup.set(k, idx + 1);
+        });
+        list.forEach(r => {
+          r.roleRank = lookup.get(fairKey(r)) || 1;
+          r.roleTotalCount = list.length;
+        });
+      });
+
+      rows.forEach(r => {
+        r.rank = totalRankLookup.get(r.totalScore) || 1;
+        r.powerRank = powerRankLookup.get(powerKey(r)) || 1;
       });
       return rows;
     },
@@ -1366,14 +1507,26 @@ export default {
       void wh;
       void snapId;
 
+      const rowMap = new Map(this.scoredRows.map(r => [r.emp.id, r]));
       const emps = this.currentEmployees;
       const enriched = emps.map((emp, idx) => {
-        const total = (emp._f || 0) + (emp._sp || 0) + (emp._ca || 0);
+        const r = rowMap.get(emp.id);
+        const total = r ? r.totalScore : ((emp._f || 0) + (emp._sp || 0) + (emp._ca || 0));
+        const groupPct = r ? r.groupPct : 0;
+        const powerScore = r ? r.powerScore : 0;
+        const roleRank = r ? r.roleRank : 9999;
+        const groupRank = r ? r.groupRank : 9999;
         const days = emp.lastUpdated ? this.getDaysSince(emp.lastUpdated) : 99999;
-        return { id: emp.id, idx, total, days };
+        return { id: emp.id, idx, total, groupPct, powerScore, roleRank, groupRank, days };
       });
 
-      if (sortMode === 'rankAsc') {
+      if (sortMode === 'roleRankAsc') {
+        enriched.sort((a, b) => (a.roleRank - b.roleRank) || (b.groupPct - a.groupPct) || (b.total - a.total) || (a.idx - b.idx));
+      } else if (sortMode === 'groupRankAsc') {
+        enriched.sort((a, b) => (a.groupRank - b.groupRank) || (b.groupPct - a.groupPct) || (b.total - a.total) || (a.idx - b.idx));
+      } else if (sortMode === 'powerDesc') {
+        enriched.sort((a, b) => (b.powerScore - a.powerScore) || (b.groupPct - a.groupPct) || (b.total - a.total) || (a.idx - b.idx));
+      } else if (sortMode === 'rankAsc') {
         enriched.sort((a, b) => (b.total - a.total) || (a.idx - b.idx));
       } else if (sortMode === 'rankDesc') {
         enriched.sort((a, b) => (a.total - b.total) || (a.idx - b.idx));
@@ -1995,7 +2148,7 @@ export default {
           container.scrollLeft = cellRight - container.clientWidth + 24;
         }
 
-        const stickyTopHeight = 76;
+        const stickyTopHeight = 80;
         const stickyBottomHeight = 40;
         const cellTop = cell.offsetTop;
         const cellBottom = cellTop + cell.offsetHeight;
@@ -3140,6 +3293,12 @@ thead tr:nth-child(2) th { top: 32px; height: 48px; }
 .th-sum-special { background: #78350f; color: #facc15; width: 48px; min-width: 48px; }
 .th-sum-cadre { background: #4c1d95; color: #c084fc; width: 48px; min-width: 48px; }
 .th-sum-total { background: #064e3b; color: #4ade80; width: 92px; min-width: 92px; }
+
+/* 三方案排名表頭樣式 */
+.th-rank-group { background: #1e3a8a; color: #93c5fd; width: 76px; min-width: 76px; font-weight: bold; }
+.th-rank-role { background: #0f766e; color: #99f6e4; width: 76px; min-width: 76px; font-weight: bold; }
+.th-rank-power { background: #3730a3; color: #c7d2fe; width: 88px; min-width: 88px; font-weight: bold; }
+
 .border-left-heavy { border-left: 2px solid #64748b !important; }
 
 /* 左側凍結欄位統一設定：box-sizing: border-box 讓 width 與 left 座標 100% 嚴絲合縫 */
@@ -3266,9 +3425,10 @@ tbody tr:hover td { background-color: #1e293b !important; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
+  min-width: 22px;
   height: 22px;
-  border-radius: 50%;
+  padding: 0 4px;
+  border-radius: 11px;
   background: #334155;
   color: #cbd5e1;
   font-weight: bold;
@@ -3277,6 +3437,27 @@ tbody tr:hover td { background-color: #1e293b !important; }
 .rank-1 { background: #facc15; color: #0f172a; }
 .rank-2 { background: #cbd5e1; color: #0f172a; }
 .rank-3 { background: #d97706; color: #ffffff; }
+
+.rank-detail-cell, .power-score-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+.rank-sub-txt {
+  font-size: 10px;
+  color: #64748b;
+}
+.cross-bonus-tag {
+  background: rgba(74, 222, 128, 0.18);
+  color: #4ade80;
+  border: 1px solid rgba(74, 222, 128, 0.4);
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: bold;
+}
 
 .remark-cell {
   padding: 4px 6px;
