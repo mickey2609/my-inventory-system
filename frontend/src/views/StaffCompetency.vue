@@ -52,7 +52,7 @@
             <span class="k-lbl">能力項數</span>
             <span class="k-val text-purple">{{ currentSkills.length }} 項</span>
           </div>
-          <div class="kpi-chip" :title="`目前篩選名單 (${filteredRows.length} 人) 依職務標準（幹部算現場+幹部、現場人員僅算現場）之平均完成率`">
+          <div class="kpi-chip" :title="`目前篩選名單 (${filteredRows.length} 人) 之平均完成率`">
             <span class="k-lbl">該組平均掌握度</span>
             <span class="k-val text-cyan">{{ filteredGroupMasteryPct }}%</span>
           </div>
@@ -72,7 +72,7 @@
           <el-select
             v-model="viewingSnapshotId"
             size="mini"
-            style="width: 280px;"
+            style="width: 250px;"
             @change="onSnapshotSelectChange"
           >
             <el-option label="🟢 目前即時線上資料（可編輯）" :value="null" />
@@ -271,16 +271,43 @@
         tabindex="0"
         @keydown="handleMatrixKeydown"
       >
-        <table class="competency-table">
+        <table class="competency-table" :class="{ 'info-expanded': expandStaffInfo }">
           <thead>
             <tr>
-              <th rowspan="2" class="sticky-col-1 th-base">所屬組別</th>
-              <th rowspan="2" class="sticky-col-2 th-base">班別</th>
-              <th rowspan="2" class="sticky-col-3 th-base">員編</th>
-              <th rowspan="2" class="sticky-col-4 th-base">姓名</th>
-              <th rowspan="2" class="sticky-col-5 th-base">職務</th>
-              <th rowspan="2" class="sticky-col-6 th-base" title="幹部：該組現場＋該組幹部能力完成率；現場人員：該組現場能力完成率">該組進度</th>
-              <th rowspan="2" class="sticky-col-7 th-base" title="計算全倉所有工作項目的完成比例">全能進度</th>
+              <!-- 第一區：人員資訊（預設精簡 3 欄，點擊按鈕展開全部 7 欄） -->
+              <th v-if="expandStaffInfo" rowspan="2" class="sticky-col-1 th-base">所屬組別</th>
+              <th v-if="expandStaffInfo" rowspan="2" class="sticky-col-2 th-base">班別</th>
+              <th rowspan="2" :class="expandStaffInfo ? 'sticky-col-3' : 'sticky-compact-1'" class="th-base">員編</th>
+              <th rowspan="2" :class="expandStaffInfo ? 'sticky-col-4' : 'sticky-compact-2'" class="th-base">姓名</th>
+              <th v-if="expandStaffInfo" rowspan="2" class="sticky-col-5 th-base">職務</th>
+              <th
+                rowspan="2"
+                :class="[expandStaffInfo ? 'sticky-col-6' : 'sticky-compact-3', !expandStaffInfo ? 'sticky-right-edge' : '']"
+                class="th-base"
+                title="點擊右側按鈕可展開／隱藏「組別、班別、職務、全能進度」"
+              >
+                <div class="th-toggle-wrap">
+                  <span>該組進度</span>
+                  <button
+                    type="button"
+                    class="section-toggle-btn"
+                    :title="expandStaffInfo ? '隱藏人員詳細資訊' : '展開組別、班別、職務、全能進度'"
+                    @click.stop="expandStaffInfo = !expandStaffInfo"
+                  >
+                    {{ expandStaffInfo ? '◀ 收合' : '▶ 詳細' }}
+                  </button>
+                </div>
+              </th>
+              <th
+                v-if="expandStaffInfo"
+                rowspan="2"
+                class="sticky-col-7 sticky-right-edge th-base"
+                title="計算全倉所有工作項目的完成比例"
+              >
+                全能進度
+              </th>
+
+              <!-- 第二區：能力表介面 -->
               <th
                 v-for="(seg, idx) in mergedHeaderSegments"
                 :key="'seg_' + idx"
@@ -290,13 +317,27 @@
               >
                 {{ seg.mergedTitle }} ({{ seg.count }})
               </th>
-              <th rowspan="2" class="th-sum-field border-left-heavy">現場</th>
-              <th rowspan="2" class="th-sum-special">異動</th>
-              <th rowspan="2" class="th-sum-cadre">幹部</th>
-              <th rowspan="2" class="th-sum-total">總分</th>
+
+              <!-- 第三區：總分、排名、狀態、更新時間、操作（預設精簡 3 欄，點擊按鈕展開全部 8 欄） -->
+              <th v-if="expandSummaryCols" rowspan="2" class="th-sum-field border-left-heavy">現場</th>
+              <th v-if="expandSummaryCols" rowspan="2" class="th-sum-special">異動</th>
+              <th v-if="expandSummaryCols" rowspan="2" class="th-sum-cadre">幹部</th>
+              <th rowspan="2" class="th-sum-total" :class="{ 'border-left-heavy': !expandSummaryCols }">
+                <div class="th-toggle-wrap">
+                  <span>總分</span>
+                  <button
+                    type="button"
+                    class="section-toggle-btn btn-sum-toggle"
+                    :title="expandSummaryCols ? '收合細項分數與備註更新欄' : '展開現場/異動/幹部細項、狀態備註與最後更新'"
+                    @click.stop="expandSummaryCols = !expandSummaryCols"
+                  >
+                    {{ expandSummaryCols ? '◀ 收合' : '▶ 明細' }}
+                  </button>
+                </div>
+              </th>
               <th rowspan="2" class="th-base">排名</th>
-              <th rowspan="2" class="th-base" style="min-width: 112px;">狀態備註</th>
-              <th rowspan="2" class="th-base" style="min-width: 116px;">最後更新</th>
+              <th v-if="expandSummaryCols" rowspan="2" class="th-base" style="min-width: 112px;">狀態備註</th>
+              <th v-if="expandSummaryCols" rowspan="2" class="th-base" style="min-width: 116px;">最後更新</th>
               <th rowspan="2" class="th-base" style="min-width: 110px;">操作</th>
             </tr>
 
@@ -318,7 +359,7 @@
             @mouseover="onTbodyMouseOver"
           >
             <tr v-if="pagedRows.length === 0">
-              <td :colspan="visibleSkills.length + 15" class="empty-cell">
+              <td :colspan="visibleSkills.length + leftColCount + rightColCount" class="empty-cell">
                 {{ currentEmployees.length === 0 ? '尚無人員資料，請點擊「匯入 Excel」上傳人員能力表！' : '找不到符合條件的人員資料' }}
               </td>
             </tr>
@@ -330,19 +371,22 @@
                 !row.canEdit ? 'row-locked' : ''
               ]"
             >
-              <td class="sticky-col-1">
+              <!-- 第一區儲存格 -->
+              <td v-if="expandStaffInfo" class="sticky-col-1">
                 <span class="staff-grp-badge">{{ row.emp.staffGroup || '未分組' }}</span>
               </td>
-              <td class="sticky-col-2">
+              <td v-if="expandStaffInfo" class="sticky-col-2">
                 <span v-if="row.emp.shiftName" class="shift-badge">{{ row.emp.shiftName }}</span>
                 <span v-else class="text-dim" style="font-size: 11px;">-</span>
               </td>
-              <td class="sticky-col-3 font-bold text-blue">{{ row.emp.id }}</td>
-              <td class="sticky-col-4 font-bold">
+              <td :class="expandStaffInfo ? 'sticky-col-3' : 'sticky-compact-1'" class="font-bold text-blue">
+                {{ row.emp.id }}
+              </td>
+              <td :class="expandStaffInfo ? 'sticky-col-4' : 'sticky-compact-2'" class="font-bold">
                 {{ row.emp.name }}
                 <span v-if="!row.canEdit" title="您無此組別/班別編輯權限（唯讀）" style="font-size: 10px;">🔒</span>
               </td>
-              <td class="sticky-col-5" @mousedown.stop>
+              <td v-if="expandStaffInfo" class="sticky-col-5" @mousedown.stop>
                 <span
                   class="job-title-badge"
                   :class="[
@@ -356,7 +400,7 @@
                 </span>
               </td>
               <td
-                class="sticky-col-6"
+                :class="[expandStaffInfo ? 'sticky-col-6' : 'sticky-compact-3', !expandStaffInfo ? 'sticky-right-edge' : '']"
                 :title="(row.emp.jobTitle || '現場人員') === '幹部'
                   ? `幹部標準（現場＋幹部能力）：${row.roleGrpDone} / ${row.roleGrpTotal} 項`
                   : `現場人員標準（僅現場能力）：${row.roleGrpDone} / ${row.roleGrpTotal} 項`"
@@ -372,7 +416,7 @@
                   <span class="pct-txt text-cyan">{{ row.groupPct }}%</span>
                 </div>
               </td>
-              <td class="sticky-col-7">
+              <td v-if="expandStaffInfo" class="sticky-col-7 sticky-right-edge">
                 <div class="pct-box">
                   <div class="pct-track">
                     <div
@@ -385,6 +429,7 @@
                 </div>
               </td>
 
+              <!-- 第二區：能力矩陣儲存格 -->
               <td
                 v-for="(s, cIdx) in visibleSkills"
                 :key="s.id"
@@ -406,10 +451,17 @@
                 </span>
               </td>
 
-              <td class="font-bold text-blue border-left-heavy">{{ row.fieldScore }}</td>
-              <td class="font-bold text-yellow">{{ row.specialScore }}</td>
-              <td class="font-bold text-purple">{{ row.cadreScore }}</td>
-              <td class="font-bold text-green" style="font-size: 13px;">{{ row.totalScore }}</td>
+              <!-- 第三區儲存格 -->
+              <td v-if="expandSummaryCols" class="font-bold text-blue border-left-heavy">{{ row.fieldScore }}</td>
+              <td v-if="expandSummaryCols" class="font-bold text-yellow">{{ row.specialScore }}</td>
+              <td v-if="expandSummaryCols" class="font-bold text-purple">{{ row.cadreScore }}</td>
+              <td
+                class="font-bold text-green"
+                :class="{ 'border-left-heavy': !expandSummaryCols }"
+                style="font-size: 13px;"
+              >
+                {{ row.totalScore }}
+              </td>
               <td>
                 <span class="rank-badge" :class="row.totalScore > 0 && row.rank <= 3 ? `rank-${row.rank}` : ''">
                   {{ row.rank }}
@@ -417,7 +469,7 @@
               </td>
 
               <!-- 人員狀態備註欄 -->
-              <td class="remark-cell" @mousedown.stop>
+              <td v-if="expandSummaryCols" class="remark-cell" @mousedown.stop>
                 <el-popover
                   v-if="row.canEdit"
                   placement="top"
@@ -478,7 +530,7 @@
               </td>
 
               <!-- 最後更新時間 + 最後更新帳號 -->
-              <td class="upd-cell">
+              <td v-if="expandSummaryCols" class="upd-cell">
                 <div
                   class="upd-wrap"
                   :title="`${row.emp.lastUpdated || '尚未更新'}${row.emp.lastUpdatedBy ? ' ｜ 更新帳號：' + row.emp.lastUpdatedBy : ''}`"
@@ -527,14 +579,14 @@
 
           <tfoot v-if="visibleSkills.length > 0">
             <tr>
-              <td colspan="7" class="sticky-col-1 tfoot-title">各項目會做人數 / 覆蓋率</td>
+              <td :colspan="leftColCount" class="sticky-col-1 sticky-right-edge tfoot-title">各項目會做人數 / 覆蓋率</td>
               <td v-for="s in visibleSkills" :key="'foot_' + s.id" class="tfoot-cell">
                 <div :class="getSkillPct(s.id) === 0 ? 'text-red' : (getSkillPct(s.id) >= 80 ? 'text-green' : 'text-yellow')">
                   {{ skillCapableCounts[s.id] || 0 }}人
                 </div>
                 <div class="text-dim" style="font-size: 10px;">{{ getSkillPct(s.id) }}%</div>
               </td>
-              <td colspan="8" class="tfoot-goal border-left-heavy">目標：全倉全能覆蓋 100%</td>
+              <td :colspan="rightColCount" class="tfoot-goal border-left-heavy">目標：全倉全能覆蓋 100%</td>
             </tr>
           </tfoot>
         </table>
@@ -922,7 +974,6 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
 
 const OVERDUE_DAYS_LIMIT = 30;
-const STICKY_LEFT_TOTAL_PX = 530;
 const SKILL_TYPE_ORDER = { field: 1, special: 2, cadre: 3 };
 
 export default {
@@ -941,6 +992,10 @@ export default {
         '3PL一組': { skills: [], employees: [] }
       },
       renderTick: 0,
+
+      // 第一區（人員資訊）與第三區（總分與管理）展開／隱藏控制（預設收合保持畫面乾淨）
+      expandStaffInfo: false,
+      expandSummaryCols: false,
 
       currentUsername: '',
       currentUserRealName: '',
@@ -1025,6 +1080,15 @@ export default {
     } catch (e) {}
   },
   computed: {
+    leftColCount() {
+      return this.expandStaffInfo ? 7 : 3;
+    },
+    rightColCount() {
+      return this.expandSummaryCols ? 8 : 3;
+    },
+    stickyLeftTotalPx() {
+      return this.expandStaffInfo ? 530 : 254;
+    },
     isStrictlySysAdmin() {
       return this.isSysAdmin || this.currentUserRole === 'sys_admin' || this.currentUsername === 'admin';
     },
@@ -1159,7 +1223,6 @@ export default {
       });
       return map;
     },
-    // 依組別拆出「現場人員能力數」與「幹部能力數」
     skillGroupRoleTotals() {
       const map = {};
       this.currentSkills.forEach(s => {
@@ -1240,7 +1303,6 @@ export default {
         const totalScore = f + sp + ca;
         const pct = totalSkillCnt > 0 ? Math.round((totalScore / totalSkillCnt) * 100) : 0;
 
-        // 幹部與現場人員採相同分母（該組全部能力項目），現場人員因未具幹部能力，% 數自然較低
         const grpTotal = grpCntMap[emp.staffGroup] || 0;
         const grpDone = emp._grpDone || 0;
         const groupPct = grpTotal > 0 ? Math.round((grpDone / grpTotal) * 100) : 0;
@@ -1351,7 +1413,6 @@ export default {
       const start = (safePage - 1) * this.pageSize;
       return this.filteredRows.slice(start, start + this.pageSize);
     },
-
     filteredGroupMasteryPct() {
       void this.renderTick;
       const rows = this.filteredRows;
@@ -1362,7 +1423,6 @@ export default {
       }
       return Math.round(sumGroupPct / rows.length);
     },
-
     avgMasteryPct() {
       void this.renderTick;
       const staffCnt = this.currentEmployees.length;
@@ -1911,13 +1971,14 @@ export default {
         );
         if (!cell) return;
 
+        const stickyLeft = this.stickyLeftTotalPx;
         const cellLeft = cell.offsetLeft;
         const cellRight = cellLeft + cell.offsetWidth;
-        const viewLeft = container.scrollLeft + STICKY_LEFT_TOTAL_PX;
+        const viewLeft = container.scrollLeft + stickyLeft;
         const viewRight = container.scrollLeft + container.clientWidth - 16;
 
         if (cellLeft < viewLeft) {
-          container.scrollLeft = Math.max(0, cellLeft - STICKY_LEFT_TOTAL_PX - 8);
+          container.scrollLeft = Math.max(0, cellLeft - stickyLeft - 8);
         } else if (cellRight > viewRight) {
           container.scrollLeft = cellRight - container.clientWidth + 24;
         }
@@ -2271,7 +2332,6 @@ export default {
       }).catch(() => {});
     },
 
-    // ==================== 管理 / 新增 / 修改 / 刪除能力項目（限系統管理員） ====================
     openManageSkillsModal() {
       if (!this.isStrictlySysAdmin) {
         return ElMessage.error('⛔ 只有系統管理員可以管理能力項目！');
@@ -2522,7 +2582,6 @@ export default {
           return;
         }
 
-        // ===== 模式 B：各組組檔局部合併匯入 =====
         const groupsData = [];
         const deniedSheets = [];
         let skippedOtherShiftCount = 0;
@@ -2722,7 +2781,6 @@ export default {
       ElMessage.success('🎉 已成功匯出人員綜合能力表！');
     },
 
-    // ==================== 🤖 AI 各組各班人力值分析報表 ====================
     openAiWorkforceModal() {
       this.aiReportTargetGroup = this.staffGroupFilter !== 'all' ? this.staffGroupFilter : 'all';
       this.showAiReportModal = true;
@@ -2999,24 +3057,59 @@ export default {
 .competency-table {
   width: max-content;
   min-width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
+  border-collapse: separate !important;
+  border-spacing: 0 !important;
   font-size: 12px;
   color: #f8fafc;
 }
 .competency-table th, .competency-table td {
-  border-right: 1px solid #334155;
-  border-bottom: 1px solid #334155;
+  border-top: none !important;
+  border-left: none !important;
+  border-right: 1px solid #334155 !important;
+  border-bottom: 1px solid #334155 !important;
   text-align: center;
   vertical-align: middle;
 }
 
 thead th { position: sticky; z-index: 20; }
-thead tr:nth-child(1) th { top: 0; height: 28px; }
-thead tr:nth-child(2) th { top: 28px; height: 48px; }
+thead tr:nth-child(1) th { top: 0; height: 32px; }
+thead tr:nth-child(2) th { top: 32px; height: 48px; }
 
 .th-base { background: #0f172a; color: #cbd5e1; font-weight: bold; padding: 0 6px; }
 .th-merged-group { color: #ffffff; font-weight: bold; padding: 0 8px; font-size: 12px; letter-spacing: 0.3px; }
+
+.th-toggle-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.section-toggle-btn {
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #7dd3fc;
+  font-size: 10px;
+  font-weight: bold;
+  padding: 1px 5px;
+  border-radius: 4px;
+  cursor: pointer;
+  line-height: 1.3;
+}
+.section-toggle-btn:hover {
+  background: #0284c7;
+  color: #ffffff;
+  border-color: #38bdf8;
+}
+.btn-sum-toggle {
+  background: rgba(74, 222, 128, 0.16);
+  border-color: rgba(74, 222, 128, 0.5);
+  color: #86efac;
+}
+.btn-sum-toggle:hover {
+  background: #059669;
+  color: #ffffff;
+}
 
 .th-sub-field { background: #075985; color: #e0f2fe; }
 .th-sub-special { background: #b45309; color: #fef3c7; }
@@ -3031,28 +3124,50 @@ thead tr:nth-child(2) th { top: 28px; height: 48px; }
 .th-sum-field { background: #0c4a6e; color: #38bdf8; min-width: 44px; }
 .th-sum-special { background: #78350f; color: #facc15; min-width: 44px; }
 .th-sum-cadre { background: #4c1d95; color: #c084fc; min-width: 44px; }
-.th-sum-total { background: #064e3b; color: #4ade80; min-width: 46px; }
+.th-sum-total { background: #064e3b; color: #4ade80; min-width: 82px; }
 .border-left-heavy { border-left: 2px solid #64748b !important; }
 
-.sticky-col-1 { position: sticky; left: 0; z-index: 15; width: 74px; min-width: 74px; max-width: 74px; }
-.sticky-col-2 { position: sticky; left: 74px; z-index: 15; width: 64px; min-width: 64px; max-width: 64px; }
-.sticky-col-3 { position: sticky; left: 138px; z-index: 15; width: 72px; min-width: 72px; max-width: 72px; }
-.sticky-col-4 { position: sticky; left: 210px; z-index: 15; width: 76px; min-width: 76px; max-width: 76px; }
-.sticky-col-5 { position: sticky; left: 286px; z-index: 15; width: 76px; min-width: 76px; max-width: 76px; }
-.sticky-col-6 { position: sticky; left: 362px; z-index: 15; width: 84px; min-width: 84px; max-width: 84px; }
-.sticky-col-7 {
-  position: sticky; left: 446px; z-index: 15; width: 84px; min-width: 84px; max-width: 84px;
-  border-right: 2px solid #64748b !important;
+/* 第一區：精簡收合狀態下的左側凍結欄 (員編 74px + 姓名 80px + 該組進度 100px = 254px) */
+.sticky-compact-1, .sticky-compact-2, .sticky-compact-3,
+.sticky-col-1, .sticky-col-2, .sticky-col-3,
+.sticky-col-4, .sticky-col-5, .sticky-col-6, .sticky-col-7 {
+  position: sticky !important;
+  z-index: 22 !important;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  box-shadow: inset -1px 0 0 #334155, inset 0 -1px 0 #334155;
 }
+
+.sticky-compact-1 { left: 0; width: 74px; min-width: 74px; max-width: 74px; }
+.sticky-compact-2 { left: 74px; width: 80px; min-width: 80px; max-width: 80px; }
+.sticky-compact-3 { left: 154px; width: 100px; min-width: 100px; max-width: 100px; }
+
+/* 第一區：展開全部 7 欄狀態下的左側凍結欄 (總寬 530px) */
+.sticky-col-1 { left: 0; width: 74px; min-width: 74px; max-width: 74px; }
+.sticky-col-2 { left: 74px; width: 64px; min-width: 64px; max-width: 64px; }
+.sticky-col-3 { left: 138px; width: 72px; min-width: 72px; max-width: 72px; }
+.sticky-col-4 { left: 210px; width: 76px; min-width: 76px; max-width: 76px; }
+.sticky-col-5 { left: 286px; width: 76px; min-width: 76px; max-width: 76px; }
+.sticky-col-6 { left: 362px; width: 84px; min-width: 84px; max-width: 84px; }
+.sticky-col-7 { left: 446px; width: 84px; min-width: 84px; max-width: 84px; }
+
+.sticky-right-edge {
+  border-right: 2px solid #64748b !important;
+  box-shadow: inset -2px 0 0 #64748b, inset 0 -1px 0 #334155 !important;
+}
+
+thead .sticky-compact-1, thead .sticky-compact-2, thead .sticky-compact-3,
 thead .sticky-col-1, thead .sticky-col-2, thead .sticky-col-3,
 thead .sticky-col-4, thead .sticky-col-5, thead .sticky-col-6, thead .sticky-col-7 {
-  z-index: 30;
-  background: #0f172a !important;
+  z-index: 40 !important;
+  background-color: #0f172a !important;
 }
-tbody tr.row-even td { background: #0f172a; }
-tbody tr.row-odd td { background: #131c31; }
-tbody tr.row-locked td { opacity: 0.72; }
-tbody tr:hover td { background: #1e293b !important; }
+
+/* 強制儲存格底色 100% 實心不透明，杜絕一般帳號唯讀列穿透殘影 */
+tbody tr.row-even td { background-color: #0f172a !important; }
+tbody tr.row-odd td { background-color: #131c31 !important; }
+tbody tr.row-locked td > * { opacity: 0.78; }
+tbody tr:hover td { background-color: #1e293b !important; }
 
 .staff-grp-badge {
   background: rgba(56, 189, 248, 0.15);
@@ -3111,9 +3226,9 @@ tbody tr:hover td { background: #1e293b !important; }
 
 .skill-cell { cursor: pointer; padding: 5px 2px; }
 .cell-readonly { cursor: not-allowed !important; }
-.cell-checked-field { background: #0f2922 !important; }
-.cell-checked-special { background: #261d0f !important; }
-.cell-checked-cadre { background: #1f1633 !important; }
+.cell-checked-field { background-color: #0f2922 !important; }
+.cell-checked-special { background-color: #261d0f !important; }
+.cell-checked-cadre { background-color: #1f1633 !important; }
 .cell-focused { outline: 2px solid #38bdf8 !important; outline-offset: -2px; }
 
 .skill-box {
@@ -3274,13 +3389,16 @@ tbody tr:hover td { background: #1e293b !important; }
 tfoot td {
   position: sticky;
   bottom: 0;
-  z-index: 20;
-  background: #1e293b !important;
-  border-top: 2px solid #38bdf8;
+  z-index: 25;
+  background-color: #1e293b !important;
+  border-top: 2px solid #38bdf8 !important;
   padding: 5px 4px;
   font-weight: bold;
 }
-tfoot .sticky-col-1 { z-index: 25; border-right: 2px solid #64748b !important; }
+tfoot .sticky-col-1 {
+  z-index: 35 !important;
+  background-color: #1e293b !important;
+}
 
 .pagination-bar {
   background: #0f172a;
