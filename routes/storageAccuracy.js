@@ -627,7 +627,6 @@ module.exports = function(db) {
   });
 
   // 0.3 讀取 / 儲存類別定義對照表（來自類別定義.xlsx：材積、樓層、區編、區名、大區編、大區名）
-  //     匯入時自動依「樓層」統整大區名、區名與材積，並批次帶入規則總表該樓層所有儲位規則
   router.get('/category-definitions', (req, res) => {
     ensureTables(() => {
       getCategoryDefinitions((definitions) => {
@@ -649,7 +648,6 @@ module.exports = function(db) {
         cat_name: String(r.cat_name || r['大區名'] || '').trim()
       }));
 
-    // 依「樓層」統整允許的大區名、區名與材積
     const floorMap = new Map();
     cleaned.forEach(d => {
       if (!d.floor) return;
@@ -730,7 +728,6 @@ module.exports = function(db) {
           const zoneMap = new Map();
           const catMap = new Map();
 
-          // 先載入預設 20 大區
           DEFAULT_CATEGORIES_CATALOG.forEach(c => {
             const cKey = `${c.cat_code}|${c.cat_name}`;
             catMap.set(cKey, {
@@ -741,7 +738,6 @@ module.exports = function(db) {
             });
           });
 
-          // 載入已匯入的類別定義.xlsx 全部區編與大區編
           (catDefs || []).forEach(d => {
             if (d.zone_id || d.zone_name) {
               const zKey = `${d.zone_id}|${d.zone_name}`;
@@ -767,7 +763,6 @@ module.exports = function(db) {
             }
           });
 
-          // 合併現有庫存中的商品、區編、大區編
           (records || []).forEach(r => {
             const sku = String(r.sku_id || '').trim();
             const sName = String(r.sku_name || '').trim();
@@ -844,7 +839,7 @@ module.exports = function(db) {
     });
   });
 
-  // 2. 儲存 / 更新單條規則（僅 admin 可寫入；storage_type 由手動設定，不從 CSV 覆蓋）
+  // 2. 儲存 / 更新單條規則（僅 admin 可寫入）
   router.post('/rules/save', requireSysAdmin, (req, res) => {
     const rule = req.body.rule;
     if (!rule || !rule.zone_name || !rule.floor || !rule.x_start) {
@@ -1023,15 +1018,13 @@ module.exports = function(db) {
     });
   });
 
-  // 6. 依據順位計算準確率：
-  //    ① 第一順位：借/採 ＞ ② 第二順位：商品ID專區 / 區名 / 大區 ＞ ③ 第三順位：材積判斷 ＞ ④ 第四順位：月銷量級距
+  // 6. 依據順位計算準確率
   router.get('/audit/report', (req, res) => {
     ensureTables(() => {
       getModeSettings((settings) => {
         getCategoryDefinitions((catDefs) => {
           const activeMode = req.query.mode || settings.mode || 'CAT_TRADE';
 
-          // 建立類別定義查詢索引：(zone_id|vol) -> floor, (cat_code|vol) -> floor
           const defFloorByZoneVol = new Map();
           const defFloorByCatVol = new Map();
           (catDefs || []).forEach(d => {
@@ -1216,7 +1209,6 @@ module.exports = function(db) {
                       isOk = false;
                       reasons.push(`🚫 區域「關閉中」（禁止存放庫存）`);
                     } else {
-                      // ① 第一順位：借 / 採
                       let step1Passed = true;
                       if (matchedRule && matchedRule.allowed_trade && matchedRule.allowed_trade !== 'ALL') {
                         if (!rec.trade_type || matchedRule.allowed_trade !== rec.trade_type) {
@@ -1226,7 +1218,6 @@ module.exports = function(db) {
                         }
                       }
 
-                      // ② 第二順位：商品ID專區 > 區名 > 大區名
                       let step2Passed = true;
                       if (step1Passed) {
                         if (itemGroups && itemGroups.size > 0) {
@@ -1248,7 +1239,6 @@ module.exports = function(db) {
                         }
                       }
 
-                      // ③ 第三順位：材積判斷（小材積 / 大材積 / 超大材）
                       let step3Passed = true;
                       if (step1Passed && step2Passed && matchedRule && matchedRule.allowed_volumes && matchedRule.allowed_volumes.length > 0) {
                         if (!actualVolJudgment || !matchedRule.allowed_volumes.includes(actualVolJudgment)) {
@@ -1258,7 +1248,6 @@ module.exports = function(db) {
                         }
                       }
 
-                      // ④ 第四順位：月銷量級距
                       if (step1Passed && step2Passed && step3Passed && matchedRule && matchedRule.allowed_sales_tiers.length > 0) {
                         if (!matchedRule.allowed_sales_tiers.includes(salesTier)) {
                           isOk = false;
@@ -1315,7 +1304,6 @@ module.exports = function(db) {
                       let suggestedArea = '';
                       let finalRackType = idealSpec.label;
 
-                      // 優先查詢「類別定義.xlsx」標準樓層對照
                       const defFloor = (rec.zone_id && actualVolJudgment && defFloorByZoneVol.get(`${rec.zone_id}|${actualVolJudgment}`)) ||
                                        (rec.cat_code && actualVolJudgment && defFloorByCatVol.get(`${rec.cat_code}|${actualVolJudgment}`)) || '';
 
@@ -1505,7 +1493,6 @@ module.exports = function(db) {
       map[key].push({ x, y, w, h, len: Number(Math.max(w, h).toFixed(2)), zoneOffsetY, zoneOffsetElev });
     };
 
-    // 7F A區 AGV (M01~M53)
     const agvY = {
       53: 1.6, 52: 3.2, 51: 4.15, 50: 5.4, 49: 6.35, 48: 7.6, 47: 8.55, 46: 9.8, 45: 10.75,
       44: 11.55, 43: 12.5, 40: 15.6, 39: 16.55, 38: 17.7, 37: 18.65, 36: 19.8, 35: 20.75,
@@ -1522,17 +1509,14 @@ module.exports = function(db) {
       if (Number(nStr) >= 43) reg('7F', code, 24.5, y, 7.32, 0.85, 0, 0);
     });
 
-    // 7F A區南側 O01 鐵櫃 (x=60m 柱周圍, 長12m)
     reg('7F', 'O01', 53.0, 57.5, 12.0, 1.05, 0, 0);
 
-    // 7F A~D區重型層架 (N01~N69, S01~S05)
     for (let n = 55; n <= 69; n++) reg('7F', `N${n}`, 1.0, 16.9 + (69 - n) * 2.8, 27.5, 1.05, 0, 0);
     for (let n = 35; n <= 53; n++) reg('7F', `N${n}`, 1.0, 4.9 + (53 - n) * 2.9, 59.0, 1.05, 60, 0);
     for (let n = 15; n <= 34; n++) reg('7F', `N${String(n).padStart(2, '0')}`, 1.0, 1.4 + (34 - n) * 2.9, 94.0, 1.05, 120, 0);
     for (let n = 1; n <= 14; n++) reg('7F', `N${String(n).padStart(2, '0')}`, 1.0, 1.4 + (14 - n) * 3.1, 94.0, 1.05, 180, 0);
     for (let n = 1; n <= 5; n++) reg('7F', `S0${n}`, 25.0, 46.1 + (5 - n) * 2.8, 70.0, 1.05, 180, 0);
 
-    // 8F A區 (R11~R43) 與 B/C/D區 (R01~R05, Q01~Q84)
     reg('8F', 'R43', 6.2, 12.6, 5.6, 4.0, 0, 0);
     for (let n = 11; n <= 42; n++) reg('8F', `R${n}`, 15.6 + (42 - n) * 1.02, 1.2, 0.85, 11.2, 0, 0);
     [
@@ -1547,7 +1531,6 @@ module.exports = function(db) {
       }
     });
 
-    // 6F B/C/D區 (K01~K05, L01~L84)
     [
       { z: 12, k1: 38.0, lMax: 84, lMin: 62, lX: 13.6 },
       { z: 24, k1: 38.0, lMax: 60, lMin: 31, lX: 24.4 }
@@ -1562,16 +1545,13 @@ module.exports = function(db) {
       reg('6F', `L${String(l).padStart(2, '0')}`, 13.4 + (30 - l) * 0.96, 0.8, 0.86, 12.2, 0, 36);
     }
 
-    // 4F 貴重區 (H01~H18)
     for (let h = 1; h <= 17; h++) reg('4F', `H${String(h).padStart(2, '0')}`, 2.4, 2.8, 1.5, 0.65, 0, 0);
     reg('4F', 'H18', 0, 5.7, 6.0, 0.6, 0, 0);
 
-    // 3F B/C區 (E01~E08)
     [1.0, 4.4, 6.2, 9.6, 12.8, 16.2, 18.0, 21.4].forEach((yPos, idx) => {
       reg('3F', `E0${8 - idx}`, 12.6, yPos, 46.8, 1.6, 0, 18);
     });
 
-    // 2F 東側 (C2A, C2B, C2C) 與 西側 (D01~D08)
     for (let n = 1; n <= 56; n++) reg('2F東', `C2A${String(n).padStart(2, '0')}`, 16.0 + n * 0.7, 15.0, 1.15, 9.0, 0, 12);
     for (let n = 1; n <= 63; n++) reg('2F東', `C2B${String(n).padStart(2, '0')}`, 13.5 + n * 0.7, 0.0, 1.15, 11.0, 0, 24);
     for (let n = 1; n <= 78; n++) reg('2F東', `C2C${String(n).padStart(2, '0')}`, 14.5 + n * 0.55, 0.0, 1.15, 11.0, 0, 36);
@@ -1616,7 +1596,6 @@ module.exports = function(db) {
               const a = String(rec.area || '').toUpperCase().trim();
               const parsed = parseBinCode(rec.bin_code);
 
-              // 查找平面圖實際公尺座標 (floor2F~8F.js)
               let fpList = null;
               if (parsed) {
                 fpList = FLOORPLAN_RACK_COORDS[`${f}|${parsed.subX}`] ||
@@ -1625,7 +1604,6 @@ module.exports = function(db) {
               }
               const fp = fpList && fpList.length > 0 ? fpList[0] : null;
 
-              // 若使用者有手動調整層架公尺數(非預設20m)則優先採用，否則直接採用平面圖實際公尺長度
               const hasCustomLen = matchedRule && matchedRule.rack_length_m > 0 && matchedRule.rack_length_m !== 20;
               const effectiveRackLenM = hasCustomLen ? matchedRule.rack_length_m : (fp ? fp.len : 20);
 
@@ -1638,11 +1616,10 @@ module.exports = function(db) {
               }
 
               let oneWayM = 65;
-              let verticalSec = 0; // 跨樓層等電梯／上下樓往返秒數
+              let verticalSec = 0;
 
               if (fp) {
                 if (f.startsWith('7F')) {
-                  // 7F 包裝／集貨區座標 (86m, 30m)
                   const packX = 86.0;
                   const packY = 30.0;
                   const entryX = fp.x + fp.w;
@@ -1650,7 +1627,6 @@ module.exports = function(db) {
                   oneWayM = Math.abs(packX - entryX) + Math.abs(packY - entryY) + aisleDepthM;
                   verticalSec = 0;
                 } else {
-                  // 7F包裝區 -> 7F貨梯(38m) -> 目標樓層電梯廳(8m, 12m) -> 走道至該排入口 + 深入公尺
                   const elevX = 8.0;
                   const elevY = 12.0;
                   const toElev7F = 38.0;
@@ -1660,7 +1636,6 @@ module.exports = function(db) {
                   verticalSec = f.startsWith('8F') || f.startsWith('6F') ? 45 : (f.startsWith('4F') || f.startsWith('3F') ? 90 : 110);
                 }
               } else {
-                // 1F 或未建平面圖之排號基準計算
                 let rowIndexOffsetM = 0;
                 if (parsed) {
                   const mNum = parsed.x.match(/(\d+)$/);
@@ -1960,7 +1935,7 @@ module.exports = function(db) {
     });
   });
 
-  // ==================== 9. 模擬多筆訂單購買 ＋ 跨樓層動態撿貨路線計算（含圖2四條紅線橫向穿越道） ====================
+  // ==================== 9. 模擬多筆訂單購買 ＋ 跨樓層動態撿貨路線計算（含7A AGV三條橫向動線＋重型架四條紅線穿越道） ====================
   router.post('/simulate-order', (req, res) => {
     ensureTables(() => {
       getModeSettings((settings) => {
@@ -2042,7 +2017,6 @@ module.exports = function(db) {
                 });
               };
 
-              // 支援多筆訂單陣列 orders: [{ orderNo, items: [{sku_id, qty}] }] 或單筆 items / preset
               const { orders: rawOrders, preset, items } = req.body || {};
               let orderQueue = [];
 
@@ -2095,22 +2069,22 @@ module.exports = function(db) {
                 return res.status(400).json({ success: false, message: '找不到符合條件的可撿貨商品' });
               }
 
-              // 圖4連通座標系 (240m寬 × 132m深｜左A:0~60, B:60~120, C:120~180, D:180~240)
               const ZONE_X_OFFSET_7F = { A: 0, B: 60, C: 120, D: 180 };
               const SMALL_LINE_MAX_CF = Number(((30 * 21 * 39) / 28316.85).toFixed(4));
 
-              // 圖2 紅線：重型架 4 條合法橫向穿越道 Y 座標
+              // 重型架 4 條紅線穿越道 + 7A AGV 區 3 條橫向撿貨動線 (y=65, 81.5, 98)
               const CROSS_AISLES_7F = [35.0, 73.0, 102.0, 128.0];
+              const AGV_CROSS_AISLES_7F = [35.0, 65.0, 81.5, 98.0, 102.0];
 
-              // 計算兩點之間在 7F 走道網格上的無穿牆直角折線路徑（必經最近紅線橫向穿越道）
               const build7FOrthogonalWaypoints = (p1, p2) => {
                 if (Math.abs(p1.x - p2.x) < 0.5) {
                   return [{ x: p1.x, y: p1.y }, { x: p2.x, y: p2.y }];
                 }
-                // 挑選總垂直繞行距離最短的一條紅線橫向穿越道
-                let bestY = CROSS_AISLES_7F[0];
+                const isBothInAgv = p1.x >= 24 && p1.x <= 58 && p2.x >= 24 && p2.x <= 58;
+                const candidateAisles = isBothInAgv ? AGV_CROSS_AISLES_7F : CROSS_AISLES_7F;
+                let bestY = candidateAisles[0];
                 let minDetour = Infinity;
-                CROSS_AISLES_7F.forEach(ay => {
+                candidateAisles.forEach(ay => {
                   const detour = Math.abs(p1.y - ay) + Math.abs(p2.y - ay);
                   if (detour < minDetour) {
                     minDetour = detour;
@@ -2133,7 +2107,7 @@ module.exports = function(db) {
                     waitSec: 50,
                     x7F: 112.0,
                     y7F: 128.0,
-                    xTarget: 51.5,
+                    xTarget: 49.8,
                     yTarget: 21.0
                   };
                 }
@@ -2226,10 +2200,11 @@ module.exports = function(db) {
                 }
 
                 if (fl === '4F') {
+                  // 4F 貴重區右邊界切齊 x=48m 柱心紅線 (vx=39.8, 內部層架 x=40.5~47.0)
                   const rowNum = parsed ? parseInt(parsed.x.replace(/\D/g, '') || '1', 10) : 5;
                   return {
                     floor: '4F',
-                    x: Number((46.2 + (rowNum % 6) * 0.9).toFixed(1)),
+                    x: Number((40.8 + (rowNum % 6) * 0.9).toFixed(1)),
                     y: Number((2.6 + Math.floor(rowNum / 6) * 1.6).toFixed(1))
                   };
                 }
@@ -2240,13 +2215,11 @@ module.exports = function(db) {
                 return { floor: fl, x: idx * 60 + 28.0, y: 12.0 };
               };
 
-              // 逐筆訂單串接生成動態路徑步驟
               const allSteps = [];
               const orderSummaries = [];
               let cumDistanceM = 0;
               let cumDurationSec = 0;
 
-              // 圖1修正後：出發區(綠框)下移一跨 -> x=72~108, y=48~60，中心點 (90, 54)
               const startPt7F = { floor: '7F', x: 90.0, y: 54.0 };
               let cur = { ...startPt7F };
 
@@ -2304,13 +2277,11 @@ module.exports = function(db) {
                 });
                 orderTotalCf = Number(orderTotalCf.toFixed(4));
 
-                // 圖1修正後：小線出貨區左移一跨 -> x=12~36, y=24~36 (中心 24, 30)；大線出貨區下移一跨 -> x=61~119, y=36~46 (中心 90, 41)
                 const isSmallLine = !hasOversizeItem && orderTotalCf <= SMALL_LINE_MAX_CF;
                 const packingLine = isSmallLine
                   ? { type: 'SMALL', name: '7F-A 小線出貨區 (≤30×21×39cm)', floor: '7F', x: 24.0, y: 30.0 }
                   : { type: 'LARGE', name: '7F-B 大線出貨區 (>30×21×39cm)', floor: '7F', x: 90.0, y: 41.0 };
 
-                // 若上一張訂單在出貨區結單，先走回 7F-B 綠框出發區領下一張單物流箱
                 if (ordIdx > 0) {
                   pushWalkStep(
                     ordIdx,
@@ -2496,7 +2467,6 @@ module.exports = function(db) {
               return res.json({ success: true, hasData: false });
             }
 
-            // 1. 先依「大區 + 區編 + 材積判斷 + 借/採」統計實際庫存總才數與月銷熱度
             const groupAgg = new Map();
             let totalInventoryCf = 0;
 
@@ -2539,7 +2509,6 @@ module.exports = function(db) {
               g.currentFloors[fl] = (g.currentFloors[fl] || 0) + cf;
             });
 
-            // 計算「每才月銷密度（熱度/空間比）」，熱度密度越高的品類越應該優先放 7F 黃金區
             const demandGroups = Array.from(groupAgg.values()).map(g => {
               const safeCf = Math.max(1, g.totalCf);
               const heatDensity = Number((g.monthlySales / safeCf).toFixed(2));
@@ -2559,7 +2528,6 @@ module.exports = function(db) {
               };
             }).sort((a, b) => b.heatDensity - a.heatDensity || b.monthlySales - a.monthlySales);
 
-            // 2. 定義各樓層分區的黃金優先度與才數容量基準（依現有庫存結構與 5T 貨梯距離排序）
             const zoneSlots = [
               { id: '7F-A', floor: '7F', area: 'A', title: '7F-A 區（AGV小層架＋重型架低層｜緊鄰小線出貨區）', priority: 1, capacityCf: 115000, allowedVols: ['小材積'], elevatorNote: '本層直達 7F-A 小線出貨區' },
               { id: '7F-B', floor: '7F', area: 'B', title: '7F-B 區（重型架低層｜緊鄰出發區與大線出貨區）', priority: 2, capacityCf: 75000, allowedVols: ['小材積', '大材積'], elevatorNote: '本層直達 7F-B 大線出貨區' },
@@ -2577,11 +2545,9 @@ module.exports = function(db) {
               { id: '4F-MAIN', floor: '4F', area: 'B', title: '4F 貴重專區（幹部定時搭客梯撿貨）', priority: 14, capacityCf: 500, allowedVols: ['小材積'], elevatorNote: '幹部客梯定時波次' }
             ].map(z => ({ ...z, usedCf: 0, assignedGroups: [] }));
 
-            // 依熱度密度由高到低分配進最適合的黃金區段（低層撿貨區優先，超出容量則溢出至高層庫區或次佳樓層）
             const storageOverflowList = [];
             demandGroups.forEach(dg => {
               let remainingCf = dg.totalCf;
-              // 揀貨區通常保留約 45% 空間給低層(A~B)快動庫存，其餘 55% 放同區高層庫區(C~E)
               const pickTargetCf = remainingCf * 0.45;
               const storageCf = remainingCf - pickTargetCf;
 
@@ -2611,7 +2577,6 @@ module.exports = function(db) {
               }
             });
 
-            // 整理每個平面圖分區的摘要標籤（顯示前 4 大建議擺放大區與區名）
             const zonePlans = zoneSlots.map(z => {
               const catSummaryMap = {};
               z.assignedGroups.forEach(ag => {

@@ -266,11 +266,11 @@
                 rx="0.3"
               />
               <text
-                v-if="rm.label && rm.w >= 2.2 && rm.h >= 2.0"
+                v-if="rm.label && rm.w >= 2.0 && rm.h >= 1.0"
                 :x="rm.x + rm.w / 2"
-                :y="rm.y + rm.h / 2 + 0.6"
+                :y="rm.y + rm.h / 2 + 0.55"
                 :fill="rm.textColor || '#94a3b8'"
-                :font-size="rm.fontSize || Math.min(2.1, Math.max(1.1, Math.min(rm.w, rm.h) * 0.28))"
+                :font-size="rm.fontSize || Math.min(2.0, Math.max(0.95, Math.min(rm.w, rm.h) * 0.28))"
                 font-weight="bold"
                 text-anchor="middle"
               >
@@ -291,14 +291,14 @@
               />
             </g>
 
-            <!-- 圖2 紅線：重型架橫向穿越走道指示線 -->
+            <!-- 7A AGV 3條橫向撿貨動線 ＋ 重型架 4 條橫向穿越走道指示線 -->
             <g v-for="(ca, idx) in connectedFloorPlan.crossAisles" :key="'ca' + idx">
               <line
                 :x1="ca.x1"
                 :y1="ca.y"
                 :x2="ca.x2"
                 :y2="ca.y"
-                stroke="rgba(248, 113, 113, 0.28)"
+                stroke="rgba(248, 113, 113, 0.32)"
                 stroke-width="0.55"
                 stroke-dasharray="1.8,1.2"
               />
@@ -345,7 +345,7 @@
               stroke-width="0.18"
             />
 
-            <!-- 7F 專用作業區標記（調整後柱跨位置：小線左移1跨、大線與出發區下移1跨） -->
+            <!-- 7F 專用作業區標記 -->
             <g v-for="(ov, idx) in connectedFloorPlan.overlays" :key="'ov' + idx">
               <rect
                 :x="ov.x"
@@ -401,7 +401,7 @@
               </text>
             </g>
 
-            <!-- 逼真步行人員標記（外圈呼吸光環 + 方向箭頭 + 伸手揀貨狀態） -->
+            <!-- 逼真步行人員標記 -->
             <g v-if="walkerPos && walkerPos.floor === activeFloor" :transform="`translate(${walkerPos.x}, ${walkerPos.y})`">
               <circle r="3.2" :fill="walkerPos.isPicking ? 'rgba(250, 204, 21, 0.35)' : 'rgba(74, 222, 128, 0.3)'">
                 <animate attributeName="r" values="2.0;3.8;2.0" dur="1.2s" repeatCount="indefinite" />
@@ -412,7 +412,6 @@
                 stroke="#ffffff"
                 stroke-width="0.38"
               />
-              <!-- 行進方向小箭頭 -->
               <polygon
                 v-if="!walkerPos.isPicking"
                 points="2.5,0 1.2,-0.85 1.2,0.85"
@@ -713,10 +712,6 @@ export default {
           dividers.push({ x1: zk.ox, y1: 24, x2: zk.ox + 60, y2: 24 })
         })
 
-        // 圖1 修正後三個作業框精準座標：
-        // 1. 小線出貨區向左移一跨 (x=12~36, y=24~36)
-        // 2. 大線出貨區下移一跨 (x=61~119, y=36~46)
-        // 3. 出發區綠框同步下移一跨 (x=72~108, y=48~60)
         const overlays = [
           {
             x: 12,
@@ -754,8 +749,11 @@ export default {
           }
         ]
 
-        // 圖2 紅線：4 條重型架合法橫向穿越走道
+        // 7A AGV 3條橫向撿貨動線 (y=65, 81.5, 98) ＋ 重型架 4 條橫向穿越走道
         const crossAisles = [
+          { x1: 24, x2: 58, y: 65 },
+          { x1: 24, x2: 58, y: 81.5 },
+          { x1: 24, x2: 58, y: 98 },
           { x1: 12, x2: 236, y: 35 },
           { x1: 60, x2: 236, y: 73 },
           { x1: 6, x2: 236, y: 102 },
@@ -851,8 +849,9 @@ export default {
           textColor: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#f3e8ff' : '#94a3b8'
         }))
 
-        const vx = 45.5
-        const vy = 2.0
+        // 貴重區 80H01~18 右邊界切齊 x=48m 柱心紅線 (x=39.8 ~ 48.0, y=1.5 ~ 8.7)
+        const vx = 39.8
+        const vy = 1.5
         rooms.push({ x: vx, y: vy, w: 8.2, h: 7.2, label: '', fill: 'rgba(250, 204, 21, 0.22)', stroke: '#facc15' })
         rooms.push({
           x: vx + 6.8,
@@ -880,7 +879,7 @@ export default {
         return {
           widthM: 60,
           depthM: 24,
-          sections: [{ id: '4F-B', ox: 0, oy: 0, w: 60, h: 24, title: '4F-B 區（同 6B 結構｜東北側為貴重區 80H01~18）' }],
+          sections: [{ id: '4F-B', ox: 0, oy: 0, w: 60, h: 24, title: '4F-B 區（貴重區 80H01~18 右切齊 48m 柱心）' }],
           rooms,
           racks: racks4H,
           columns: shell4B.columns || [],
@@ -932,14 +931,12 @@ export default {
       })
       return list
     },
-    // 每一步獨立產生折線，完全過濾 ELEVATOR，絕不產生跨樓層大斜線
     floorFullSegments() {
       if (!this.orderResult || !this.orderResult.steps) return []
       return this.orderResult.steps
         .filter(st => st.floor === this.activeFloor && st.type !== 'ELEVATOR' && Array.isArray(st.waypoints) && st.waypoints.length >= 2)
         .map(st => st.waypoints.map(w => `${w.x},${w.y}`).join(' '))
     },
-    // 沿著折線實際走過的距離計算精確位置、方向角度與是否正在拿貨
     walkerPos() {
       const st = this.currentStepObj
       if (!st) return null
@@ -947,7 +944,6 @@ export default {
         ? st.waypoints
         : [st.from, st.to]
 
-      // 計算各子線段長度
       const segs = []
       let totalLen = 0
       for (let i = 1; i < pts.length; i++) {
@@ -958,7 +954,6 @@ export default {
         totalLen += len
       }
 
-      // 走路時間 vs 拿貨停留時間拆算
       const walkTimeSec = totalLen > 0 ? totalLen / 1.1 : 0
       const isPicking = st.type === 'PICK' && this.stepElapsedSec >= walkTimeSec
       const walkRatio = walkTimeSec > 0 ? Math.min(1, Math.max(0, this.stepElapsedSec / walkTimeSec)) : 1
@@ -1242,7 +1237,6 @@ export default {
         this.animTimer = null
       }
     },
-    // 逼真步行節奏：50ms 刷新一次，1x 速度每秒推進 5 秒作業時間（即 ~5.5m/s 真實步行節奏，轉彎與拿貨皆清晰可見）
     runTimer() {
       if (this.animTimer) clearInterval(this.animTimer)
       this.animTimer = setInterval(() => {
