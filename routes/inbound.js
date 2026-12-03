@@ -4,6 +4,11 @@ const express = require('express');
 module.exports = function(db) {
   const router = express.Router();
 
+  // 設定 SQLite 忙碌等待時間，避免高併發寫入時立即報 SQLITE_BUSY
+  if (typeof db.configure === 'function') {
+    db.configure('busyTimeout', 10000);
+  }
+
   function standardizeDate(val) {
     if (!val) return '';
     let str = String(val).trim();
@@ -42,6 +47,23 @@ module.exports = function(db) {
   }
 
   db.serialize(() => {
+    db.run(`
+      CREATE TABLE IF NOT EXISTS import_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        module_type TEXT,
+        file_name TEXT,
+        row_count INTEGER DEFAULT 0,
+        imported_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    db.run(`
+      CREATE TABLE IF NOT EXISTS system_config (
+        config_key TEXT PRIMARY KEY,
+        config_value TEXT
+      )
+    `);
+
     db.run(`
       CREATE TABLE IF NOT EXISTS inbound_details (
         warehouse TEXT,
@@ -108,106 +130,128 @@ module.exports = function(db) {
 
     try {
       db.serialize(() => {
-        db.run('PRAGMA synchronous = OFF');
-        db.run('PRAGMA journal_mode = MEMORY');
-        db.run('BEGIN TRANSACTION');
-
-        if (isFirstChunk) {
-          db.run(
-            `INSERT INTO import_logs (module_type, file_name, row_count, imported_at) VALUES ('inbound', ?, ?, DATETIME('now'))`,
-            [fileName, items.length]
-          );
-        }
-
-        const stmt = db.prepare(`
-          INSERT INTO inbound_details (
-            warehouse, rec_date, rec_time, put_date, put_time,
-            batch_no, po_no, remark, item_id, item_name,
-            qty, length, width, height, weight
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(warehouse, po_no, batch_no, item_id) DO UPDATE SET
-            rec_date = CASE WHEN EXCLUDED.rec_date != '' THEN EXCLUDED.rec_date ELSE inbound_details.rec_date END,
-            rec_time = CASE WHEN EXCLUDED.rec_time != '' THEN EXCLUDED.rec_time ELSE inbound_details.rec_time END,
-            put_date = CASE WHEN EXCLUDED.put_date != '' THEN EXCLUDED.put_date ELSE inbound_details.put_date END,
-            put_time = CASE WHEN EXCLUDED.put_time != '' THEN EXCLUDED.put_time ELSE inbound_details.put_time END,
-            remark = CASE WHEN EXCLUDED.remark != '' THEN EXCLUDED.remark ELSE inbound_details.remark END,
-            qty = EXCLUDED.qty,
-            length = CASE WHEN EXCLUDED.length > 0 THEN EXCLUDED.length ELSE inbound_details.length END,
-            width = CASE WHEN EXCLUDED.width > 0 THEN EXCLUDED.width ELSE inbound_details.width END,
-            height = CASE WHEN EXCLUDED.height > 0 THEN EXCLUDED.height ELSE inbound_details.height END,
-            weight = CASE WHEN EXCLUDED.weight > 0 THEN EXCLUDED.weight ELSE inbound_details.weight END,
-            imported_at = CURRENT_TIMESTAMP
+        db.run(`
+          CREATE TABLE IF NOT EXISTS import_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            module_type TEXT,
+            file_name TEXT,
+            row_count INTEGER DEFAULT 0,
+            imported_at DATETIME DEFAULT CURRENT_TIMESTAMP
+          )
         `);
-
-        let processedCount = 0;
-
-        for (const item of items) {
-          const getVal = (...keys) => {
-            if (!item || typeof item !== 'object') return '';
-            for (const k of keys) {
-              if (item[k] !== undefined && item[k] !== null && String(item[k]).trim() !== '') {
-                return String(item[k]).trim();
-              }
-            }
-            return '';
-          };
-
-          const getNum = (...keys) => {
-            const v = getVal(...keys);
-            return v ? (parseFloat(v.replace(/,/g, '')) || 0) : 0;
-          };
-
-          const item_id = getVal('item_id', '商品編號', '商品ID');
-          const po_no = getVal('po_no', '進貨單號', '進貨單據');
-          const batch_no = getVal('batch_no', '驗收批號');
-          const qty_str = getVal('qty', '驗收數量', '驗收數量(PCS)');
-
-          if (
-            !item_id ||
-            item_id.includes('筆數') ||
-            item_id.includes('總數') ||
-            po_no.includes('筆數') ||
-            po_no.includes('狀態') ||
-            qty_str.includes('總數') ||
-            qty_str.includes('筆數')
-          ) {
-            continue;
+        db.run('BEGIN TRANSACTION', (txErr) => {
+          if (txErr) {
+            return res.status(500).json({ success: false, message: '無法開啟交易：' + txErr.message });
           }
 
-          let warehouse = getVal('warehouse', '__EMPTY', '__EMPTY_1', '庫別', 'Unnamed: 1') || '80';
-          if (warehouse === '-') warehouse = '80';
+          if (isFirstChunk) {
+            db.run(
+              `INSERT INTO import_logs (module_type, file_name, row_count, imported_at) VALUES ('inbound', ?, ?, DATETIME('now'))`,
+              [fileName, items.length],
+              (logErr) => {
+                if (logErr) console.error('寫入 import_logs 略過:', logErr.message);
+              }
+            );
+          }
 
-          const rec_date = standardizeDate(getVal('rec_date', '驗收日期'));
-          const rec_time = standardizeTime(getVal('rec_time', '驗收時間'));
-          
-          let rawPutDate = getVal('put_date', '上架日期');
-          let put_date = standardizeDate(rawPutDate);
+          const stmt = db.prepare(`
+            INSERT INTO inbound_details (
+              warehouse, rec_date, rec_time, put_date, put_time,
+              batch_no, po_no, remark, item_id, item_name,
+              qty, length, width, height, weight
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(warehouse, po_no, batch_no, item_id) DO UPDATE SET
+              rec_date = CASE WHEN EXCLUDED.rec_date != '' THEN EXCLUDED.rec_date ELSE inbound_details.rec_date END,
+              rec_time = CASE WHEN EXCLUDED.rec_time != '' THEN EXCLUDED.rec_time ELSE inbound_details.rec_time END,
+              put_date = CASE WHEN EXCLUDED.put_date != '' THEN EXCLUDED.put_date ELSE inbound_details.put_date END,
+              put_time = CASE WHEN EXCLUDED.put_time != '' THEN EXCLUDED.put_time ELSE inbound_details.put_time END,
+              remark = CASE WHEN EXCLUDED.remark != '' THEN EXCLUDED.remark ELSE inbound_details.remark END,
+              qty = EXCLUDED.qty,
+              length = CASE WHEN EXCLUDED.length > 0 THEN EXCLUDED.length ELSE inbound_details.length END,
+              width = CASE WHEN EXCLUDED.width > 0 THEN EXCLUDED.width ELSE inbound_details.width END,
+              height = CASE WHEN EXCLUDED.height > 0 THEN EXCLUDED.height ELSE inbound_details.height END,
+              weight = CASE WHEN EXCLUDED.weight > 0 THEN EXCLUDED.weight ELSE inbound_details.weight END,
+              imported_at = CURRENT_TIMESTAMP
+          `);
 
-          const put_time = standardizeTime(getVal('put_time', '上架時間'));
-          const remark = getVal('remark', '收貨備註', '備註');
-          const item_name = getVal('item_name', '商品名稱');
-          const qty = getNum('qty', '驗收數量', '驗收數量(PCS)');
-          const length = getNum('length', '長(cm)');
-          const width = getNum('width', '寬(cm)');
-          const height = getNum('height', '高(cm)');
-          const weight = getNum('weight', '重量(kg)');
+          let processedCount = 0;
 
-          stmt.run(
-            warehouse, rec_date, rec_time, put_date, put_time,
-            batch_no, po_no, remark, item_id, item_name,
-            qty, length, width, height, weight
-          );
-          processedCount++;
-        }
+          for (const item of items) {
+            const getVal = (...keys) => {
+              if (!item || typeof item !== 'object') return '';
+              for (const k of keys) {
+                if (item[k] !== undefined && item[k] !== null && String(item[k]).trim() !== '') {
+                  return String(item[k]).trim();
+                }
+              }
+              return '';
+            };
 
-        stmt.finalize();
-        db.run('COMMIT', (err) => {
-          db.run('PRAGMA synchronous = NORMAL');
-          if (err) return res.status(500).json({ success: false, message: '進貨資料寫入失敗：' + err.message });
-          res.json({ success: true, count: processedCount, message: `成功更新與處理 ${processedCount} 筆進貨資料！` });
+            const getNum = (...keys) => {
+              const v = getVal(...keys);
+              return v ? (parseFloat(v.replace(/,/g, '')) || 0) : 0;
+            };
+
+            const item_id = getVal('item_id', '商品編號', '商品ID');
+            const po_no = getVal('po_no', '進貨單號', '進貨單據');
+            const batch_no = getVal('batch_no', '驗收批號');
+            const qty_str = getVal('qty', '驗收數量', '驗收數量(PCS)');
+
+            if (
+              !item_id ||
+              item_id.includes('筆數') ||
+              item_id.includes('總數') ||
+              po_no.includes('筆數') ||
+              po_no.includes('狀態') ||
+              qty_str.includes('總數') ||
+              qty_str.includes('筆數')
+            ) {
+              continue;
+            }
+
+            let warehouse = getVal('warehouse', '__EMPTY', '__EMPTY_1', '庫別', 'Unnamed: 1') || '80';
+            if (warehouse === '-') warehouse = '80';
+
+            const rec_date = standardizeDate(getVal('rec_date', '驗收日期'));
+            const rec_time = standardizeTime(getVal('rec_time', '驗收時間'));
+            
+            let rawPutDate = getVal('put_date', '上架日期');
+            let put_date = standardizeDate(rawPutDate);
+
+            const put_time = standardizeTime(getVal('put_time', '上架時間'));
+            const remark = getVal('remark', '收貨備註', '備註');
+            const item_name = getVal('item_name', '商品名稱');
+            const qty = getNum('qty', '驗收數量', '驗收數量(PCS)');
+            const length = getNum('length', '長(cm)');
+            const width = getNum('width', '寬(cm)');
+            const height = getNum('height', '高(cm)');
+            const weight = getNum('weight', '重量(kg)');
+
+            stmt.run(
+              warehouse, rec_date, rec_time, put_date, put_time,
+              batch_no, po_no, remark, item_id, item_name,
+              qty, length, width, height, weight
+            );
+            processedCount++;
+          }
+
+          stmt.finalize((stmtErr) => {
+            if (stmtErr) {
+              db.run('ROLLBACK', () => {});
+              return res.status(500).json({ success: false, message: 'SQL 準備異常：' + stmtErr.message });
+            }
+            db.run('COMMIT', (err) => {
+              if (err) {
+                db.run('ROLLBACK', () => {});
+                return res.status(500).json({ success: false, message: '進貨資料寫入失敗：' + err.message });
+              }
+              res.json({ success: true, count: processedCount, message: `成功更新與處理 ${processedCount} 筆進貨資料！` });
+            });
+          });
         });
       });
     } catch (e) {
+      db.run('ROLLBACK', () => {});
       console.error('進貨匯入異常:', e);
       res.status(500).json({ success: false, message: '匯入處理異常: ' + e.message });
     }
@@ -299,7 +343,7 @@ module.exports = function(db) {
         UPDATE inbound_details
         SET is_resolved = 1,
             resolve_reason = ?,
-            remark = remark || ' [更正註記: ' || ? || ']',
+            remark = COALESCE(remark, '') || ' [更正註記: ' || ? || ']',
             put_date = CASE WHEN ? != '' THEN ? ELSE 'RESOLVED' END
         WHERE warehouse = ? AND po_no = ? AND batch_no = ? AND item_id = ?
       `);
@@ -310,13 +354,16 @@ module.exports = function(db) {
 
       stmt.finalize();
       db.run('COMMIT', (err) => {
-        if (err) return res.status(500).json({ success: false, message: '銷案更正失敗：' + err.message });
+        if (err) {
+          db.run('ROLLBACK', () => {});
+          return res.status(500).json({ success: false, message: '銷案更正失敗：' + err.message });
+        }
         res.json({ success: true, message: `🎉 成功銷案並更正 ${keys.length} 筆未上架資料！` });
       });
     });
   });
 
-  // 5. 單日魚群分析 API (增強：精準區分當日件 vs 歷史前幾日件之已上架與未上架)
+  // 5. 單日魚群分析 API
   router.get('/fish-analysis', (req, res) => {
     const { targetDate, warehouse, remarks } = req.query;
 
@@ -325,7 +372,6 @@ module.exports = function(db) {
     }
 
     getSystemThreshold(req.query.threshold, (threshold) => {
-      // 包含當日驗收、當日上架，以及歷史截至當日未上架的資料
       let sql = `
         SELECT * FROM inbound_details 
         WHERE (rec_date = ? OR put_date = ? OR ((put_date IS NULL OR put_date = '' OR put_date = ' ' OR INSTR(put_date, '-') = 0) AND is_resolved = 0))
@@ -345,7 +391,7 @@ module.exports = function(db) {
 
         const filteredRows = rows.filter(r => {
           if (!remarkList.length) return true;
-          const rem = (r.remark || '').trim();
+          const rem = String(r.remark ?? '').trim();
           let matched = false;
 
           if (remarkList.includes('15') && (rem.includes('15庫') || rem.includes('原15庫'))) matched = true;
@@ -355,20 +401,19 @@ module.exports = function(db) {
           return matched;
         });
 
-        // 🌟 核心拆解指標集合
         const todayRecPoSet = new Set();
         let todayRecPcs = 0;
 
-        const todayPutPoSet = new Set();      // 當天總上架 PO
+        const todayPutPoSet = new Set();
         let todayPutPcs = 0;
-        const sameDayPutPoSet = new Set();    // 當日驗當日上 PO
+        const sameDayPutPoSet = new Set();
         let sameDayPutPcs = 0;
-        const prevDayPutPoSet = new Set();    // 跨日消化歷史 PO
+        const prevDayPutPoSet = new Set();
         let prevDayPutPcs = 0;
 
-        const todayUnputPoSet = new Set();    // 當日到貨未上架 PO
+        const todayUnputPoSet = new Set();
         let todayUnputPcs = 0;
-        const historyUnputPoSet = new Set();  // 歷史（前幾日）到貨未上架 PO
+        const historyUnputPoSet = new Set();
         let historyUnputPcs = 0;
 
         const hourlyData = Array.from({ length: 24 }, (_, h) => ({
@@ -402,24 +447,23 @@ module.exports = function(db) {
           const h = Number(r.height) || 0;
           const pieceCubicFeet = (len > 0 && w > 0 && h > 0) ? ((len * w * h) / 27000) : 0;
           const lineVolume = pieceCubicFeet * qty;
-          const poNo = (r.po_no || '').trim();
+          const poNo = String(r.po_no ?? '').trim();
 
-          const isPut = (r.put_date && r.put_date.trim() !== '' && r.put_date.includes('-')) || r.is_resolved === 1;
+          const isPut = (r.put_date && String(r.put_date).trim() !== '' && String(r.put_date).includes('-')) || r.is_resolved === 1;
 
-          // 1. 當日到貨驗收
           if (r.rec_date === targetDate) {
             if (poNo) todayRecPoSet.add(poNo);
             todayRecPcs += qty;
 
             if (r.rec_time) {
-              const recHour = parseInt(r.rec_time.split(':')[0], 10);
+              const recHour = parseInt(String(r.rec_time).split(':')[0], 10);
               if (!isNaN(recHour) && recHour >= 0 && recHour < 24) {
                 const hStat = hourlyData[recHour];
                 if (poNo) hStat.recPoSet.add(poNo);
                 hStat.recPoPcs += qty;
 
                 if (r.batch_no) {
-                  const bNo = r.batch_no.trim();
+                  const bNo = String(r.batch_no).trim();
                   hStat.recBatSet.add(bNo);
                   if (!batchMap.has(bNo)) {
                     batchMap.set(bNo, { hour: recHour, volume: 0, qty: 0 });
@@ -431,20 +475,18 @@ module.exports = function(db) {
 
                 if (!isPut) {
                   if (poNo) hStat.unputPoSet.add(poNo);
-                  if (r.batch_no) hStat.unputBatSet.add(r.batch_no.trim());
+                  if (r.batch_no) hStat.unputBatSet.add(String(r.batch_no).trim());
                   hStat.unputCount += 1;
                 }
               }
             }
 
-            // 當日未上架
             if (!isPut) {
               if (poNo) todayUnputPoSet.add(poNo);
               todayUnputPcs += qty;
             }
           }
 
-          // 2. 當日上架統計 (區分當日件 vs 歷史前幾日件)
           if (r.put_date === targetDate) {
             if (poNo) todayPutPoSet.add(poNo);
             todayPutPcs += qty;
@@ -458,24 +500,22 @@ module.exports = function(db) {
             }
 
             if (r.put_time) {
-              const putHour = parseInt(r.put_time.split(':')[0], 10);
+              const putHour = parseInt(String(r.put_time).split(':')[0], 10);
               if (!isNaN(putHour) && putHour >= 0 && putHour < 24) {
                 const hStat = hourlyData[putHour];
                 if (poNo) hStat.putPoSet.add(poNo);
-                if (r.batch_no) hStat.putBatSet.add(r.batch_no.trim());
+                if (r.batch_no) hStat.putBatSet.add(String(r.batch_no).trim());
                 hStat.putPoPcs += qty;
               }
             }
           }
 
-          // 3. 歷史前幾日驗收，截至目前仍未上架
           if (r.rec_date && r.rec_date < targetDate && !isPut) {
             if (poNo) historyUnputPoSet.add(poNo);
             historyUnputPcs += qty;
           }
         });
 
-        // 板貨 / 散貨時段聚合
         batchMap.forEach((info) => {
           const hStat = hourlyData[info.hour];
           const vol = parseFloat(info.volume.toFixed(2));
@@ -538,7 +578,6 @@ module.exports = function(db) {
           threshold,
           totalFiltered: filteredRows.length,
           hourlyStats,
-          // 🌟 完整拆解後的進貨單號指標
           poAnalysis: {
             todayRecPoCount: todayRecPoSet.size,
             todayRecPcs,
@@ -571,7 +610,7 @@ module.exports = function(db) {
     });
   });
 
-  // 6. 每月每日總表 API (加入板貨 / 散貨統計)
+  // 6. 每月每日總表 API
   router.get('/monthly-summary', (req, res) => {
     const { month, warehouse, remarks } = req.query;
 
@@ -597,7 +636,7 @@ module.exports = function(db) {
 
         const filteredRows = rows.filter(r => {
           if (!remarkList.length) return true;
-          const rem = (r.remark || '').trim();
+          const rem = String(r.remark ?? '').trim();
           let matched = false;
 
           if (remarkList.includes('15') && (rem.includes('15庫') || rem.includes('原15庫'))) matched = true;
@@ -638,8 +677,8 @@ module.exports = function(db) {
               dayBatchMap[d] = new Map();
             }
 
-            if (r.po_no) daysInMonthMap[d].recPoSet.add(r.po_no.trim());
-            if (r.batch_no) daysInMonthMap[d].recBatSet.add(r.batch_no.trim());
+            if (r.po_no) daysInMonthMap[d].recPoSet.add(String(r.po_no).trim());
+            if (r.batch_no) daysInMonthMap[d].recBatSet.add(String(r.batch_no).trim());
             const qty = r.qty || 0;
             daysInMonthMap[d].recPcs += qty;
 
@@ -654,17 +693,17 @@ module.exports = function(db) {
             }
 
             if (r.batch_no) {
-              const bNo = r.batch_no.trim();
+              const bNo = String(r.batch_no).trim();
               const curVol = dayBatchMap[d].get(bNo) || 0;
               dayBatchMap[d].set(bNo, curVol + lineVolume);
             }
 
-            const isPut = (r.put_date && r.put_date.trim() !== '' && r.put_date.includes('-')) || r.is_resolved === 1;
+            const isPut = (r.put_date && String(r.put_date).trim() !== '' && String(r.put_date).includes('-')) || r.is_resolved === 1;
             if (isPut) {
               daysInMonthMap[d].recPutMatchedPcs += qty;
             } else {
-              if (r.po_no && r.po_no.trim() !== '') daysInMonthMap[d].unputPoSet.add(r.po_no.trim());
-              if (r.batch_no && r.batch_no.trim() !== '') daysInMonthMap[d].unputBatSet.add(r.batch_no.trim());
+              if (r.po_no && String(r.po_no).trim() !== '') daysInMonthMap[d].unputPoSet.add(String(r.po_no).trim());
+              if (r.batch_no && String(r.batch_no).trim() !== '') daysInMonthMap[d].unputBatSet.add(String(r.batch_no).trim());
             }
           }
 
@@ -694,8 +733,8 @@ module.exports = function(db) {
               };
               dayBatchMap[d] = new Map();
             }
-            if (r.po_no) daysInMonthMap[d].putPoSet.add(r.po_no.trim());
-            if (r.batch_no) daysInMonthMap[d].putBatSet.add(r.batch_no.trim());
+            if (r.po_no) daysInMonthMap[d].putPoSet.add(String(r.po_no).trim());
+            if (r.batch_no) daysInMonthMap[d].putBatSet.add(String(r.batch_no).trim());
             daysInMonthMap[d].putPcs += (r.qty || 0);
           }
         });
@@ -783,7 +822,7 @@ module.exports = function(db) {
     });
   });
 
-  // 7. 年度每月總表 API (加入板貨 / 散貨統計)
+  // 7. 年度每月總表 API
   router.get('/yearly-summary', (req, res) => {
     const { year, warehouse, remarks } = req.query;
 
@@ -809,7 +848,7 @@ module.exports = function(db) {
 
         const filteredRows = rows.filter(r => {
           if (!remarkList.length) return true;
-          const rem = (r.remark || '').trim();
+          const rem = String(r.remark ?? '').trim();
           let matched = false;
 
           if (remarkList.includes('15') && (rem.includes('15庫') || rem.includes('原15庫'))) matched = true;
@@ -852,8 +891,8 @@ module.exports = function(db) {
           if (r.rec_date && r.rec_date.startsWith(year)) {
             const mStr = r.rec_date.substring(0, 7);
             if (monthsMap[mStr]) {
-              if (r.po_no) monthsMap[mStr].recPoSet.add(r.po_no.trim());
-              if (r.batch_no) monthsMap[mStr].recBatSet.add(r.batch_no.trim());
+              if (r.po_no) monthsMap[mStr].recPoSet.add(String(r.po_no).trim());
+              if (r.batch_no) monthsMap[mStr].recBatSet.add(String(r.batch_no).trim());
               const qty = r.qty || 0;
               monthsMap[mStr].recPcs += qty;
 
@@ -868,17 +907,17 @@ module.exports = function(db) {
               }
 
               if (r.batch_no) {
-                const bNo = r.batch_no.trim();
+                const bNo = String(r.batch_no).trim();
                 const curVol = monthBatchMap[mStr].get(bNo) || 0;
                 monthBatchMap[mStr].set(bNo, curVol + lineVolume);
               }
 
-              const isPut = (r.put_date && r.put_date.trim() !== '' && r.put_date.includes('-')) || r.is_resolved === 1;
+              const isPut = (r.put_date && String(r.put_date).trim() !== '' && String(r.put_date).includes('-')) || r.is_resolved === 1;
               if (isPut) {
                 monthsMap[mStr].recPutMatchedPcs += qty;
               } else {
-                if (r.po_no && r.po_no.trim() !== '') monthsMap[mStr].unputPoSet.add(r.po_no.trim());
-                if (r.batch_no && r.batch_no.trim() !== '') monthsMap[mStr].unputBatSet.add(r.batch_no.trim());
+                if (r.po_no && String(r.po_no).trim() !== '') monthsMap[mStr].unputPoSet.add(String(r.po_no).trim());
+                if (r.batch_no && String(r.batch_no).trim() !== '') monthsMap[mStr].unputBatSet.add(String(r.batch_no).trim());
               }
             }
           }
@@ -886,8 +925,8 @@ module.exports = function(db) {
           if (r.put_date && r.put_date.startsWith(year)) {
             const mStr = r.put_date.substring(0, 7);
             if (monthsMap[mStr]) {
-              if (r.po_no) monthsMap[mStr].putPoSet.add(r.po_no.trim());
-              if (r.batch_no) monthsMap[mStr].putBatSet.add(r.batch_no.trim());
+              if (r.po_no) monthsMap[mStr].putPoSet.add(String(r.po_no).trim());
+              if (r.batch_no) monthsMap[mStr].putBatSet.add(String(r.batch_no).trim());
               monthsMap[mStr].putPcs += (r.qty || 0);
             }
           }
@@ -976,7 +1015,7 @@ module.exports = function(db) {
     });
   });
 
-  // 8. 點選批數穿透：查詢板貨或散貨的商品品項明細 API
+  // 8. 點選批數穿透 API
   router.get('/cargo-details', (req, res) => {
     const { targetDate, targetMonth, targetYear, hour, type, warehouse, remarks } = req.query;
 
@@ -1008,7 +1047,7 @@ module.exports = function(db) {
 
         const filtered = rows.filter(r => {
           if (!remarkList.length) return true;
-          const rem = (r.remark || '').trim();
+          const rem = String(r.remark ?? '').trim();
           let matched = false;
           if (remarkList.includes('15') && (rem.includes('15庫') || rem.includes('原15庫'))) matched = true;
           if (remarkList.includes('empty') && rem === '') matched = true;
@@ -1016,7 +1055,6 @@ module.exports = function(db) {
           return matched;
         });
 
-        // 依批號計算總才數
         const batchVolumeMap = new Map();
         filtered.forEach(r => {
           const qty = Number(r.qty) || 0;
@@ -1031,7 +1069,7 @@ module.exports = function(db) {
         const resultRows = [];
         filtered.forEach(r => {
           if (hour !== undefined && hour !== null && hour !== '') {
-            const rHour = r.rec_time ? parseInt(r.rec_time.split(':')[0], 10) : -1;
+            const rHour = r.rec_time ? parseInt(String(r.rec_time).split(':')[0], 10) : -1;
             if (rHour !== parseInt(hour, 10)) return;
           }
 
@@ -1093,7 +1131,7 @@ module.exports = function(db) {
       UPDATE inbound_details
       SET is_resolved = 1,
           resolve_reason = ?,
-          remark = remark || ' [批次銷案註記: ' || ? || ']',
+          remark = COALESCE(remark, '') || ' [批次銷案註記: ' || ? || ']',
           put_date = ?
       WHERE rec_date >= ? AND rec_date <= ?
         AND (put_date IS NULL OR put_date = '' OR put_date = ' ' OR INSTR(put_date, '-') = 0)
