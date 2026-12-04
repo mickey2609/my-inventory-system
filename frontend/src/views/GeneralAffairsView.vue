@@ -1,35 +1,41 @@
+<!-- frontend/src/views/GeneralAffairsView.vue -->
 <template>
-  <div class="ga-container" style="padding: 16px;">
-    <el-card shadow="never">
-      <template #header>
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-          <div style="display: flex; align-items: center; gap: 10px;">
-            <span style="font-size: 18px; font-weight: 700;">📎 總務文具與耗材設備管理</span>
-            <el-tag v-if="pendingList.length > 0" type="danger" effect="dark">
-              待發放申請：{{ pendingList.length }} 筆
-            </el-tag>
-            <el-tag v-else type="success">目前無待發放申請</el-tag>
-          </div>
-          <el-button type="primary" plain size="small" @click="refreshAll" :loading="loading">
-            🔄 重新整理資料
-          </el-button>
-        </div>
-      </template>
+  <div class="ga-page dark-bg">
+    <!-- 頂部標題與狀態列（對齊 HomeDashboard 風格） -->
+    <div class="ga-header">
+      <div class="header-left">
+        <span class="header-title">📎 總務文具與耗材設備管理</span>
+        <el-tag v-if="pendingList.length > 0" type="danger" effect="dark" round>
+          待發放申請：{{ pendingList.length }} 筆
+        </el-tag>
+        <el-tag v-else type="success" effect="dark" round>
+          ✓ 目前無待發放申請
+        </el-tag>
+        <el-tag v-if="lowStockCount > 0" type="warning" effect="dark" round>
+          ⚠️ 低庫存警戒：{{ lowStockCount }} 項
+        </el-tag>
+      </div>
 
-      <el-tabs v-model="activeTab" type="border-card">
+      <div class="header-right">
+        <el-button type="primary" size="small" @click="refreshAll" :loading="loading">
+          🔄 重新整理資料
+        </el-button>
+      </div>
+    </div>
+
+    <!-- 主分頁容器 -->
+    <div class="ga-main-card">
+      <el-tabs v-model="activeTab" type="border-card" class="dark-tabs">
         <!-- ==================== 分頁 1：現場幹部填單申請 ==================== -->
         <el-tab-pane label="📝 現場領用 / 借用申請" name="apply">
-          <el-alert
-            title="現場幹部填單送出後，系統會先建立「待發放」申請單（暫不扣庫存）；待總務人員實際點交發放並按下「確認已發放」後才正式扣減庫存。"
-            type="info"
-            show-icon
-            :closable="false"
-            style="margin-bottom: 16px;"
-          />
+          <div class="dark-notice-bar">
+            <span class="notice-icon">ℹ️</span>
+            <span>現場幹部填單送出後，系統會先建立「待發放」申請單（<strong>暫不扣庫存</strong>）；待總務人員實際點交發放並按下「確認已發放」後才正式扣減庫存。</span>
+          </div>
 
-          <el-form :model="applyForm" label-width="90px" style="max-width: 980px;">
+          <el-form :model="applyForm" label-position="top" class="dark-form">
             <el-row :gutter="16">
-              <el-col :xs="24" :sm="8">
+              <el-col :xs="24" :sm="6" :md="5">
                 <el-form-item label="申請日期" required>
                   <el-date-picker
                     v-model="applyForm.apply_date"
@@ -39,31 +45,28 @@
                   />
                 </el-form-item>
               </el-col>
-              <el-col :xs="24" :sm="8">
+              <el-col :xs="24" :sm="6" :md="5">
                 <el-form-item label="領用組別" required>
                   <el-select v-model="applyForm.dept_group" filterable placeholder="請選擇組別" style="width: 100%;">
                     <el-option v-for="g in meta.deptGroups" :key="g" :label="g" :value="g" />
                   </el-select>
                 </el-form-item>
               </el-col>
-              <el-col :xs="24" :sm="8">
+              <el-col :xs="24" :sm="6" :md="5">
                 <el-form-item label="班別">
                   <el-select v-model="applyForm.shift" clearable placeholder="請選擇班別" style="width: 100%;">
                     <el-option v-for="s in meta.shifts" :key="s" :label="s" :value="s" />
                   </el-select>
                 </el-form-item>
               </el-col>
-            </el-row>
-
-            <el-row :gutter="16">
-              <el-col :xs="24" :sm="12">
-                <el-form-item label="領用人" required>
+              <el-col :xs="24" :sm="6" :md="9">
+                <el-form-item label="領用人（輸入工號或姓名搜尋）" required>
                   <el-select
                     v-model="applyForm.applicant"
                     filterable
                     allow-create
                     default-first-option
-                    placeholder="輸入工號或姓名搜尋（如 800590）"
+                    placeholder="輸入工號或姓名（如 800590）"
                     style="width: 100%;"
                   >
                     <el-option
@@ -75,38 +78,41 @@
                   </el-select>
                 </el-form-item>
               </el-col>
-              <el-col :xs="24" :sm="12">
+            </el-row>
+
+            <el-row :gutter="16">
+              <el-col :span="24">
                 <el-form-item label="整單備註">
-                  <el-input v-model="applyForm.remark" placeholder="選填（例如：現場作業補充、活動支援）" />
+                  <el-input v-model="applyForm.remark" placeholder="選填（例如：現場作業補充、活動支援、設備臨時借用說明）" />
                 </el-form-item>
               </el-col>
             </el-row>
 
             <!-- 多筆品項清單 -->
-            <div style="margin: 12px 0 8px; display: flex; justify-content: space-between; align-items: center;">
-              <span style="font-weight: 600;">申請物品明細（可一次新增多項）</span>
-              <el-button type="success" size="small" @click="addApplyRow">+ 新增一列品項</el-button>
+            <div class="section-toolbar">
+              <span class="section-title">📋 申請物品明細（可一次新增多項，同批送出）</span>
+              <el-button type="success" size="small" @click="addApplyRow">➕ 新增一列品項</el-button>
             </div>
 
-            <el-table :data="applyForm.items" border size="small" style="margin-bottom: 16px;">
-              <el-table-column label="類別篩選" width="140">
+            <el-table :data="applyForm.items" border size="default" style="width: 100%; margin-bottom: 18px;">
+              <el-table-column label="類別篩選" width="160">
                 <template #default="{ row }">
-                  <el-select v-model="row.categoryFilter" clearable placeholder="全部類別" size="small">
+                  <el-select v-model="row.categoryFilter" clearable placeholder="全部類別" style="width: 100%;">
                     <el-option label="A-文具" value="A-文具" />
                     <el-option label="B-雜項" value="B-雜項" />
                     <el-option label="C-設備" value="C-設備" />
                     <el-option label="D-清潔用品" value="D-清潔用品" />
+                    <el-option label="E-耗材" value="E-耗材" />
                   </el-select>
                 </template>
               </el-table-column>
 
-              <el-table-column label="品項（輸入編號或品名搜尋）" min-width="260">
+              <el-table-column label="品項（輸入編號或品名關鍵字搜尋）" min-width="340">
                 <template #default="{ row }">
                   <el-select
                     v-model="row.item_code"
                     filterable
                     placeholder="搜尋 A01 或 原子筆..."
-                    size="small"
                     style="width: 100%;"
                     @change="(val) => onSelectApplyItem(row, val)"
                   >
@@ -120,35 +126,45 @@
                 </template>
               </el-table-column>
 
-              <el-table-column label="類型" width="115">
+              <el-table-column label="現有庫存" width="120" align="center">
                 <template #default="{ row }">
-                  <el-select v-model="row.tx_type" size="small">
+                  <template v-if="row.item_code">
+                    <el-tag :type="getItemStock(row.item_code) >= row.qty ? 'success' : 'danger'" effect="dark">
+                      {{ getItemStock(row.item_code) }} {{ row.unit }}
+                    </el-tag>
+                  </template>
+                  <span v-else class="text-muted">-</span>
+                </template>
+              </el-table-column>
+
+              <el-table-column label="申請類型" width="135">
+                <template #default="{ row }">
+                  <el-select v-model="row.tx_type" style="width: 100%;">
                     <el-option label="2-領用" value="2-領用" />
                     <el-option label="3-借用" value="3-借用" />
                   </el-select>
                 </template>
               </el-table-column>
 
-              <el-table-column label="申請數量" width="120">
+              <el-table-column label="申請數量" width="150" align="center">
                 <template #default="{ row }">
-                  <el-input-number v-model="row.qty" :min="1" :max="9999" size="small" style="width: 100%;" />
+                  <el-input-number v-model="row.qty" :min="1" :max="9999" style="width: 100%;" />
                 </template>
               </el-table-column>
 
-              <el-table-column label="單位" width="90">
+              <el-table-column label="單位" width="105">
                 <template #default="{ row }">
-                  <el-select v-model="row.unit" size="small">
+                  <el-select v-model="row.unit" style="width: 100%;">
                     <el-option v-for="u in meta.units" :key="u" :label="u" :value="u" />
                   </el-select>
                 </template>
               </el-table-column>
 
-              <el-table-column label="操作" width="70" align="center">
+              <el-table-column label="操作" width="80" align="center">
                 <template #default="{ $index }">
                   <el-button
                     type="danger"
                     link
-                    size="small"
                     :disabled="applyForm.items.length === 1"
                     @click="applyForm.items.splice($index, 1)"
                   >
@@ -158,9 +174,11 @@
               </el-table-column>
             </el-table>
 
-            <el-button type="primary" size="large" @click="submitApply" :loading="submitting">
-              📤 送出領用申請單
-            </el-button>
+            <div class="submit-bar">
+              <el-button type="primary" size="large" @click="submitApply" :loading="submitting" style="padding: 12px 28px; font-weight: bold;">
+                📤 送出領用申請單（共 {{ validApplyCount }} 項）
+              </el-button>
+            </div>
           </el-form>
         </el-tab-pane>
 
@@ -169,20 +187,20 @@
           <template #label>
             <span>
               ✅ 總務確認發放作業
-              <el-badge v-if="pendingList.length > 0" :value="pendingList.length" style="margin-left: 4px;" />
+              <el-badge v-if="pendingList.length > 0" :value="pendingList.length" style="margin-left: 6px;" />
             </span>
           </template>
 
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
-            <div style="display: flex; align-items: center; gap: 10px;">
-              <span>發放人（總務）：</span>
+          <div class="toolbar-row">
+            <div class="toolbar-group">
+              <span class="field-label">發放人（總務）：</span>
               <el-select
                 v-model="issuerName"
                 filterable
                 allow-create
                 default-first-option
                 placeholder="選擇或輸入發放人姓名"
-                style="width: 220px;"
+                style="width: 240px;"
               >
                 <el-option
                   v-for="emp in meta.employees"
@@ -199,7 +217,7 @@
               @click="confirmIssueBatch"
               :loading="submitting"
             >
-              ✔️ 批次確認已發放並扣庫存（已選 {{ selectedPendingIds.length }} 筆）
+              ✔️ 批次確認已發放並扣庫存（已勾選 {{ selectedPendingIds.length }} 筆）
             </el-button>
           </div>
 
@@ -207,34 +225,37 @@
             :data="pendingList"
             border
             stripe
-            size="small"
+            size="default"
+            max-height="360"
             @selection-change="(rows) => selectedPendingIds = rows.map(r => r.id)"
           >
-            <el-table-column type="selection" width="45" />
-            <el-table-column prop="apply_date" label="申請日期" width="105" />
-            <el-table-column prop="dept_group" label="申請組別" width="120" />
-            <el-table-column prop="shift" label="班別" width="130" />
-            <el-table-column prop="applicant" label="領用人" width="140" />
-            <el-table-column prop="tx_type" label="項目" width="90">
+            <el-table-column type="selection" width="48" align="center" />
+            <el-table-column prop="apply_date" label="申請日期" width="115" />
+            <el-table-column prop="dept_group" label="申請組別" width="130" />
+            <el-table-column prop="shift" label="班別" width="150" />
+            <el-table-column prop="applicant" label="領用人" width="150" />
+            <el-table-column prop="tx_type" label="項目" width="95" align="center">
               <template #default="{ row }">
-                <el-tag :type="row.tx_type === '3-借用' ? 'warning' : 'primary'" size="small">{{ row.tx_type }}</el-tag>
+                <el-tag :type="row.tx_type === '3-借用' ? 'warning' : 'primary'" effect="dark" size="small">
+                  {{ row.tx_type }}
+                </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="item_name" label="品名" min-width="200" />
-            <el-table-column label="申請數量" width="100" align="right">
+            <el-table-column prop="item_name" label="品名" min-width="230" />
+            <el-table-column label="申請數量" width="110" align="right">
               <template #default="{ row }">
-                <strong style="font-size: 14px;">{{ row.qty }} {{ row.unit }}</strong>
+                <strong style="font-size: 14px; color: #38bdf8;">{{ row.qty }} {{ row.unit }}</strong>
               </template>
             </el-table-column>
-            <el-table-column label="現有庫存" width="100" align="right">
+            <el-table-column label="現有庫存" width="115" align="right">
               <template #default="{ row }">
-                <el-tag :type="getItemStock(row.item_code) >= row.qty ? 'success' : 'danger'" size="small">
+                <el-tag :type="getItemStock(row.item_code) >= row.qty ? 'success' : 'danger'" effect="dark" size="small">
                   {{ getItemStock(row.item_code) }} {{ row.unit }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="remark" label="備註" min-width="130" />
-            <el-table-column label="操作" width="170" fixed="right" align="center">
+            <el-table-column prop="remark" label="備註" min-width="150" />
+            <el-table-column label="發放確認" width="175" fixed="right" align="center">
               <template #default="{ row }">
                 <el-button type="success" size="small" @click="confirmIssueSingle(row)">確認已發放</el-button>
                 <el-button type="danger" link size="small" @click="rejectSingle(row)">駁回</el-button>
@@ -243,18 +264,18 @@
           </el-table>
 
           <!-- 外借中未歸還設備清單 -->
-          <div style="margin-top: 24px;">
-            <h4 style="margin-bottom: 10px;">🔄 外借中設備追蹤（歸還後自動加回庫存）</h4>
-            <el-table :data="borrowedList" border size="small">
-              <el-table-column prop="apply_date" label="借用日期" width="110" />
-              <el-table-column prop="dept_group" label="借用組別" width="120" />
-              <el-table-column prop="applicant" label="借用人" width="140" />
-              <el-table-column prop="item_name" label="設備名稱" min-width="200" />
-              <el-table-column label="數量" width="90">
+          <div style="margin-top: 22px;">
+            <div class="section-title" style="margin-bottom: 10px;">🔄 外借中設備追蹤（歸還後自動加回庫存）</div>
+            <el-table :data="borrowedList" border size="default" max-height="240">
+              <el-table-column prop="apply_date" label="借用日期" width="120" />
+              <el-table-column prop="dept_group" label="借用組別" width="135" />
+              <el-table-column prop="applicant" label="借用人" width="150" />
+              <el-table-column prop="item_name" label="設備名稱" min-width="240" />
+              <el-table-column label="借出數量" width="110" align="right">
                 <template #default="{ row }">{{ row.qty }} {{ row.unit }}</template>
               </el-table-column>
-              <el-table-column prop="issuer" label="發放人" width="130" />
-              <el-table-column label="操作" width="120" align="center">
+              <el-table-column prop="issuer" label="發放人" width="140" />
+              <el-table-column label="歸還操作" width="130" align="center">
                 <template #default="{ row }">
                   <el-button type="warning" size="small" @click="returnBorrowed(row)">確認歸還</el-button>
                 </template>
@@ -265,20 +286,20 @@
 
         <!-- ==================== 分頁 3：庫存總覽、進貨登記與期初盤點匯入 ==================== -->
         <el-tab-pane label="📦 庫存總覽 / 進貨與期初匯入" name="stock">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
-            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-              <el-select v-model="stockCategoryFilter" clearable placeholder="全部類別" style="width: 140px;">
+          <div class="toolbar-row">
+            <div class="toolbar-group">
+              <el-select v-model="stockCategoryFilter" clearable placeholder="全部類別" style="width: 150px;">
                 <el-option label="A-文具" value="A-文具" />
                 <el-option label="B-雜項" value="B-雜項" />
                 <el-option label="C-設備" value="C-設備" />
                 <el-option label="D-清潔用品" value="D-清潔用品" />
                 <el-option label="E-耗材" value="E-耗材" />
               </el-select>
-              <el-input v-model="stockKeyword" clearable placeholder="搜尋編號或品名..." style="width: 220px;" />
-              <el-checkbox v-model="onlyLowStock">僅顯示低於安全存量</el-checkbox>
+              <el-input v-model="stockKeyword" clearable placeholder="搜尋編號或品名..." style="width: 240px;" />
+              <el-checkbox v-model="onlyLowStock" style="color: #e2e8f0;">僅顯示低於安全存量</el-checkbox>
             </div>
 
-            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <div class="toolbar-group">
               <el-button type="primary" @click="openStockMoveDialog('1-進貨')">➕ 登記進貨 / 入庫</el-button>
               <el-button type="danger" plain @click="openStockMoveDialog('4-報廢')">🗑️ 登記報廢</el-button>
               <el-button type="success" plain @click="openBatchImportDialog">📥 批次匯入期初庫存</el-button>
@@ -286,28 +307,28 @@
             </div>
           </div>
 
-          <el-table :data="filteredStockItems" border stripe size="small" max-height="560">
-            <el-table-column prop="item_code" label="編號" width="90" sortable />
-            <el-table-column prop="category" label="類別" width="110" sortable />
-            <el-table-column prop="item_name" label="品名" min-width="220" />
-            <el-table-column prop="unit" label="單位" width="75" align="center" />
-            <el-table-column label="現有庫存" width="110" align="right" sortable prop="current_stock">
+          <el-table :data="filteredStockItems" border stripe size="default" height="calc(100vh - 280px)">
+            <el-table-column prop="item_code" label="編號" width="100" sortable align="center" />
+            <el-table-column prop="category" label="類別" width="125" sortable align="center" />
+            <el-table-column prop="item_name" label="品名" min-width="260" />
+            <el-table-column prop="unit" label="單位" width="85" align="center" />
+            <el-table-column label="現有庫存" width="125" align="right" sortable prop="current_stock">
               <template #default="{ row }">
                 <el-tag :type="row.current_stock <= row.safety_stock ? 'danger' : 'success'" effect="dark">
                   {{ row.current_stock }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="pending_qty" label="待發放預扣" width="110" align="right">
+            <el-table-column prop="pending_qty" label="待發放預扣" width="120" align="right">
               <template #default="{ row }">
-                <span v-if="row.pending_qty > 0" style="color: #e6a23c; font-weight: 700;">{{ row.pending_qty }}</span>
-                <span v-else style="color: #909399;">0</span>
+                <span v-if="row.pending_qty > 0" style="color: #facc15; font-weight: 700;">{{ row.pending_qty }}</span>
+                <span v-else class="text-muted">0</span>
               </template>
             </el-table-column>
-            <el-table-column prop="safety_stock" label="安全警戒線" width="105" align="right" />
-            <el-table-column label="操作" width="130" align="center" fixed="right">
+            <el-table-column prop="safety_stock" label="安全警戒線" width="115" align="right" />
+            <el-table-column label="管理操作" width="150" align="center" fixed="right">
               <template #default="{ row }">
-                <el-button type="primary" link size="small" @click="openUpsertItemDialog(row)">修改庫存/警戒線</el-button>
+                <el-button type="primary" link @click="openUpsertItemDialog(row)">修改庫存/警戒線</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -315,71 +336,77 @@
 
         <!-- ==================== 分頁 4：進銷存流水與月度領用總明細 ==================== -->
         <el-tab-pane label="📊 進銷存明細與月度總表" name="report">
-          <el-radio-group v-model="reportSubMode" style="margin-bottom: 14px;">
-            <el-radio-button label="logs">進銷存流水明細</el-radio-button>
-            <el-radio-button label="monthly">年度各組月度領用總表（匯出 Excel）</el-radio-button>
-          </el-radio-group>
+          <div class="toolbar-row">
+            <el-radio-group v-model="reportSubMode">
+              <el-radio-button label="logs">進銷存流水明細</el-radio-button>
+              <el-radio-button label="monthly">年度各組月度領用總表（匯出 Excel）</el-radio-button>
+            </el-radio-group>
+          </div>
 
           <!-- 子模式 A：流水明細 -->
           <div v-if="reportSubMode === 'logs'">
-            <div style="display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap;">
-              <el-select v-model="logFilter.dept_group" clearable placeholder="篩選組別" style="width: 140px;">
-                <el-option v-for="g in meta.deptGroups" :key="g" :label="g" :value="g" />
-              </el-select>
-              <el-select v-model="logFilter.tx_type" clearable placeholder="異動類型" style="width: 120px;">
-                <el-option label="1-進貨" value="1-進貨" />
-                <el-option label="2-領用" value="2-領用" />
-                <el-option label="3-借用" value="3-借用" />
-                <el-option label="4-報廢" value="4-報廢" />
-              </el-select>
-              <el-select v-model="logFilter.status" clearable placeholder="單據狀態" style="width: 120px;">
-                <el-option label="已發放/完成" value="COMPLETED" />
-                <el-option label="待發放" value="PENDING" />
-                <el-option label="已駁回" value="REJECTED" />
-              </el-select>
-              <el-input v-model="logFilter.keyword" clearable placeholder="搜尋品名/領用人..." style="width: 200px;" />
-              <el-button type="primary" @click="fetchLogs">查詢</el-button>
+            <div class="toolbar-row">
+              <div class="toolbar-group">
+                <el-select v-model="logFilter.dept_group" clearable placeholder="篩選組別" style="width: 150px;">
+                  <el-option v-for="g in meta.deptGroups" :key="g" :label="g" :value="g" />
+                </el-select>
+                <el-select v-model="logFilter.tx_type" clearable placeholder="異動類型" style="width: 130px;">
+                  <el-option label="1-進貨" value="1-進貨" />
+                  <el-option label="2-領用" value="2-領用" />
+                  <el-option label="3-借用" value="3-借用" />
+                  <el-option label="4-報廢" value="4-報廢" />
+                </el-select>
+                <el-select v-model="logFilter.status" clearable placeholder="單據狀態" style="width: 130px;">
+                  <el-option label="已發放/完成" value="COMPLETED" />
+                  <el-option label="待發放" value="PENDING" />
+                  <el-option label="已駁回" value="REJECTED" />
+                </el-select>
+                <el-input v-model="logFilter.keyword" clearable placeholder="搜尋品名/領用人..." style="width: 220px;" />
+                <el-button type="primary" @click="fetchLogs">🔍 查詢</el-button>
+              </div>
             </div>
 
-            <el-table :data="logList" border stripe size="small" max-height="520">
-              <el-table-column prop="apply_date" label="日期" width="105" />
-              <el-table-column prop="status" label="狀態" width="95">
+            <el-table :data="logList" border stripe size="default" height="calc(100vh - 335px)">
+              <el-table-column prop="apply_date" label="日期" width="115" />
+              <el-table-column prop="status" label="狀態" width="100" align="center">
                 <template #default="{ row }">
-                  <el-tag v-if="row.status === 'COMPLETED'" type="success" size="small">已完成</el-tag>
-                  <el-tag v-else-if="row.status === 'PENDING'" type="warning" size="small">待發放</el-tag>
-                  <el-tag v-else type="info" size="small">已駁回</el-tag>
+                  <el-tag v-if="row.status === 'COMPLETED'" type="success" effect="dark" size="small">已完成</el-tag>
+                  <el-tag v-else-if="row.status === 'PENDING'" type="warning" effect="dark" size="small">待發放</el-tag>
+                  <el-tag v-else type="info" effect="dark" size="small">已駁回</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column prop="tx_type" label="項目" width="85" />
-              <el-table-column prop="dept_group" label="組別" width="115" />
-              <el-table-column prop="item_name" label="品名" min-width="190" />
-              <el-table-column label="數量" width="90" align="right">
+              <el-table-column prop="tx_type" label="項目" width="95" align="center" />
+              <el-table-column prop="dept_group" label="組別" width="125" />
+              <el-table-column prop="item_name" label="品名" min-width="220" />
+              <el-table-column label="數量" width="100" align="right">
                 <template #default="{ row }">{{ row.qty }} {{ row.unit }}</template>
               </el-table-column>
-              <el-table-column prop="applicant" label="領用/經辦人" width="135" />
-              <el-table-column prop="issuer" label="發放人" width="125" />
-              <el-table-column prop="issued_at" label="發放/異動時間" width="155" />
-              <el-table-column prop="remark" label="備註" min-width="130" />
+              <el-table-column prop="applicant" label="領用/經辦人" width="145" />
+              <el-table-column prop="issuer" label="發放人" width="135" />
+              <el-table-column prop="issued_at" label="發放/異動時間" width="165" />
+              <el-table-column prop="remark" label="備註" min-width="150" />
             </el-table>
           </div>
 
           <!-- 子模式 B：年度月度總明細 -->
           <div v-else>
-            <div style="display: flex; gap: 10px; margin-bottom: 12px; align-items: center;">
-              <span>統計年份：</span>
-              <el-date-picker v-model="summaryYear" type="year" value-format="YYYY" style="width: 120px;" />
-              <el-button type="primary" @click="fetchMonthlySummary">產生報表</el-button>
-              <el-button type="success" @click="exportMonthlyCsv">📥 匯出 CSV / Excel 報表</el-button>
+            <div class="toolbar-row">
+              <div class="toolbar-group">
+                <span class="field-label">統計年份：</span>
+                <el-date-picker v-model="summaryYear" type="year" value-format="YYYY" style="width: 130px;" />
+                <el-button type="primary" @click="fetchMonthlySummary">產生報表</el-button>
+                <el-button type="success" @click="exportMonthlyCsv">📥 匯出 CSV / Excel 報表</el-button>
+              </div>
             </div>
 
-            <el-table :data="monthlyPivotRows" border stripe size="small" max-height="520">
-              <el-table-column prop="dept_group" label="組別" width="120" fixed />
-              <el-table-column prop="item_name" label="品項" min-width="190" fixed />
+            <el-table :data="monthlyPivotRows" border stripe size="default" height="calc(100vh - 335px)">
+              <el-table-column prop="dept_group" label="組別" width="130" fixed />
+              <el-table-column prop="item_name" label="品項" min-width="210" fixed />
               <el-table-column v-for="m in 12" :key="m" :label="`${m}月`" align="center">
-                <el-table-column label="進貨" width="60" align="right">
+                <el-table-column label="進貨" width="68" align="right">
                   <template #default="{ row }">{{ row[`m${m}_in`] || '' }}</template>
                 </el-table-column>
-                <el-table-column label="領用" width="60" align="right">
+                <el-table-column label="領用" width="68" align="right">
                   <template #default="{ row }">{{ row[`m${m}_out`] || '' }}</template>
                 </el-table-column>
               </el-table-column>
@@ -387,11 +414,11 @@
           </div>
         </el-tab-pane>
       </el-tabs>
-    </el-card>
+    </div>
 
     <!-- 彈窗 1：進貨 / 報廢登記 -->
-    <el-dialog v-model="stockMoveDialog.visible" :title="stockMoveDialog.title" width="460px">
-      <el-form :model="stockMoveDialog" label-width="90px">
+    <el-dialog v-model="stockMoveDialog.visible" :title="stockMoveDialog.title" width="480px">
+      <el-form :model="stockMoveDialog" label-width="95px">
         <el-form-item label="異動日期">
           <el-date-picker v-model="stockMoveDialog.apply_date" type="date" value-format="YYYY-MM-DD" style="width: 100%;" />
         </el-form-item>
@@ -422,7 +449,7 @@
     </el-dialog>
 
     <!-- 彈窗 2：新增/修改單一品項與庫存 -->
-    <el-dialog v-model="upsertDialog.visible" :title="upsertDialog.isEdit ? '修改品項庫存與警戒線' : '新增品項'" width="460px">
+    <el-dialog v-model="upsertDialog.visible" :title="upsertDialog.isEdit ? '修改品項庫存與警戒線' : '新增品項'" width="480px">
       <el-form :model="upsertDialog" label-width="100px">
         <el-form-item label="品項編號" required>
           <el-input v-model="upsertDialog.item_code" :disabled="upsertDialog.isEdit" placeholder="例如：A83 或 E01" />
@@ -458,13 +485,11 @@
     </el-dialog>
 
     <!-- 彈窗 3：批次貼上匯入期初庫存 -->
-    <el-dialog v-model="batchImportDialog.visible" title="📥 批次匯入期初庫存（直接從 Excel 複製貼上）" width="540px">
-      <el-alert
-        title="請直接從 Excel 複製兩欄（第1欄：品項編號如 A01，第2欄：現有庫存數量），貼入下方框內即可一鍵更新！"
-        type="info"
-        :closable="false"
-        style="margin-bottom: 10px;"
-      />
+    <el-dialog v-model="batchImportDialog.visible" title="📥 批次匯入期初庫存（直接從 Excel 複製貼上）" width="560px">
+      <div class="dark-notice-bar" style="margin-bottom: 12px;">
+        <span class="notice-icon">💡</span>
+        <span>請直接從 Excel 複製兩欄（第1欄：品項編號如 <strong>A01</strong>，第2欄：現有庫存數量），貼入下方框內即可一鍵更新！</span>
+      </div>
       <el-input
         v-model="batchImportDialog.rawText"
         type="textarea"
@@ -530,6 +555,9 @@ const monthlyRawRows = ref([]);
 const stockMoveDialog = ref({ visible: false, title: '', tx_type: '1-進貨', apply_date: todayStr, item_code: '', qty: 1, operator: '總務', remark: '' });
 const upsertDialog = ref({ visible: false, isEdit: false, item_code: '', category: 'A-文具', item_name: '', unit: '支', current_stock: 0, safety_stock: 5 });
 const batchImportDialog = ref({ visible: false, rawText: '' });
+
+const validApplyCount = computed(() => applyForm.value.items.filter(i => i.item_code && i.qty > 0).length);
+const lowStockCount = computed(() => meta.value.items.filter(i => i.current_stock <= i.safety_stock).length);
 
 const filteredItems = (cat) => {
   if (!cat) return meta.value.items;
@@ -799,3 +827,209 @@ onMounted(() => {
   refreshAll();
 });
 </script>
+
+<style scoped>
+.ga-page {
+  padding: 16px 20px;
+  height: calc(100vh - 52px);
+  box-sizing: border-box;
+  overflow-y: auto;
+  background-color: #0f172a;
+  color: #f8fafc;
+}
+
+.ga-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  background-color: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 10px;
+  padding: 12px 18px;
+  margin-bottom: 14px;
+}
+
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.header-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: #38bdf8;
+}
+
+.ga-main-card {
+  background-color: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.dark-notice-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background-color: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  font-size: 13px;
+  color: #e2e8f0;
+  line-height: 1.5;
+}
+
+.section-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 10px 0 10px;
+}
+
+.section-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #38bdf8;
+}
+
+.toolbar-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.field-label {
+  font-size: 13px;
+  color: #cbd5e1;
+  font-weight: 600;
+}
+
+.text-muted {
+  color: #64748b;
+}
+
+.submit-bar {
+  display: flex;
+  justify-content: flex-start;
+  padding-top: 4px;
+}
+
+/* ==================== 深度覆寫 Element Plus 為系統暗黑主色 ==================== */
+:deep(.el-tabs--border-card) {
+  background-color: #1e293b !important;
+  border: none !important;
+}
+
+:deep(.el-tabs--border-card > .el-tabs__header) {
+  background-color: #0f172a !important;
+  border-bottom: 1px solid #334155 !important;
+}
+
+:deep(.el-tabs--border-card > .el-tabs__header .el-tabs__item) {
+  color: #94a3b8 !important;
+  border-right: 1px solid #334155 !important;
+  font-weight: 600;
+  height: 42px;
+  line-height: 42px;
+}
+
+:deep(.el-tabs--border-card > .el-tabs__header .el-tabs__item:hover) {
+  color: #38bdf8 !important;
+}
+
+:deep(.el-tabs--border-card > .el-tabs__header .el-tabs__item.is-active) {
+  background-color: #1e293b !important;
+  color: #38bdf8 !important;
+  border-bottom-color: #1e293b !important;
+}
+
+:deep(.el-tabs--border-card > .el-tabs__content) {
+  background-color: #1e293b !important;
+  padding: 18px !important;
+  color: #f8fafc !important;
+}
+
+:deep(.el-form-item__label) {
+  color: #cbd5e1 !important;
+  font-weight: 600;
+  padding-bottom: 4px !important;
+}
+
+:deep(.el-input__wrapper),
+:deep(.el-textarea__inner),
+:deep(.el-select__wrapper) {
+  background-color: #0f172a !important;
+  box-shadow: 0 0 0 1px #334155 inset !important;
+  color: #f8fafc !important;
+}
+
+:deep(.el-input__inner),
+:deep(.el-select__selected-item),
+:deep(.el-select__placeholder) {
+  color: #f8fafc !important;
+}
+
+:deep(.el-select__placeholder.is-transparent) {
+  color: #64748b !important;
+}
+
+:deep(.el-input-number__decrease),
+:deep(.el-input-number__increase) {
+  background-color: #1e293b !important;
+  border-color: #334155 !important;
+  color: #38bdf8 !important;
+}
+
+:deep(.el-radio-button__inner) {
+  background-color: #0f172a !important;
+  border-color: #334155 !important;
+  color: #cbd5e1 !important;
+}
+
+:deep(.el-radio-button__original-radio:checked + .el-radio-button__inner) {
+  background-color: #0284c7 !important;
+  border-color: #0284c7 !important;
+  color: #ffffff !important;
+}
+
+:deep(.el-table) {
+  background-color: #0f172a !important;
+  color: #f8fafc !important;
+  --el-table-border-color: #334155;
+  --el-table-header-bg-color: #0f172a;
+  --el-table-row-hover-bg-color: #1e293b;
+}
+
+:deep(.el-table th.el-table__cell) {
+  background-color: #0f172a !important;
+  color: #38bdf8 !important;
+  font-weight: 700;
+  border-bottom: 1px solid #334155 !important;
+}
+
+:deep(.el-table td.el-table__cell) {
+  background-color: #162032 !important;
+  color: #f8fafc !important;
+  border-bottom: 1px solid #334155 !important;
+}
+
+:deep(.el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell) {
+  background-color: #111927 !important;
+}
+</style>
