@@ -39,8 +39,16 @@
           <button
             type="button"
             class="sub-tab-btn"
-            :class="{ active: activeTab === 'simulation' }"
-            @click="activeTab = 'simulation'"
+            :class="{ active: activeTab === 'ai_diagnosis' }"
+            @click="openAiDiagnosisTab"
+          >
+            🤖 AI 儲位健檢（大區/小區分析）
+          </button>
+          <button
+            type="button"
+            class="sub-tab-btn"
+            :class="{ active: activeTab === 'simulation' && simSubView === 'MODES' }"
+            @click="activeTab = 'simulation'; simSubView = 'MODES'"
           >
             🧠 三模式揀貨動線與找貨分析
           </button>
@@ -70,7 +78,6 @@
           >
             🛠️ 參數設定
           </button>
-           <!-- 在頂部主分頁列的「參數設定」按鈕後面加入： -->
           <button
             type="button"
             class="sub-tab-btn"
@@ -315,6 +322,186 @@
       </template>
     </div>
 
+    <!-- ==================== TAB AI: AI 儲位健檢（樓層容量＋大區/小區獨立分析） ==================== -->
+    <div v-if="activeTab === 'ai_diagnosis'" class="tab-content" v-loading="aiLoading" style="overflow-y: auto; padding-right: 4px;">
+      <div class="kpi-grid">
+        <div class="kpi-box highlight-kpi">
+          <div class="kpi-lbl">🤖 診斷引擎來源</div>
+          <div class="kpi-num text-blue" style="font-size: 16px;">{{ aiReport.engineUsed || '尚未分析' }}</div>
+          <div class="text-dim" style="font-size: 11px; margin-top: 3px;">更新時間：{{ aiReport.generatedAt || '-' }}</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-lbl">📦 實際存放總才數</div>
+          <div class="kpi-num text-yellow">{{ (aiReport.kpis?.totalUsedCf || 0).toLocaleString() }} 才</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-lbl">⚠️ 跨樓層錯位總才數</div>
+          <div class="kpi-num text-red">{{ (aiReport.kpis?.mislocatedCfTotal || 0).toLocaleString() }} 才</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-lbl">🚫 關閉中區域殘留</div>
+          <div class="kpi-num text-purple">{{ (aiReport.kpis?.closedZoneCount || 0).toLocaleString() }} 筆</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-lbl">🔥 爆品誤放純庫區</div>
+          <div class="kpi-num text-green">{{ (aiReport.kpis?.hotInStorageCount || 0).toLocaleString() }} 筆</div>
+        </div>
+      </div>
+
+      <!-- AI 診斷報告卡片 -->
+      <div class="panel-card" style="flex-shrink: 0;">
+        <div class="panel-head row-between">
+          <span>🧠 AI 倉儲容量瓶頸與動線優化診斷結論</span>
+          <el-button size="mini" type="primary" icon="el-icon-refresh" :loading="aiLoading" @click="fetchAiDiagnosis">
+            重新執行 AI 健檢
+          </el-button>
+        </div>
+        <div style="padding: 12px 16px; font-size: 13px; line-height: 1.75; color: #e2e8f0; white-space: pre-wrap; background: #0f172a;">
+          {{ aiReport.aiReportText || '點擊右上角「重新執行 AI 健檢」即可自動分析目前全庫儲位與大小區配置！' }}
+        </div>
+      </div>
+
+      <!-- 各樓層建立儲格/總才數 vs 實際存放 -->
+      <div class="panel-card" style="flex-shrink: 0; max-height: 270px;">
+        <div class="panel-head">🏢 各樓層建立總才數、儲格佔用率與實際存放總覽</div>
+        <div class="table-scroll">
+          <table class="dark-table">
+            <thead>
+              <tr>
+                <th>樓層</th>
+                <th>建立總儲格數</th>
+                <th>建立總才數</th>
+                <th>目前已用儲位</th>
+                <th>儲格佔用率</th>
+                <th>存放品項數 (SKU)</th>
+                <th>存放 PCS 數</th>
+                <th>實際存放總才數</th>
+                <th>才數使用率</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="fl in aiReport.floorSummary" :key="fl.floor">
+                <td class="font-bold text-blue">{{ fl.floor }}</td>
+                <td>{{ fl.planGrids ? fl.planGrids.toLocaleString() : '-' }}</td>
+                <td class="text-yellow font-bold">{{ fl.planCf ? fl.planCf.toLocaleString() + ' 才' : '-' }}</td>
+                <td>{{ fl.usedBins.toLocaleString() }}</td>
+                <td>
+                  <span v-if="fl.planGrids > 0" :class="fl.gridUsagePct >= 90 ? 'text-red font-bold' : 'text-green font-bold'">
+                    {{ fl.gridUsagePct }}%
+                  </span>
+                  <span v-else class="text-dim">-</span>
+                </td>
+                <td class="font-bold">{{ fl.skuCount.toLocaleString() }}</td>
+                <td>{{ fl.pcs.toLocaleString() }}</td>
+                <td class="text-green font-bold">{{ fl.usedCf.toLocaleString() }} 才</td>
+                <td>{{ fl.planCf > 0 ? fl.cfUsagePct + '%' : '-' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 大區與小區完全獨立雙分頁分析 -->
+      <div class="panel-card" style="min-height: 340px; flex-shrink: 0;">
+        <div class="panel-head row-between">
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <span>🗂️ 類別定義獨立結構分析：</span>
+            <div class="sub-tabs">
+              <button
+                type="button"
+                class="sub-tab-btn"
+                :class="{ active: aiZoneView === 'BIG' }"
+                @click="aiZoneView = 'BIG'"
+              >
+                📦 大區分析 ({{ (aiReport.bigZoneAnalysis || []).length }} 大區)
+              </button>
+              <button
+                type="button"
+                class="sub-tab-btn"
+                :class="{ active: aiZoneView === 'SMALL' }"
+                @click="aiZoneView = 'SMALL'"
+              >
+                🔎 小區分析 ({{ (aiReport.smallZoneAnalysis || []).length }} 小區)
+              </button>
+            </div>
+          </div>
+          <el-input
+            v-model="aiZoneKeyword"
+            size="mini"
+            placeholder="搜尋大區編/大區名/區編/區名/樓層..."
+            style="width: 230px;"
+            clearable
+          />
+        </div>
+
+        <!-- 大區獨立分析表 -->
+        <div v-if="aiZoneView === 'BIG'" class="table-scroll">
+          <table class="dark-table">
+            <thead>
+              <tr>
+                <th>大區編</th>
+                <th>大區名</th>
+                <th>類別定義設定樓層</th>
+                <th>實際主力存放樓層</th>
+                <th>品項數 (SKU)</th>
+                <th>存放 PCS 數</th>
+                <th>存放總才數</th>
+                <th>跨樓層錯位才數</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="bz in filteredBigZones" :key="bz.catCode">
+                <td class="font-bold text-blue">{{ bz.catCode }}</td>
+                <td class="font-bold">{{ bz.catName }}</td>
+                <td>{{ bz.definedFloors }}</td>
+                <td class="text-yellow font-bold">{{ bz.mainActualFloor }}</td>
+                <td>{{ bz.skuCount.toLocaleString() }}</td>
+                <td>{{ bz.pcs.toLocaleString() }}</td>
+                <td class="text-green font-bold">{{ bz.totalCf.toLocaleString() }} 才</td>
+                <td :class="bz.mismatchedCf > 0 ? 'text-red font-bold' : 'text-dim'">
+                  {{ bz.mismatchedCf > 0 ? bz.mismatchedCf.toLocaleString() + ' 才' : '0' }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- 小區獨立分析表 -->
+        <div v-else class="table-scroll">
+          <table class="dark-table">
+            <thead>
+              <tr>
+                <th>區編 (小區)</th>
+                <th>區名</th>
+                <th>所屬大區</th>
+                <th>類別定義設定樓層</th>
+                <th>實際主力樓層</th>
+                <th>品項數 (SKU)</th>
+                <th>存放 PCS 數</th>
+                <th>存放總才數</th>
+                <th>跨樓層錯位才數</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="sz in filteredSmallZones" :key="sz.zoneId">
+                <td class="font-bold text-blue">{{ sz.zoneId }}</td>
+                <td class="text-left font-bold">{{ sz.zoneName }}</td>
+                <td>{{ sz.catCode }}-{{ sz.catName }}</td>
+                <td>{{ sz.definedFloors }}</td>
+                <td class="text-yellow font-bold">{{ sz.mainActualFloor }}</td>
+                <td>{{ sz.skuCount.toLocaleString() }}</td>
+                <td>{{ sz.pcs.toLocaleString() }}</td>
+                <td class="text-green font-bold">{{ sz.totalCf.toLocaleString() }} 才</td>
+                <td :class="sz.mismatchedCf > 0 ? 'text-red font-bold' : 'text-dim'">
+                  {{ sz.mismatchedCf > 0 ? sz.mismatchedCf.toLocaleString() + ' 才' : '0' }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    
     <!-- ==================== TAB 2: 三模式揀貨動線與找貨效益模擬分析 ==================== -->
     <StorageSimulationTab
       v-if="activeTab === 'simulation'"
@@ -1691,6 +1878,26 @@ export default {
         allowed_volumes: [],
         applyTiers: false,
         allowed_sales_tiers: []
+      },
+
+      // ✅ 新增：AI 儲位健檢報告狀態
+      aiLoading: false,
+      aiZoneView: 'BIG',
+      aiZoneKeyword: '',
+      aiReport: {
+        hasData: false,
+        engineUsed: '',
+        generatedAt: '',
+        kpis: {
+          totalUsedCf: 0,
+          mislocatedCfTotal: 0,
+          closedZoneCount: 0,
+          hotInStorageCount: 0
+        },
+        floorSummary: [],
+        bigZoneAnalysis: [],
+        smallZoneAnalysis: [],
+        aiReportText: ''
       }
     }
   },
@@ -2103,6 +2310,32 @@ export default {
         accuracyPct: st.total > 0 ? Number(((st.passed / st.total) * 100).toFixed(1)) : 100,
         topCatsText: topCats
       }
+    },
+
+    // ✅ 新增：AI 健檢「大區獨立分析」搜尋過濾
+    filteredBigZones() {
+      const kw = (this.aiZoneKeyword || '').trim().toLowerCase()
+      return (this.aiReport.bigZoneAnalysis || []).filter(b =>
+        !kw ||
+        String(b.catCode || '').toLowerCase().includes(kw) ||
+        String(b.catName || '').toLowerCase().includes(kw) ||
+        String(b.definedFloors || '').toLowerCase().includes(kw) ||
+        String(b.mainActualFloor || '').toLowerCase().includes(kw)
+      )
+    },
+
+    // ✅ 新增：AI 健檢「小區獨立分析」搜尋過濾
+    filteredSmallZones() {
+      const kw = (this.aiZoneKeyword || '').trim().toLowerCase()
+      return (this.aiReport.smallZoneAnalysis || []).filter(s =>
+        !kw ||
+        String(s.zoneId || '').toLowerCase().includes(kw) ||
+        String(s.zoneName || '').toLowerCase().includes(kw) ||
+        String(s.catCode || '').toLowerCase().includes(kw) ||
+        String(s.catName || '').toLowerCase().includes(kw) ||
+        String(s.definedFloors || '').toLowerCase().includes(kw) ||
+        String(s.mainActualFloor || '').toLowerCase().includes(kw)
+      )
     }
   },
   mounted() {
@@ -2720,10 +2953,50 @@ export default {
         if (this.activeTab === 'simulation' && this.$refs.simTab) {
           await this.$refs.simTab.fetchSimulation()
         }
+        if (this.activeTab === 'ai_diagnosis') {
+          await this.fetchAiDiagnosis()
+        }
       } catch (e) {
         ElMessage.error('載入儲位準確率資料失敗：' + e.message)
       } finally {
         this.loading = false
+      }
+    },
+
+    // ✅ 新增：切換至 AI 儲位健檢分頁並自動載入報告
+    openAiDiagnosisTab() {
+      this.activeTab = 'ai_diagnosis'
+      if (!this.aiReport.hasData) {
+        this.fetchAiDiagnosis()
+      }
+    },
+
+    // ✅ 新增：呼叫後端 AI 儲位健檢 API（各樓層總才數 + 大區/小區獨立分析 + Gemini/地端雙引擎診斷）
+    async fetchAiDiagnosis() {
+      this.aiLoading = true
+      try {
+        const res = await axios.get('/api/storage-accuracy/ai-diagnosis')
+        if (res.data?.success) {
+          this.aiReport = {
+            hasData: Boolean(res.data.hasData),
+            engineUsed: res.data.engineUsed || '地端智慧診斷引擎',
+            generatedAt: res.data.generatedAt || new Date().toLocaleString('zh-TW', { hour12: false }),
+            kpis: res.data.kpis || {
+              totalUsedCf: 0,
+              mislocatedCfTotal: 0,
+              closedZoneCount: 0,
+              hotInStorageCount: 0
+            },
+            floorSummary: res.data.floorSummary || [],
+            bigZoneAnalysis: res.data.bigZoneAnalysis || [],
+            smallZoneAnalysis: res.data.smallZoneAnalysis || [],
+            aiReportText: res.data.aiReportText || res.data.message || ''
+          }
+        }
+      } catch (e) {
+        ElMessage.error('載入 AI 儲位健檢報告失敗：' + (e.response?.data?.message || e.message))
+      } finally {
+        this.aiLoading = false
       }
     },
 
