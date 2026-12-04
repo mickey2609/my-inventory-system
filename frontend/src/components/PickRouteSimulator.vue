@@ -102,7 +102,7 @@
         <!-- 各筆訂單分流與耗時摘要 -->
         <div v-if="orderResult" class="order-result-card">
           <div class="or-total-head">
-            共 <strong>{{ orderResult.orderSummary.orderCount }} 筆訂單</strong>
+            共 <strong>{{ orderResult.orderSummary.orderCount }} 筆揀貨單</strong>
             ｜總步行 <strong class="text-blue">{{ orderResult.orderSummary.totalDistanceM }} m</strong>
             ｜總耗時 <strong class="text-green">{{ formatSec(orderResult.orderSummary.totalDurationSec) }}</strong>
           </div>
@@ -209,7 +209,7 @@
 
             <text
               :x="connectedFloorPlan.widthM / 2"
-              y="connectedFloorPlan.depthM + 4.2"
+              :y="connectedFloorPlan.depthM + 4.2"
               fill="#64748b"
               font-size="2.4"
               font-weight="bold"
@@ -288,19 +288,6 @@
                 stroke="#38bdf8"
                 stroke-width="0.3"
                 stroke-dasharray="1.5,1"
-              />
-            </g>
-
-            <!-- 7A AGV 3條橫向撿貨動線 ＋ 重型架 4 條橫向穿越走道指示線 -->
-            <g v-for="(ca, idx) in connectedFloorPlan.crossAisles" :key="'ca' + idx">
-              <line
-                :x1="ca.x1"
-                :y1="ca.y"
-                :x2="ca.x2"
-                :y2="ca.y"
-                stroke="rgba(248, 113, 113, 0.32)"
-                stroke-width="0.55"
-                stroke-dasharray="1.8,1.2"
               />
             </g>
 
@@ -429,7 +416,7 @@
               </text>
             </g>
           </svg>
-          <div class="canvas-tip-overlay">💡 滾輪無段放大、按住左鍵拖曳平移 ｜ 路線嚴格沿走道與紅線穿越道直角行進</div>
+          <div class="canvas-tip-overlay">💡 滾輪無段放大、按住左鍵拖曳平移 ｜ 路線嚴格沿走道與單向動線直角行進</div>
         </div>
       </div>
     </div>
@@ -561,7 +548,7 @@ import { FLOOR_4F } from '../utils/floors/floor4F.js'
 import { FLOOR_6F } from '../utils/floors/floor6F.js'
 import { FLOOR_7F } from '../utils/floors/floor7F.js'
 import { FLOOR_8F } from '../utils/floors/floor8F.js'
-import { SHELL_2F_EAST, SHELL_2F_WEST, SHELL_3F_BC, SHELL_6F, SHELL_7F, SHELL_8F } from '../utils/architecturalShells.js'
+import { SHELL_2F_EAST, SHELL_2F_WEST, SHELL_6F, SHELL_7F, SHELL_8F } from '../utils/architecturalShells.js'
 
 export default {
   name: 'PickRouteSimulator',
@@ -749,18 +736,7 @@ export default {
           }
         ]
 
-        // 7A AGV 3條橫向撿貨動線 (y=65, 81.5, 98) ＋ 重型架 4 條橫向穿越走道
-        const crossAisles = [
-          { x1: 24, x2: 58, y: 65 },
-          { x1: 24, x2: 58, y: 81.5 },
-          { x1: 24, x2: 58, y: 98 },
-          { x1: 12, x2: 236, y: 35 },
-          { x1: 60, x2: 236, y: 73 },
-          { x1: 6, x2: 236, y: 102 },
-          { x1: 12, x2: 228, y: 128 }
-        ]
-
-        return { widthM: 240, depthM: 132, sections, rooms, racks, columns, dividers, overlays, crossAisles }
+        return { widthM: 240, depthM: 132, sections, rooms, racks, columns, dividers, overlays, crossAisles: [] }
       }
 
       if (fl === '6F') {
@@ -830,7 +806,6 @@ export default {
           dividers.push({ x1: zk.ox, y1: 24, x2: zk.ox + 60, y2: 24 })
         })
 
-        // 1. A 區西北側「跨庫調撥區」
         rooms.push({
           x: 34, y: 11, w: 20, h: 7,
           label: '跨庫調撥區',
@@ -840,7 +815,6 @@ export default {
           fontSize: 2.0
         })
 
-        // 2. A 區中央大片「AGV貨架F 機器人行駛區」(x = 12 ~ 58, y = 27 ~ 109)
         rooms.push({
           x: 12, y: 27, w: 46, h: 82,
           label: '🤖 3A AGV貨架F 機器人行駛區',
@@ -856,7 +830,6 @@ export default {
         rooms.push({ x: 42, y: 68, w: 3.2, h: 3.2, label: 'AGV', fill: '#10b981', stroke: '#ffffff', textColor: '#020617', fontSize: 1.0 })
         rooms.push({ x: 28, y: 92, w: 3.2, h: 3.2, label: 'AGV', fill: '#10b981', stroke: '#ffffff', textColor: '#020617', fontSize: 1.0 })
 
-        // 3. A 區西南側 5 組緩衝工位 (y = 113 ~ 120)
         for (let b = 0; b < 5; b++) {
           rooms.push({
             x: 18 + b * 8.4, y: 113, w: 7.6, h: 7,
@@ -868,7 +841,6 @@ export default {
           })
         }
 
-        // 4. B/C 區左右兩座大型自動化立體倉 (AS/RS 雙庫體，緊夾中央重型架兩側)
         rooms.push({
           x: 70, y: 36, w: 34, h: 80,
           label: '自動化立體倉 (AS/RS 左庫)',
@@ -892,7 +864,6 @@ export default {
           dividers.push({ x1: rx, y1: 37, x2: rx, y2: 115 })
         }
 
-        // 5. 完整 3F 自動化輸送帶迴路
         rooms.push({
           x: 64, y: 27.5, w: 152, h: 2.8,
           label: '═══ 東側自動化主輸送幹線 ═══',
@@ -928,7 +899,6 @@ export default {
           fontSize: 1.6
         })
 
-        // 6. D 區東側 6 組自動化工作站／分揀線 + 接駁支線
         for (let st = 0; st < 6; st++) {
           const wy = 36 + st * 9.0
           rooms.push({
@@ -955,7 +925,6 @@ export default {
           })
         }
 
-        // 7. D 區東南角循環分揀環線
         rooms.push({
           x: 186.5, y: 93, w: 36, h: 28,
           label: '自動化循環分揀環線',
@@ -965,7 +934,6 @@ export default {
           fontSize: 2.0
         })
 
-        // 8. 3F 正中央作業區與重型層架 80E01~08
         rooms.push({
           x: 108, y: 36, w: 24, h: 12,
           label: '出貨區 (12m)',
@@ -1097,15 +1065,15 @@ export default {
     floorFullSegments() {
       if (!this.orderResult || !this.orderResult.steps) return []
       return this.orderResult.steps
-        .filter(st => st.floor === this.activeFloor && st.type !== 'ELEVATOR')
-        .map(st => this.getSafeWaypoints(st))
-        .filter(pts => pts.length >= 2)
-        .map(pts => pts.map(w => `${w.x},${w.y}`).join(' '))
+        .filter(st => st.floor === this.activeFloor && st.type !== 'ELEVATOR' && Array.isArray(st.waypoints) && st.waypoints.length >= 2)
+        .map(st => st.waypoints.map(w => `${w.x},${w.y}`).join(' '))
     },
     walkerPos() {
       const st = this.currentStepObj
       if (!st) return null
-      const pts = this.getSafeWaypoints(st)
+      const pts = Array.isArray(st.waypoints) && st.waypoints.length >= 2
+        ? st.waypoints
+        : [st.from, st.to]
 
       const segs = []
       let totalLen = 0
@@ -1153,11 +1121,10 @@ export default {
         const color = this.orderColors[(st.orderIndex || 0) % this.orderColors.length]
 
         if (i < this.currentStepIdx) {
-          const pts = this.getSafeWaypoints(st)
-          if (pts.length >= 2) {
+          if (Array.isArray(st.waypoints) && st.waypoints.length >= 2) {
             resSegs.push({
               color,
-              points: pts.map(w => `${w.x},${w.y}`).join(' ')
+              points: st.waypoints.map(w => `${w.x},${w.y}`).join(' ')
             })
           }
         } else if (this.walkerPos && this.walkerPos.partialPoints.length >= 2) {
@@ -1177,38 +1144,6 @@ export default {
     this.stopTimer()
   },
   methods: {
-    // 修正 7A AGV 區橫向路線：確保任何橫向穿越 x < 56 的線段都沿著紅虛線走道 (y = 65, 81.5, 98) 行進
-    getSafeWaypoints(st) {
-      const rawPts = Array.isArray(st?.waypoints) && st.waypoints.length >= 2
-        ? st.waypoints
-        : (st?.from && st?.to ? [st.from, st.to] : [])
-      if (st?.floor !== '7F' || rawPts.length < 2) return rawPts
-
-      const agvCrossYs = [65, 81.5, 98]
-      const snapToRedAisle = (yVal) => agvCrossYs.reduce((best, cur) =>
-        Math.abs(cur - yVal) < Math.abs(best - yVal) ? cur : best, agvCrossYs[0])
-
-      const fixed = [{ x: rawPts[0].x, y: rawPts[0].y }]
-      for (let i = 1; i < rawPts.length; i++) {
-        const prev = fixed[fixed.length - 1]
-        const curr = { x: rawPts[i].x, y: rawPts[i].y }
-        const isHorizontal = Math.abs(prev.y - curr.y) < 0.5 && Math.abs(prev.x - curr.x) > 0.5
-        const crossesAgvRack = isHorizontal && Math.min(prev.x, curr.x) < 56 && prev.y > 46 && prev.y < 110
-        const onValidAisle = agvCrossYs.some(ay => Math.abs(prev.y - ay) < 0.8)
-
-        if (crossesAgvRack && !onValidAisle) {
-          const safeY = snapToRedAisle(curr.y)
-          fixed.push({ x: prev.x, y: safeY })
-          fixed.push({ x: curr.x, y: safeY })
-          if (Math.abs(curr.y - safeY) > 0.1) {
-            fixed.push({ x: curr.x, y: curr.y })
-          }
-        } else {
-          fixed.push(curr)
-        }
-      }
-      return fixed
-    },
     buildHorizontalEastUpPlan(zoneList, shellMap, rackMap, totalW, totalH) {
       const sections = []
       const rooms = []

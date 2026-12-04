@@ -401,11 +401,11 @@
         </div>
       </div>
 
-      <!-- 大區與小區完全獨立雙分頁分析 -->
-      <div class="panel-card" style="min-height: 340px; flex-shrink: 0;">
+      <!-- 大區×材積 與 小區×材積 完全獨立雙分頁分析 -->
+      <div class="panel-card" style="min-height: 360px; flex-shrink: 0;">
         <div class="panel-head row-between">
-          <div style="display: flex; align-items: center; gap: 10px;">
-            <span>🗂️ 類別定義獨立結構分析：</span>
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <span>🗂️ 類別定義複合條件分析：</span>
             <div class="sub-tabs">
               <button
                 type="button"
@@ -413,7 +413,7 @@
                 :class="{ active: aiZoneView === 'BIG' }"
                 @click="aiZoneView = 'BIG'"
               >
-                📦 大區分析 ({{ (aiReport.bigZoneAnalysis || []).length }} 大區)
+                📦 大區 × 材積 ({{ filteredBigZones.length }} 組)
               </button>
               <button
                 type="button"
@@ -421,28 +421,41 @@
                 :class="{ active: aiZoneView === 'SMALL' }"
                 @click="aiZoneView = 'SMALL'"
               >
-                🔎 小區分析 ({{ (aiReport.smallZoneAnalysis || []).length }} 小區)
+                🔎 小區 × 材積 ({{ filteredSmallZones.length }} 組)
               </button>
             </div>
           </div>
-          <el-input
-            v-model="aiZoneKeyword"
-            size="mini"
-            placeholder="搜尋大區編/大區名/區編/區名/樓層..."
-            style="width: 230px;"
-            clearable
-          />
+
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <el-select v-model="aiVolFilter" size="mini" style="width: 115px;">
+              <el-option label="全部材積" value="ALL" />
+              <el-option label="小材積" value="小材積" />
+              <el-option label="大材積" value="大材積" />
+              <el-option label="超大材" value="超大材" />
+            </el-select>
+            <el-checkbox v-model="aiOnlyHasStock" size="mini" border>
+              僅顯示有庫存
+            </el-checkbox>
+            <el-input
+              v-model="aiZoneKeyword"
+              size="mini"
+              placeholder="搜尋大區編/大區名/區編/區名/樓層..."
+              style="width: 215px;"
+              clearable
+            />
+          </div>
         </div>
 
-        <!-- 大區獨立分析表 -->
+        <!-- 大區 × 材積 獨立分析表 -->
         <div v-if="aiZoneView === 'BIG'" class="table-scroll">
           <table class="dark-table">
             <thead>
               <tr>
                 <th>大區編</th>
                 <th>大區名</th>
+                <th>材積判斷</th>
                 <th>類別定義設定樓層</th>
-                <th>實際主力存放樓層</th>
+                <th>實際主力樓層</th>
                 <th>品項數 (SKU)</th>
                 <th>存放 PCS 數</th>
                 <th>存放總才數</th>
@@ -450,9 +463,10 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="bz in filteredBigZones" :key="bz.catCode">
+              <tr v-for="bz in filteredBigZones" :key="bz.key">
                 <td class="font-bold text-blue">{{ bz.catCode }}</td>
                 <td class="font-bold">{{ bz.catName }}</td>
+                <td><span class="vol-pill">{{ bz.volType }}</span></td>
                 <td>{{ bz.definedFloors }}</td>
                 <td class="text-yellow font-bold">{{ bz.mainActualFloor }}</td>
                 <td>{{ bz.skuCount.toLocaleString() }}</td>
@@ -466,7 +480,7 @@
           </table>
         </div>
 
-        <!-- 小區獨立分析表 -->
+        <!-- 小區 × 材積 獨立分析表 -->
         <div v-else class="table-scroll">
           <table class="dark-table">
             <thead>
@@ -474,6 +488,7 @@
                 <th>區編 (小區)</th>
                 <th>區名</th>
                 <th>所屬大區</th>
+                <th>材積判斷</th>
                 <th>類別定義設定樓層</th>
                 <th>實際主力樓層</th>
                 <th>品項數 (SKU)</th>
@@ -483,10 +498,11 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="sz in filteredSmallZones" :key="sz.zoneId">
+              <tr v-for="sz in filteredSmallZones" :key="sz.key">
                 <td class="font-bold text-blue">{{ sz.zoneId }}</td>
                 <td class="text-left font-bold">{{ sz.zoneName }}</td>
                 <td>{{ sz.catCode }}-{{ sz.catName }}</td>
+                <td><span class="vol-pill">{{ sz.volType }}</span></td>
                 <td>{{ sz.definedFloors }}</td>
                 <td class="text-yellow font-bold">{{ sz.mainActualFloor }}</td>
                 <td>{{ sz.skuCount.toLocaleString() }}</td>
@@ -1883,6 +1899,8 @@ export default {
       // ✅ 新增：AI 儲位健檢報告狀態
       aiLoading: false,
       aiZoneView: 'BIG',
+      aiVolFilter: 'ALL',
+      aiOnlyHasStock: true,
       aiZoneKeyword: '',
       aiReport: {
         hasData: false,
@@ -2315,27 +2333,31 @@ export default {
     // ✅ 新增：AI 健檢「大區獨立分析」搜尋過濾
     filteredBigZones() {
       const kw = (this.aiZoneKeyword || '').trim().toLowerCase()
-      return (this.aiReport.bigZoneAnalysis || []).filter(b =>
-        !kw ||
-        String(b.catCode || '').toLowerCase().includes(kw) ||
-        String(b.catName || '').toLowerCase().includes(kw) ||
-        String(b.definedFloors || '').toLowerCase().includes(kw) ||
-        String(b.mainActualFloor || '').toLowerCase().includes(kw)
-      )
+      return (this.aiReport.bigZoneAnalysis || []).filter(b => {
+        if (this.aiVolFilter !== 'ALL' && b.volType !== this.aiVolFilter) return false
+        if (this.aiOnlyHasStock && Number(b.pcs || 0) === 0) return false
+        return !kw ||
+          String(b.catCode || '').toLowerCase().includes(kw) ||
+          String(b.catName || '').toLowerCase().includes(kw) ||
+          String(b.volType || '').toLowerCase().includes(kw) ||
+          String(b.definedFloors || '').toLowerCase().includes(kw) ||
+          String(b.mainActualFloor || '').toLowerCase().includes(kw)
+      })
     },
-
-    // ✅ 新增：AI 健檢「小區獨立分析」搜尋過濾
     filteredSmallZones() {
       const kw = (this.aiZoneKeyword || '').trim().toLowerCase()
-      return (this.aiReport.smallZoneAnalysis || []).filter(s =>
-        !kw ||
-        String(s.zoneId || '').toLowerCase().includes(kw) ||
-        String(s.zoneName || '').toLowerCase().includes(kw) ||
-        String(s.catCode || '').toLowerCase().includes(kw) ||
-        String(s.catName || '').toLowerCase().includes(kw) ||
-        String(s.definedFloors || '').toLowerCase().includes(kw) ||
-        String(s.mainActualFloor || '').toLowerCase().includes(kw)
-      )
+      return (this.aiReport.smallZoneAnalysis || []).filter(s => {
+        if (this.aiVolFilter !== 'ALL' && s.volType !== this.aiVolFilter) return false
+        if (this.aiOnlyHasStock && Number(s.pcs || 0) === 0) return false
+        return !kw ||
+          String(s.zoneId || '').toLowerCase().includes(kw) ||
+          String(s.zoneName || '').toLowerCase().includes(kw) ||
+          String(s.catCode || '').toLowerCase().includes(kw) ||
+          String(s.catName || '').toLowerCase().includes(kw) ||
+          String(s.volType || '').toLowerCase().includes(kw) ||
+          String(s.definedFloors || '').toLowerCase().includes(kw) ||
+          String(s.mainActualFloor || '').toLowerCase().includes(kw)
+      })
     }
   },
   mounted() {

@@ -2921,7 +2921,7 @@ module.exports = function(db) {
     });
   });
 
-  // ==================== 11. 儲位準確率內建 AI 智慧診斷分析模組（大區/小區獨立分析＋容量健康度＋Gemini 雙引擎） ====================
+  // ==================== 11. 儲位準確率內建 AI 智慧診斷分析模組（大區×材積 / 小區×材積 複合條件獨立分析） ====================
   router.get('/ai-diagnosis', (req, res) => {
     ensureTables(() => {
       getModeSettings((settings) => {
@@ -2948,23 +2948,38 @@ module.exports = function(db) {
                   return res.json({ success: true, hasData: false, message: '尚無 80 庫庫存資料，請先匯入庫存！' });
                 }
 
-                // 1. 類別定義對照表索引（小區 區編+材積 -> 設定樓層）
+                const VOL_ORDER = ['小材積', '大材積', '超大材'];
+                const normalizeVol = (v) => {
+                  const s = String(v || '').trim();
+                  if (s.includes('超大')) return '超大材';
+                  if (s.includes('大')) return '大材積';
+                  return '小材積';
+                };
+
+                // 1. 類別定義對照表索引：(小區編|材積) -> 設定樓層、(大區編|材積) -> 設定樓層集合
                 const defFloorByZoneVol = new Map();
-                const defFloorsByZone = new Map();
-                const defFloorsByCat = new Map();
+                const defFloorsByCatVol = new Map();
+                const catNameByCode = new Map();
+                const zoneMetaById = new Map();
+
                 (catDefs || []).forEach(d => {
                   const zId = String(d.zone_id || '').trim();
-                  const vol = String(d.vol || '').trim();
+                  const zName = String(d.zone_name || '').trim();
+                  const vol = normalizeVol(d.vol);
                   const fl = String(d.floor || '').trim();
-                  const cCode = zId.slice(0, 2);
-                  if (zId && vol && fl) defFloorByZoneVol.set(`${zId}|${vol}`, fl);
-                  if (zId && fl) {
-                    if (!defFloorsByZone.has(zId)) defFloorsByZone.set(zId, new Set());
-                    defFloorsByZone.get(zId).add(fl);
+                  const cCode = String(d.cat_code || zId.slice(0, 2)).trim();
+                  const cName = String(d.cat_name || '').trim();
+
+                  if (cCode && cName && !catNameByCode.has(cCode)) catNameByCode.set(cCode, cName);
+                  if (zId && !zoneMetaById.has(zId)) zoneMetaById.set(zId, { zoneName: zName, catCode: cCode, catName: cName });
+
+                  if (zId && vol && fl) {
+                    defFloorByZoneVol.set(`${zId}|${vol}`, fl);
                   }
-                  if (cCode && fl) {
-                    if (!defFloorsByCat.has(cCode)) defFloorsByCat.set(cCode, new Set());
-                    defFloorsByCat.get(cCode).add(fl);
+                  if (cCode && vol && fl) {
+                    const ck = `${cCode}|${vol}`;
+                    if (!defFloorsByCatVol.has(ck)) defFloorsByCatVol.set(ck, new Set());
+                    defFloorsByCatVol.get(ck).add(fl);
                   }
                 });
 
@@ -2978,12 +2993,61 @@ module.exports = function(db) {
                   floorCapMap[fl].planCf += Number(m.cubic_feet || 0);
                 });
 
-                // 3. 大區（20大區）與小區（區編）獨立統計
-                const bigZoneMap = {};
-                const smallZoneMap = {};
+                // 3. 大區×材積（複合鍵） 與 小區×材積（複合鍵） 獨立統計
+                const bigZoneVolMap = {};
+                const smallZoneVolMap = {};
                 let closedZoneCount = 0;
                 let hotInStorageCount = 0;
                 let mislocatedCfTotal = 0;
+
+                // 預先建立類別定義中的所有 (大區×材積) 與 (小區×材積) 骨架，確保 0 庫存定義組合也能呈現
+                (catDefs || []).forEach(d => {
+                  const zId = String(d.zone_id || '').trim();
+                  const zName = String(d.zone_name || '').trim();
+                  const vol = normalizeVol(d.vol);
+                  const fl = String(d.floor || '').trim();
+                  const cCode = String(d.cat_code || zId.slice(0, 2)).trim();
+                  const cName = String(d.cat_name || catNameByCode.get(cCode) || '').trim();
+
+                  if (cCode) {
+                    const bKey = `${cCode}|${vol}`;
+                    if (!bigZoneVolMap[bKey]) {
+                      bigZoneVolMap[bKey] = {
+                        key: bKey,
+                        catCode: cCode,
+                        catName: cName || cCode,
+                        volType: vol,
+                        definedFloorsSet: new Set(),
+                        skuSet: new Set(),
+                        pcs: 0,
+                        totalCf: 0,
+                        mismatchedCf: 0,
+                        actualFloors: {}
+                      };
+                    }
+                    if (fl) bigZoneVolMap[bKey].definedFloorsSet.add(fl);
+                  }
+
+                  if (zId) {
+                    const sKey = `${zId}|${vol}`;
+                    if (!smallZoneVolMap[sKey]) {
+                      smallZoneVolMap[sKey] = {
+                        key: sKey,
+                        zoneId: zId,
+                        zoneName: zName || zId,
+                        catCode: cCode,
+                        catName: cName || cCode,
+                        volType: vol,
+                        definedFloor: fl || '-',
+                        skuSet: new Set(),
+                        pcs: 0,
+                        totalCf: 0,
+                        mismatchedCf: 0,
+                        actualFloors: {}
+                      };
+                    }
+                  }
+                });
 
                 records.forEach(rec => {
                   const fl = String(rec.floor || '未知').trim();
@@ -2991,11 +3055,11 @@ module.exports = function(db) {
                   const sku = String(rec.sku_id || '').trim();
                   const qty = Number(rec.qty || 0);
                   const cf = Number(rec.total_cubic_feet || 0);
-                  const volType = String(rec.volume_type || '小材積').trim();
-                  const cCode = String(rec.cat_code || '').trim() || String(rec.zone_id || '').slice(0, 2) || '未分類';
-                  const cName = String(rec.cat_name || '未分類').trim();
+                  const vol = normalizeVol(rec.volume_type || rec.vol_type);
                   const zId = String(rec.zone_id || '').trim() || '未編碼';
-                  const zName = String(rec.zone_name || '未命名小區').trim();
+                  const zName = String(rec.zone_name || zoneMetaById.get(zId)?.zoneName || '未命名小區').trim();
+                  const cCode = String(rec.cat_code || '').trim() || zId.slice(0, 2) || '未分類';
+                  const cName = String(rec.cat_name || catNameByCode.get(cCode) || '未分類').trim();
                   const salesTier = classifySalesTier(rec.monthly_sales, settings);
                   const matchedRule = matchRuleForRecord(rec, rules);
                   const role = matchedRule ? matchedRule.zone_role : 'PICK';
@@ -3010,17 +3074,29 @@ module.exports = function(db) {
                   floorCapMap[fl].pcs += qty;
                   floorCapMap[fl].usedCf += cf;
 
-                  // 判斷是否跨樓層錯位（對照類別定義）
-                  const expectedFloor = defFloorByZoneVol.get(`${zId}|${volType}`) || '';
-                  const isFloorMismatch = Boolean(expectedFloor && expectedFloor !== '自動化' && expectedFloor !== '超商' && fl !== expectedFloor);
+                  // 判斷 (小區 + 材積) 或 (大區 + 材積) 是否跨樓層錯位
+                  const expectedSmallFloor = defFloorByZoneVol.get(`${zId}|${vol}`) || '';
+                  const expectedBigSet = defFloorsByCatVol.get(`${cCode}|${vol}`) || null;
+                  let isFloorMismatch = false;
+                  if (expectedSmallFloor && expectedSmallFloor !== '自動化' && expectedSmallFloor !== '超商') {
+                    isFloorMismatch = fl !== expectedSmallFloor;
+                  } else if (expectedBigSet && expectedBigSet.size > 0) {
+                    const validFloors = Array.from(expectedBigSet).filter(x => x !== '自動化' && x !== '超商');
+                    if (validFloors.length > 0 && !validFloors.includes(fl)) {
+                      isFloorMismatch = true;
+                    }
+                  }
                   if (isFloorMismatch) mislocatedCfTotal += cf;
 
-                  // 大區聚合
-                  if (!bigZoneMap[cCode]) {
-                    bigZoneMap[cCode] = {
+                  // 大區 × 材積 聚合
+                  const bKey = `${cCode}|${vol}`;
+                  if (!bigZoneVolMap[bKey]) {
+                    bigZoneVolMap[bKey] = {
+                      key: bKey,
                       catCode: cCode,
                       catName: cName,
-                      definedFloors: defFloorsByCat.has(cCode) ? Array.from(defFloorsByCat.get(cCode)).join('、') : '-',
+                      volType: vol,
+                      definedFloorsSet: new Set(),
                       skuSet: new Set(),
                       pcs: 0,
                       totalCf: 0,
@@ -3028,21 +3104,24 @@ module.exports = function(db) {
                       actualFloors: {}
                     };
                   }
-                  const bz = bigZoneMap[cCode];
+                  const bz = bigZoneVolMap[bKey];
                   if (sku) bz.skuSet.add(sku);
                   bz.pcs += qty;
                   bz.totalCf += cf;
                   if (isFloorMismatch) bz.mismatchedCf += cf;
                   bz.actualFloors[fl] = (bz.actualFloors[fl] || 0) + cf;
 
-                  // 小區聚合
-                  if (!smallZoneMap[zId]) {
-                    smallZoneMap[zId] = {
+                  // 小區 × 材積 聚合
+                  const sKey = `${zId}|${vol}`;
+                  if (!smallZoneVolMap[sKey]) {
+                    smallZoneVolMap[sKey] = {
+                      key: sKey,
                       zoneId: zId,
                       zoneName: zName,
                       catCode: cCode,
                       catName: cName,
-                      definedFloors: defFloorsByZone.has(zId) ? Array.from(defFloorsByZone.get(zId)).join('、') : '-',
+                      volType: vol,
+                      definedFloor: expectedSmallFloor || '-',
                       skuSet: new Set(),
                       pcs: 0,
                       totalCf: 0,
@@ -3050,7 +3129,7 @@ module.exports = function(db) {
                       actualFloors: {}
                     };
                   }
-                  const sz = smallZoneMap[zId];
+                  const sz = smallZoneVolMap[sKey];
                   if (sku) sz.skuSet.add(sku);
                   sz.pcs += qty;
                   sz.totalCf += cf;
@@ -3059,6 +3138,8 @@ module.exports = function(db) {
                 });
 
                 const floorOrder = ['1F', '2F東', '2F西', '3F', '4F', '6F', '7F', '8F'];
+                const sortFloors = (arr) => arr.sort((a, b) => (floorOrder.indexOf(a) === -1 ? 99 : floorOrder.indexOf(a)) - (floorOrder.indexOf(b) === -1 ? 99 : floorOrder.indexOf(b)));
+
                 const floorSummary = Object.values(floorCapMap)
                   .map(f => ({
                     floor: f.floor,
@@ -3073,36 +3154,58 @@ module.exports = function(db) {
                   }))
                   .sort((a, b) => (floorOrder.indexOf(a.floor) === -1 ? 99 : floorOrder.indexOf(a.floor)) - (floorOrder.indexOf(b.floor) === -1 ? 99 : floorOrder.indexOf(b.floor)));
 
-                const bigZoneAnalysis = Object.values(bigZoneMap)
-                  .map(b => ({
-                    catCode: b.catCode,
-                    catName: b.catName,
-                    definedFloors: b.definedFloors,
-                    skuCount: b.skuSet.size,
-                    pcs: Math.round(b.pcs),
-                    totalCf: Number(b.totalCf.toFixed(1)),
-                    mismatchedCf: Number(b.mismatchedCf.toFixed(1)),
-                    mainActualFloor: Object.entries(b.actualFloors).sort((a, b) => b[1] - a[1])[0]?.[0] || '-'
-                  }))
-                  .sort((a, b) => b.totalCf - a.totalCf);
+                // 大區 × 材積 獨立清單（先依大區才數總量排序，同大區內固定依 小材積 -> 大材積 -> 超大材 排序）
+                const bigTotalCfByCat = {};
+                Object.values(bigZoneVolMap).forEach(b => {
+                  bigTotalCfByCat[b.catCode] = (bigTotalCfByCat[b.catCode] || 0) + b.totalCf;
+                });
 
-                const smallZoneAnalysis = Object.values(smallZoneMap)
+                const bigZoneAnalysis = Object.values(bigZoneVolMap)
+                  .map(b => {
+                    const defList = sortFloors(Array.from(b.definedFloorsSet));
+                    return {
+                      key: b.key,
+                      catCode: b.catCode,
+                      catName: b.catName,
+                      volType: b.volType,
+                      definedFloors: defList.length > 0 ? defList.join('、') : '-',
+                      skuCount: b.skuSet.size,
+                      pcs: Math.round(b.pcs),
+                      totalCf: Number(b.totalCf.toFixed(1)),
+                      mismatchedCf: Number(b.mismatchedCf.toFixed(1)),
+                      mainActualFloor: Object.entries(b.actualFloors).sort((a, b) => b[1] - a[1])[0]?.[0] || '-'
+                    };
+                  })
+                  .sort((a, b) =>
+                    (bigTotalCfByCat[b.catCode] || 0) - (bigTotalCfByCat[a.catCode] || 0) ||
+                    a.catCode.localeCompare(b.catCode) ||
+                    VOL_ORDER.indexOf(a.volType) - VOL_ORDER.indexOf(b.volType)
+                  );
+
+                // 小區 × 材積 獨立清單（優先顯示錯位才數高者，其次依實際存放才數排序）
+                const smallZoneAnalysis = Object.values(smallZoneVolMap)
                   .map(s => ({
+                    key: s.key,
                     zoneId: s.zoneId,
                     zoneName: s.zoneName,
                     catCode: s.catCode,
                     catName: s.catName,
-                    definedFloors: s.definedFloors,
+                    volType: s.volType,
+                    definedFloors: s.definedFloor || '-',
                     skuCount: s.skuSet.size,
                     pcs: Math.round(s.pcs),
                     totalCf: Number(s.totalCf.toFixed(1)),
                     mismatchedCf: Number(s.mismatchedCf.toFixed(1)),
                     mainActualFloor: Object.entries(s.actualFloors).sort((a, b) => b[1] - a[1])[0]?.[0] || '-'
                   }))
-                  .sort((a, b) => b.mismatchedCf - a.mismatchedCf || b.totalCf - a.totalCf);
+                  .sort((a, b) =>
+                    b.mismatchedCf - a.mismatchedCf ||
+                    b.totalCf - a.totalCf ||
+                    a.zoneId.localeCompare(b.zoneId) ||
+                    VOL_ORDER.indexOf(a.volType) - VOL_ORDER.indexOf(b.volType)
+                  );
 
-                // 4. 組合高密度數據給 Gemini 3.5 Flash-Lite 生成專業倉儲診斷（失敗自動切換地端精算引擎）
-                const topMismatchSmall = smallZoneAnalysis.filter(s => s.mismatchedCf > 100).slice(0, 8);
+                const topMismatchSmall = smallZoneAnalysis.filter(s => s.mismatchedCf > 50).slice(0, 8);
                 const crowdedFloors = floorSummary.filter(f => f.gridUsagePct >= 85 || f.cfUsagePct >= 60);
 
                 let aiReportText = '';
@@ -3111,10 +3214,10 @@ module.exports = function(db) {
 
                 if (apiKey) {
                   try {
-                    const prompt = `你是台灣大型電商物流中心（80倉）的資深倉儲動線與儲位規劃顧問。請根據以下最新系統精算數據，用繁體中文給出精準、條理分明的三段式診斷建議（1.樓層容量瓶頸預警、2.大區與小區跨層錯位改善優先順序、3.預計釋放空間與撿貨動線效益）：
+                    const prompt = `你是台灣大型電商物流中心（80倉）的資深倉儲動線與儲位規劃顧問。請根據以下「大區×材積」與「小區×材積」複合條件精算數據，用繁體中文給出精準的三段式診斷建議（1.樓層容量瓶頸預警、2.大區×材積與小區×材積跨層錯位改善優先順序、3.預計釋放空間與撿貨動線效益）：
 - 各樓層現況：${JSON.stringify(floorSummary)}
-- 前6大大區才數分布：${JSON.stringify(bigZoneAnalysis.slice(0, 6))}
-- 跨樓層錯位才數最多的前8個小區：${JSON.stringify(topMismatchSmall)}
+- 大區×材積前10大組合：${JSON.stringify(bigZoneAnalysis.filter(x => x.totalCf > 0).slice(0, 10))}
+- 小區×材積跨樓層錯位前8大組合：${JSON.stringify(topMismatchSmall)}
 - 關閉中區域殘留筆數：${closedZoneCount} 筆；爆品誤放純庫區筆數：${hotInStorageCount} 筆。`;
 
                     const resp = await fetch(
@@ -3139,26 +3242,25 @@ module.exports = function(db) {
                   }
                 }
 
-                // 地端備援智慧診斷（無 API Key 或網路異常時自動產出同等精準報告）
                 if (!aiReportText) {
                   const lines = [];
                   lines.push(`### 1. 各樓層容量與瓶頸預警`);
                   if (crowdedFloors.length > 0) {
                     crowdedFloors.forEach(cf => {
-                      lines.push(`- **${cf.floor} 警戒**：儲格佔用率已達 **${cf.gridUsagePct}%**（${cf.usedBins} / ${cf.planGrids} 格），實際存放 **${cf.usedCf.toLocaleString()} 才**（才數使用率 ${cf.cfUsagePct}%），建議優先將滯銷或大材積品項向外疏散。`);
+                      lines.push(`- **${cf.floor} 警戒**：儲格佔用率已達 **${cf.gridUsagePct}%**（${cf.usedBins} / ${cf.planGrids} 格），實際存放 **${cf.usedCf.toLocaleString()} 才**（才數使用率 ${cf.cfUsagePct}%），建議優先將大材積／超大材品項往低樓層疏散。`);
                     });
                   } else {
                     lines.push(`- 目前各樓層儲格佔用率皆在安全水位內，**7F** 承載全庫主力庫存。`);
                   }
 
-                  lines.push(`\n### 2. 大區與小區獨立錯位診斷`);
+                  lines.push(`\n### 2. 「小區 × 材積」複合條件跨層錯位診斷`);
                   if (topMismatchSmall.length > 0) {
-                    lines.push(`- 全庫共有 **${Number(mislocatedCfTotal.toFixed(1)).toLocaleString()} 才** 商品未依「類別定義」擺放在目標樓層，優先建議調撥前 5 大錯位小區：`);
+                    lines.push(`- 全庫共有 **${Number(mislocatedCfTotal.toFixed(1)).toLocaleString()} 才** 商品未依「類別定義（小區＋材積）」擺放在目標樓層，優先建議調撥前 5 大複合錯位項目：`);
                     topMismatchSmall.slice(0, 5).forEach((sz, i) => {
-                      lines.push(`  ${i + 1}. **${sz.zoneId}（${sz.zoneName}｜所屬大區 ${sz.catCode}-${sz.catName}）**：設定樓層為 **${sz.definedFloors}**，目前有 **${sz.mismatchedCf.toLocaleString()} 才** 停留在 **${sz.mainActualFloor}**。`);
+                      lines.push(`  ${i + 1}. **${sz.zoneId}（${sz.zoneName}）×【${sz.volType}】**：類別定義設定為 **${sz.definedFloors}**，目前有 **${sz.mismatchedCf.toLocaleString()} 才** 停留在 **${sz.mainActualFloor}**。`);
                     });
                   } else {
-                    lines.push(`- 各小區擺放樓層與「類別定義」高度吻合。`);
+                    lines.push(`- 各「小區 × 材積」組合擺放樓層與類別定義高度吻合。`);
                   }
 
                   lines.push(`\n### 3. 立即執行行動建議`);
@@ -3190,6 +3292,6 @@ module.exports = function(db) {
       });
     });
   });
-  
+
   return router;
 };
