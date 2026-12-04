@@ -25,7 +25,7 @@
         </button>
       </div>
 
-      <!-- 右側區域：頂部狀態膠囊（CPU + RAM + 8庫並行寫入狀態燈）與身分標籤 -->
+      <!-- 右側區域：頂部狀態膠囊（CPU + RAM + 9庫並行寫入狀態燈）與身分標籤 -->
       <div class="header-right-zone">
         <el-popover
           placement="bottom-end"
@@ -53,7 +53,7 @@
                   DB: 並行寫入({{ dbStatus.activeDbCount }}庫)
                 </template>
                 <template v-else>
-                  DB: 8庫閒置
+                  DB: 9庫閒置
                 </template>
               </span>
             </div>
@@ -63,7 +63,7 @@
             <div class="popover-title">🖥️ 地端伺服器與多庫並行即時狀態</div>
             
             <div class="popover-row">
-              <span class="label">🗄️ 多庫並行架構 (8 庫獨立)：</span>
+              <span class="label">🗄️ 多庫並行架構 (9 庫獨立)：</span>
               <span
                 class="val"
                 :class="dbStatus.contending ? 'chip-warning' : 'chip-normal'"
@@ -87,7 +87,7 @@
                 </div>
               </template>
               <template v-else>
-                主庫＋7大模組獨立分庫，跨模組同時匯入零排隊
+                主庫＋8大模組獨立分庫，跨模組同時匯入零排隊
               </template>
             </div>
 
@@ -268,6 +268,12 @@
           <div class="action-icon">📈</div>
           <div class="action-title">全商品歷史銷量履歷</div>
           <div class="action-desc">包含售罄商品、雙庫獨立庫存與最後驗收日期</div>
+        </div>
+
+        <div v-if="hasPermission('general_affairs')" class="action-card" @click="openTab('general_affairs')">
+          <div class="action-icon">📎</div>
+          <div class="action-title">總務文具與耗材管理</div>
+          <div class="action-desc">現場幹部線上領用申請、總務確認發放扣庫存、設備借還與月度領用總表</div>
         </div>
 
         <div v-if="isSysAdmin" class="action-card" @click="openTab('settings_perm')">

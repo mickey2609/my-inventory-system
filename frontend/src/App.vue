@@ -148,6 +148,13 @@
             :is-sys-admin="isSysAdmin"
           />
 
+          <GeneralAffairsView 
+            v-else-if="currentTab === 'general_affairs'" key="general_affairs"
+            :is-admin="isAdmin"
+            :is-sys-admin="isSysAdmin"
+            :current-user="currentUser"
+          />
+
           <SettingsLog 
             v-else-if="currentTab === 'settings_log'" key="settings_log"
             v-model:log-tab="logTab" :filtered-logs-list="logsList" @refresh-logs="fetchLogs"
@@ -276,6 +283,7 @@ import DeliveryUndeliveredAnalysis from './views/DeliveryUndeliveredAnalysis.vue
 import StaffCompetency from './views/StaffCompetency.vue'
 import StorageAccuracy from './views/StorageAccuracy.vue'
 import WmsFishScreenshot from './views/WmsFishScreenshot.vue'
+import GeneralAffairsView from './views/GeneralAffairsView.vue'
 import SettingsPerm from './views/SettingsPerm.vue'
 import SettingsLog from './views/SettingsLog.vue'
 
@@ -304,6 +312,7 @@ const TAB_PATH_MAP = {
   'staff_competency': '/staff-competency',
   'storage_accuracy': '/storage-accuracy',
   'wms_fish_screenshot': '/wms-fish-screenshot',
+  'general_affairs': '/general-affairs',
   'settings_perm': '/settings-perm',
   'settings_log': '/settings-log'
 };
@@ -320,7 +329,7 @@ export default {
     LoginOverlay, InvQuery80, InvSearch15, LocSummary, ItemSalesHistory, TurnoverList, AbnormalPurchase,
     InboundFishList, ReplenishFishList, Transfer8015FishList, Transfer1580FishList, DispatchFishList,
     DeliveryFlowList, DeliveryCostAnalysis, DeliveryUndeliveredAnalysis, StaffCompetency, StorageAccuracy, WmsFishScreenshot,
-    SettingsPerm, SettingsLog
+    GeneralAffairsView, SettingsPerm, SettingsLog
   },
   setup() {
     const { sendLog, getDeviceType, setupAxiosInterceptor } = useSystemLogs();
@@ -408,7 +417,8 @@ export default {
         { key: 'delivery_undelivered', name: '🚨 未配達與異常貨態追蹤' },
         { key: 'staff_competency', name: '🧑‍💼 人員綜合能力管理' },
         { key: 'storage_accuracy', name: '📍 80庫儲位準確率' },
-        { key: 'wms_fish_screenshot', name: '📸 WMS 魚群截圖辨識' }
+        { key: 'wms_fish_screenshot', name: '📸 WMS 魚群截圖辨識' },
+        { key: 'general_affairs', name: '📎 總務文具與耗材管理' }
       ],
 
       rawColumnsMaster: [...full48Cols],
@@ -1052,6 +1062,7 @@ export default {
         'staff_competency': '🧑‍💼 人員綜合能力管理',
         'storage_accuracy': '📍 80庫儲位準確率',
         'wms_fish_screenshot': '📸 WMS 魚群截圖辨識',
+        'general_affairs': '📎 總務文具與耗材管理',
         'settings_perm': '⚙️ 權限管理',
         'settings_log': '📜 日誌歷程查詢'
       };

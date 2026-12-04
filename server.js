@@ -1,4 +1,4 @@
-// C:\my-inventory-server\server.js
+// server.js
 // 業務主程式 API 伺服器（支援多模組獨立 SQLite 並行寫入，零排隊碰撞）
 const express = require('express');
 const sqlite3 = require('sqlite3').verbose();
@@ -50,16 +50,16 @@ function createSqliteConnection(fileName, label) {
 // 1. 主庫（庫存80 / 庫存15 / 儲位統整 / 歷史銷量 / 帳號系統 / 儲位準確率 / 截圖辨識）
 const db = createSqliteConnection('inventory_local.sqlite', '主庫存與系統庫');
 
-// 2. 7 個獨立模組資料庫（與主庫完全並行寫入，零排隊）
+// 2. 8 個獨立模組資料庫（與主庫完全並行寫入，零排隊）
 const inboundDb = createSqliteConnection('inbound.sqlite', '進貨上架魚群庫');
 const replenishDb = createSqliteConnection('replenish.sqlite', '立即補貨單庫');
 const transferDb = createSqliteConnection('transfer.sqlite', '跨庫調撥庫');
-// 🌟 掛載 inbound.sqlite 為唯讀別名 inbound_db，讓跨庫調撥 80➔15 可直接關聯進貨備註且不影響並行寫入
 transferDb.run(`ATTACH DATABASE '${path.join(__dirname, 'inbound.sqlite').replace(/'/g, "''")}' AS inbound_db`);
 const dispatchDb = createSqliteConnection('dispatch.sqlite', '收發魚群庫');
 const deliveryDb = createSqliteConnection('delivery.sqlite', '宅配物流分析庫');
 const abnormalDb = createSqliteConnection('abnormal.sqlite', '不合理進貨庫');
 const staffCompetencyDb = createSqliteConnection('staff_competency.sqlite', '人員綜合能力庫');
+const generalAffairsDb = createSqliteConnection('general_affairs.sqlite', '總務文具耗材庫');
 
 // 🌟 全域資料庫寫入任務追蹤器（供首頁 DB 寫入忙碌狀態燈即時顯示）
 app.locals.dbWriteTracker = {
@@ -85,6 +85,7 @@ function resolveWriteTarget(reqPath) {
   if (reqPath.startsWith('/api/delivery')) return { label: '宅配流線/成本', dbFile: 'delivery.sqlite', dbName: '宅配物流庫' };
   if (reqPath.startsWith('/api/abnormal')) return { label: '不合理進貨', dbFile: 'abnormal.sqlite', dbName: '不合理進貨庫' };
   if (reqPath.startsWith('/api/staff-competency')) return { label: '人員能力表', dbFile: 'staff_competency.sqlite', dbName: '人員能力庫' };
+  if (reqPath.startsWith('/api/ga')) return { label: '總務文具耗材', dbFile: 'general_affairs.sqlite', dbName: '總務文具耗材庫' };
 
   return { label: '系統設定寫入', dbFile: 'inventory_local.sqlite', dbName: '主庫(80/15/系統)' };
 }
@@ -162,6 +163,10 @@ app.use('/api/staff-competency', staffCompetencyRouter);
 // 5.3 🌟 80庫儲位準確率 -> 主庫
 const storageAccuracyRouter = require('./routes/storageAccuracy')(db);
 app.use('/api/storage-accuracy', storageAccuracyRouter);
+
+// 5.4 🌟 總務文具與耗材設備管理 API -> general_affairs.sqlite
+const generalAffairsRouter = require('./routes/generalAffairs');
+app.use('/api/ga', generalAffairsRouter);
 
 // 5.5 🌟 WMS 魚群出沒時間截圖 AI 辨識 API -> 主庫
 const wmsFishScreenshotRouter = require('./routes/wmsFishScreenshot')(db);
@@ -1155,7 +1160,7 @@ app.get('/api/get-logs', (req, res) => {
   });
 });
 
-// [POST] 極速匯入 API (寫入主庫，與其餘 7 個獨立模組庫並行互不阻塞)
+// [POST] 極速匯入 API (寫入主庫，與其餘 8 個獨立模組庫並行互不阻塞)
 app.post('/api/upload', (req, res) => {
   try {
     const { items, isFirstChunk, fileName } = req.body;
@@ -1380,12 +1385,10 @@ async function executeScheduled0200Backup() {
   const dateStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   console.log(`⏰ [每日排程 02:00] 開始執行自動備份 (${dateStr})...`);
 
-  // 1. 建立人員能力表每日自動快照（可直接從前端「備份紀錄」下拉選單檢視與還原）
   if (typeof staffCompetencyRouter.runDailyAutoBackup === 'function') {
     await staffCompetencyRouter.runDailyAutoBackup();
   }
 
-  // 2. 實體 SQLite 資料庫備份至 backups/YYYY-MM-DD/（保留最近 14 天）
   try {
     const backupRoot = path.join(__dirname, 'backups');
     const dayDir = path.join(backupRoot, dateStr);
@@ -1393,6 +1396,7 @@ async function executeScheduled0200Backup() {
 
     await vacuumBackupSqlite(staffCompetencyDb, path.join(dayDir, 'staff_competency.sqlite'));
     await vacuumBackupSqlite(db, path.join(dayDir, 'inventory_local.sqlite'));
+    await vacuumBackupSqlite(generalAffairsDb, path.join(dayDir, 'general_affairs.sqlite'));
 
     const dirs = fs.readdirSync(backupRoot)
       .filter(name => /^\d{4}-\d{2}-\d{2}$/.test(name))
