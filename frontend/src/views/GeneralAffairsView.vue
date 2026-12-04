@@ -1,7 +1,7 @@
 <!-- frontend/src/views/GeneralAffairsView.vue -->
 <template>
   <div class="ga-page dark-bg">
-    <!-- 頂部標題與狀態列（對齊 HomeDashboard 風格） -->
+    <!-- 頂部標題與狀態列 -->
     <div class="ga-header">
       <div class="header-left">
         <span class="header-title">📎 總務文具與耗材設備管理</span>
@@ -13,6 +13,12 @@
         </el-tag>
         <el-tag v-if="lowStockCount > 0" type="warning" effect="dark" round>
           ⚠️ 低庫存警戒：{{ lowStockCount }} 項
+        </el-tag>
+        <el-tag v-if="canManageGA" type="primary" effect="dark" round>
+          🛡️ 總務管理權限已啟用（{{ issuerName }}）
+        </el-tag>
+        <el-tag v-else type="info" effect="plain" round>
+          👤 現場申請模式（僅可填單申請）
         </el-tag>
       </div>
 
@@ -30,7 +36,7 @@
         <el-tab-pane label="📝 現場領用 / 借用申請" name="apply">
           <div class="dark-notice-bar">
             <span class="notice-icon">ℹ️</span>
-            <span>現場幹部填單送出後，系統會先建立「待發放」申請單（<strong>暫不扣庫存</strong>）；待總務人員實際點交發放並按下「確認已發放」後才正式扣減庫存。</span>
+            <span>現場幹部填單送出後，系統會先建立「待發放」申請單（<strong>暫不扣庫存</strong>）；待 <strong>行政-總務</strong> 人員實際點交發放並按下「確認已發放」後才正式扣減庫存。</span>
           </div>
 
           <el-form :model="applyForm" label-position="top" class="dark-form">
@@ -191,29 +197,24 @@
             </span>
           </template>
 
+          <div v-if="!canManageGA" class="dark-warn-bar">
+            <span>🔒 您目前的帳號所屬組別非「<strong>行政-總務</strong>」，僅可檢視待發放進度；確認發放與扣庫存作業限「行政-總務」人員登入執行。</span>
+          </div>
+
           <div class="toolbar-row">
             <div class="toolbar-group">
-              <span class="field-label">發放人（總務）：</span>
-              <el-select
+              <span class="field-label">發放人（行政-總務）：</span>
+              <el-input
                 v-model="issuerName"
-                filterable
-                allow-create
-                default-first-option
-                placeholder="選擇或輸入發放人姓名"
+                disabled
+                placeholder="限行政-總務帳號登入自動帶入"
                 style="width: 240px;"
-              >
-                <el-option
-                  v-for="emp in meta.employees"
-                  :key="emp.emp_id"
-                  :label="emp.full_label"
-                  :value="emp.full_label"
-                />
-              </el-select>
+              />
             </div>
 
             <el-button
               type="success"
-              :disabled="selectedPendingIds.length === 0"
+              :disabled="!canManageGA || selectedPendingIds.length === 0"
               @click="confirmIssueBatch"
               :loading="submitting"
             >
@@ -229,7 +230,7 @@
             max-height="360"
             @selection-change="(rows) => selectedPendingIds = rows.map(r => r.id)"
           >
-            <el-table-column type="selection" width="48" align="center" />
+            <el-table-column type="selection" width="48" align="center" :selectable="() => canManageGA" />
             <el-table-column prop="apply_date" label="申請日期" width="115" />
             <el-table-column prop="dept_group" label="申請組別" width="130" />
             <el-table-column prop="shift" label="班別" width="150" />
@@ -257,8 +258,11 @@
             <el-table-column prop="remark" label="備註" min-width="150" />
             <el-table-column label="發放確認" width="175" fixed="right" align="center">
               <template #default="{ row }">
-                <el-button type="success" size="small" @click="confirmIssueSingle(row)">確認已發放</el-button>
-                <el-button type="danger" link size="small" @click="rejectSingle(row)">駁回</el-button>
+                <template v-if="canManageGA">
+                  <el-button type="success" size="small" @click="confirmIssueSingle(row)">確認已發放</el-button>
+                  <el-button type="danger" link size="small" @click="rejectSingle(row)">駁回</el-button>
+                </template>
+                <span v-else class="text-muted">限總務操作</span>
               </template>
             </el-table-column>
           </el-table>
@@ -277,7 +281,8 @@
               <el-table-column prop="issuer" label="發放人" width="140" />
               <el-table-column label="歸還操作" width="130" align="center">
                 <template #default="{ row }">
-                  <el-button type="warning" size="small" @click="returnBorrowed(row)">確認歸還</el-button>
+                  <el-button v-if="canManageGA" type="warning" size="small" @click="returnBorrowed(row)">確認歸還</el-button>
+                  <span v-else class="text-muted">限總務操作</span>
                 </template>
               </el-table-column>
             </el-table>
@@ -299,7 +304,7 @@
               <el-checkbox v-model="onlyLowStock" style="color: #e2e8f0;">僅顯示低於安全存量</el-checkbox>
             </div>
 
-            <div class="toolbar-group">
+            <div class="toolbar-group" v-if="canManageGA">
               <el-button type="primary" @click="openStockMoveDialog('1-進貨')">➕ 登記進貨 / 入庫</el-button>
               <el-button type="danger" plain @click="openStockMoveDialog('4-報廢')">🗑️ 登記報廢</el-button>
               <el-button type="success" plain @click="openBatchImportDialog">📥 批次匯入期初庫存</el-button>
@@ -326,7 +331,7 @@
               </template>
             </el-table-column>
             <el-table-column prop="safety_stock" label="安全警戒線" width="115" align="right" />
-            <el-table-column label="管理操作" width="150" align="center" fixed="right">
+            <el-table-column v-if="canManageGA" label="管理操作" width="150" align="center" fixed="right">
               <template #default="{ row }">
                 <el-button type="primary" link @click="openUpsertItemDialog(row)">修改庫存/警戒線</el-button>
               </template>
@@ -334,17 +339,97 @@
           </el-table>
         </el-tab-pane>
 
-        <!-- ==================== 分頁 4：進銷存流水與月度領用總明細 ==================== -->
+        <!-- ==================== 分頁 4：進銷存明細、每日進貨及領用管理、月度總表 ==================== -->
         <el-tab-pane label="📊 進銷存明細與月度總表" name="report">
           <div class="toolbar-row">
             <el-radio-group v-model="reportSubMode">
-              <el-radio-button label="logs">進銷存流水明細</el-radio-button>
-              <el-radio-button label="monthly">年度各組月度領用總表（匯出 Excel）</el-radio-button>
+              <el-radio-button label="daily">📅 每日進貨及領用管理</el-radio-button>
+              <el-radio-button label="logs">📋 進銷存流水明細</el-radio-button>
+              <el-radio-button label="monthly">📈 年度各組月度領用總表（匯出 Excel）</el-radio-button>
             </el-radio-group>
           </div>
 
+          <!-- 子模式 0：每日進貨及領用管理 -->
+          <div v-if="reportSubMode === 'daily'">
+            <div class="toolbar-row">
+              <div class="toolbar-group">
+                <span class="field-label">查詢日期：</span>
+                <el-date-picker
+                  v-model="dailyDateRange"
+                  type="daterange"
+                  range-separator="至"
+                  start-placeholder="開始日期"
+                  end-placeholder="結束日期"
+                  value-format="YYYY-MM-DD"
+                  style="width: 260px;"
+                />
+                <el-select v-model="dailyDeptFilter" clearable placeholder="全部組別" style="width: 145px;">
+                  <el-option v-for="g in meta.deptGroups" :key="g" :label="g" :value="g" />
+                </el-select>
+                <el-select v-model="dailyTypeFilter" clearable placeholder="進貨 / 領用" style="width: 135px;">
+                  <el-option label="1-進貨" value="1-進貨" />
+                  <el-option label="2-領用" value="2-領用" />
+                  <el-option label="3-借用" value="3-借用" />
+                  <el-option label="4-報廢" value="4-報廢" />
+                </el-select>
+                <el-button type="primary" @click="fetchDailyLogs">🔍 查詢每日明細</el-button>
+                <el-button type="success" @click="exportDailyCsv">📥 匯出每日報表</el-button>
+              </div>
+            </div>
+
+            <!-- 每日統計摘要卡片 -->
+            <div class="daily-kpi-grid">
+              <div class="daily-kpi-card">
+                <span class="kpi-label">📥 區間進貨總筆數 / 總件數</span>
+                <span class="kpi-val text-green">{{ dailyStats.inCount }} 筆 ／ {{ dailyStats.inQty }} 件</span>
+              </div>
+              <div class="daily-kpi-card">
+                <span class="kpi-label">📤 已發放領用總筆數 / 總件數</span>
+                <span class="kpi-val text-blue">{{ dailyStats.outCount }} 筆 ／ {{ dailyStats.outQty }} 件</span>
+              </div>
+              <div class="daily-kpi-card">
+                <span class="kpi-label">⏳ 尚待發放申請筆數 / 件數</span>
+                <span class="kpi-val text-yellow">{{ dailyStats.pendingCount }} 筆 ／ {{ dailyStats.pendingQty }} 件</span>
+              </div>
+              <div class="daily-kpi-card">
+                <span class="kpi-label">🔄 設備借用 / 報廢件數</span>
+                <span class="kpi-val text-purple">借用 {{ dailyStats.borrowQty }} 件 ／ 報廢 {{ dailyStats.scrapQty }} 件</span>
+              </div>
+            </div>
+
+            <el-table :data="dailyLogs" border stripe size="default" height="calc(100vh - 415px)">
+              <el-table-column prop="apply_date" label="日期" width="110" />
+              <el-table-column prop="status" label="發放狀態" width="100" align="center">
+                <template #default="{ row }">
+                  <el-tag v-if="row.status === 'COMPLETED'" type="success" effect="dark" size="small">已入庫/已發放</el-tag>
+                  <el-tag v-else-if="row.status === 'PENDING'" type="warning" effect="dark" size="small">待發放</el-tag>
+                  <el-tag v-else type="info" effect="dark" size="small">已駁回</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="tx_type" label="項目" width="95" align="center">
+                <template #default="{ row }">
+                  <el-tag :type="row.tx_type === '1-進貨' ? 'success' : (row.tx_type === '2-領用' ? 'primary' : 'warning')" size="small">
+                    {{ row.tx_type }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="dept_group" label="組別" width="125" />
+              <el-table-column prop="item_code" label="編號" width="85" align="center" />
+              <el-table-column prop="item_name" label="品名" min-width="220" />
+              <el-table-column label="數量" width="105" align="right">
+                <template #default="{ row }">
+                  <strong>{{ row.qty }} {{ row.unit }}</strong>
+                </template>
+              </el-table-column>
+              <el-table-column prop="applicant" label="領用/經辦人" width="145" />
+              <el-table-column prop="issuer" label="發放人(總務)" width="135" />
+              <el-table-column prop="issued_at" label="確認時間" width="160" />
+              <el-table-column prop="remark" label="備註" min-width="140" />
+            </el-table>
+          </div>
+
           <!-- 子模式 A：流水明細 -->
-          <div v-if="reportSubMode === 'logs'">
+          <div v-else-if="reportSubMode === 'logs'">
             <div class="toolbar-row">
               <div class="toolbar-group">
                 <el-select v-model="logFilter.dept_group" clearable placeholder="篩選組別" style="width: 150px;">
@@ -436,7 +521,7 @@
           <el-input-number v-model="stockMoveDialog.qty" :min="1" :max="99999" style="width: 100%;" />
         </el-form-item>
         <el-form-item label="經辦人">
-          <el-input v-model="stockMoveDialog.operator" placeholder="例如：總務" />
+          <el-input v-model="stockMoveDialog.operator" disabled />
         </el-form-item>
         <el-form-item label="備註">
           <el-input v-model="stockMoveDialog.remark" placeholder="例如：廠商採購進貨、期初盤點入庫" />
@@ -509,10 +594,17 @@ import { ref, computed, onMounted } from 'vue';
 import axios from 'axios';
 import { ElMessage, ElMessageBox } from 'element-plus';
 
+const props = defineProps({
+  isAdmin: Boolean,
+  isSysAdmin: Boolean,
+  currentUser: { type: String, default: '' },
+  currentUsername: { type: String, default: '' }
+});
+
 const loading = ref(false);
 const submitting = ref(false);
 const activeTab = ref('apply');
-const reportSubMode = ref('logs');
+const reportSubMode = ref('daily');
 
 const meta = ref({
   items: [],
@@ -526,7 +618,37 @@ const pendingList = ref([]);
 const borrowedList = ref([]);
 const logList = ref([]);
 const selectedPendingIds = ref([]);
+
+// 目前登入使用者的組別與發放人識別
+const currentUserStaffGroup = ref('');
 const issuerName = ref('');
+
+const canManageGA = computed(() => {
+  if (props.isSysAdmin) return true;
+  return currentUserStaffGroup.value === '行政-總務';
+});
+
+const loadCurrentUserGroupAndIssuer = async () => {
+  try {
+    const res = await axios.get('/api/get-users');
+    if (res.data?.success && Array.isArray(res.data.users)) {
+      const me = res.data.users.find(
+        u => u.username === props.currentUsername || u.name === props.currentUser
+      );
+      if (me) {
+        currentUserStaffGroup.value = (me.staff_group || '').trim();
+        const label = me.username && me.name && me.username !== me.name
+          ? `${me.username}-${me.name}`
+          : (me.name || me.username);
+        if (currentUserStaffGroup.value === '行政-總務' || props.isSysAdmin) {
+          issuerName.value = label;
+        } else {
+          issuerName.value = '';
+        }
+      }
+    }
+  } catch (e) {}
+};
 
 // 申請表單
 const todayStr = new Date().toISOString().slice(0, 10);
@@ -546,13 +668,47 @@ const stockCategoryFilter = ref('');
 const stockKeyword = ref('');
 const onlyLowStock = ref(false);
 
+// 每日進貨及領用管理篩選
+const dailyDateRange = ref([todayStr, todayStr]);
+const dailyDeptFilter = ref('');
+const dailyTypeFilter = ref('');
+const dailyLogs = ref([]);
+
+const dailyStats = computed(() => {
+  let inCount = 0, inQty = 0;
+  let outCount = 0, outQty = 0;
+  let pendingCount = 0, pendingQty = 0;
+  let borrowQty = 0, scrapQty = 0;
+
+  for (const r of dailyLogs.value) {
+    const q = Number(r.qty || 0);
+    if (r.status === 'PENDING') {
+      pendingCount++;
+      pendingQty += q;
+    } else if (r.status === 'COMPLETED') {
+      if (r.tx_type === '1-進貨') {
+        inCount++;
+        inQty += q;
+      } else if (r.tx_type === '2-領用') {
+        outCount++;
+        outQty += q;
+      } else if (r.tx_type === '3-借用') {
+        borrowQty += q;
+      } else if (r.tx_type === '4-報廢') {
+        scrapQty += q;
+      }
+    }
+  }
+  return { inCount, inQty, outCount, outQty, pendingCount, pendingQty, borrowQty, scrapQty };
+});
+
 // 流水篩選
 const logFilter = ref({ dept_group: '', tx_type: '', status: '', keyword: '' });
 const summaryYear = ref(String(new Date().getFullYear()));
 const monthlyRawRows = ref([]);
 
 // 彈窗狀態
-const stockMoveDialog = ref({ visible: false, title: '', tx_type: '1-進貨', apply_date: todayStr, item_code: '', qty: 1, operator: '總務', remark: '' });
+const stockMoveDialog = ref({ visible: false, title: '', tx_type: '1-進貨', apply_date: todayStr, item_code: '', qty: 1, operator: '', remark: '' });
 const upsertDialog = ref({ visible: false, isEdit: false, item_code: '', category: 'A-文具', item_name: '', unit: '支', current_stock: 0, safety_stock: 5 });
 const batchImportDialog = ref({ visible: false, rawText: '' });
 
@@ -612,6 +768,19 @@ const fetchPendingAndBorrowed = async () => {
   if (bRes.data.success) borrowedList.value = bRes.data.rows;
 };
 
+const fetchDailyLogs = async () => {
+  const [start_date, end_date] = Array.isArray(dailyDateRange.value) ? dailyDateRange.value : ['', ''];
+  const res = await axios.get('/api/ga/transactions', {
+    params: {
+      start_date,
+      end_date,
+      dept_group: dailyDeptFilter.value,
+      tx_type: dailyTypeFilter.value
+    }
+  });
+  if (res.data.success) dailyLogs.value = res.data.rows;
+};
+
 const fetchLogs = async () => {
   const res = await axios.get('/api/ga/transactions', { params: logFilter.value });
   if (res.data.success) logList.value = res.data.rows;
@@ -639,7 +808,14 @@ const monthlyPivotRows = computed(() => {
 const refreshAll = async () => {
   loading.value = true;
   try {
-    await Promise.all([fetchMeta(), fetchPendingAndBorrowed(), fetchLogs(), fetchMonthlySummary()]);
+    await Promise.all([
+      loadCurrentUserGroupAndIssuer(),
+      fetchMeta(),
+      fetchPendingAndBorrowed(),
+      fetchDailyLogs(),
+      fetchLogs(),
+      fetchMonthlySummary()
+    ]);
   } finally {
     loading.value = false;
   }
@@ -670,7 +846,9 @@ const submitApply = async () => {
 };
 
 const confirmIssueSingle = async (row) => {
-  if (!issuerName.value) return ElMessage.warning('請先在上方選擇或輸入「發放人（總務）」');
+  if (!canManageGA.value || !issuerName.value) {
+    return ElMessage.warning('限所屬組別為「行政-總務」的人員登入後才能執行發放扣帳！');
+  }
   submitting.value = true;
   try {
     const res = await axios.post('/api/ga/issue', { ids: [row.id], issuer: issuerName.value });
@@ -686,7 +864,9 @@ const confirmIssueSingle = async (row) => {
 };
 
 const confirmIssueBatch = async () => {
-  if (!issuerName.value) return ElMessage.warning('請先在上方選擇或輸入「發放人（總務）」');
+  if (!canManageGA.value || !issuerName.value) {
+    return ElMessage.warning('限所屬組別為「行政-總務」的人員登入後才能執行批次發放！');
+  }
   submitting.value = true;
   try {
     const res = await axios.post('/api/ga/issue', { ids: selectedPendingIds.value, issuer: issuerName.value });
@@ -702,12 +882,13 @@ const confirmIssueBatch = async () => {
 };
 
 const rejectSingle = async (row) => {
+  if (!canManageGA.value) return;
   try {
     const { value } = await ElMessageBox.prompt('請輸入駁回原因（可留空）', '駁回申請單', {
       confirmButtonText: '確認駁回',
       cancelButtonText: '取消'
     });
-    const res = await axios.post(`/api/ga/reject/${row.id}`, { issuer: issuerName.value || '總務', reason: value || '' });
+    const res = await axios.post(`/api/ga/reject/${row.id}`, { issuer: issuerName.value || '行政-總務', reason: value || '' });
     if (res.data.success) {
       ElMessage.success(res.data.message);
       await refreshAll();
@@ -716,6 +897,7 @@ const rejectSingle = async (row) => {
 };
 
 const returnBorrowed = async (row) => {
+  if (!canManageGA.value) return;
   try {
     await ElMessageBox.confirm(`確認【${row.applicant}】已歸還「${row.item_name} x ${row.qty}」？`, '設備歸還確認');
     const res = await axios.post(`/api/ga/return/${row.id}`);
@@ -734,7 +916,7 @@ const openStockMoveDialog = (type) => {
     apply_date: todayStr,
     item_code: '',
     qty: 1,
-    operator: issuerName.value || '總務',
+    operator: issuerName.value || '行政-總務',
     remark: ''
   };
 };
@@ -801,6 +983,24 @@ const submitBatchImport = async () => {
   } catch (err) {
     ElMessage.error(err.response?.data?.message || '匯入失敗');
   }
+};
+
+const exportDailyCsv = () => {
+  const headers = ['日期', '發放狀態', '項目', '組別', '編號', '品名', '數量', '單位', '領用/經辦人', '發放人(總務)', '確認時間', '備註'];
+  const csvRows = [headers.join(',')];
+  for (const r of dailyLogs.value) {
+    const st = r.status === 'COMPLETED' ? '已完成' : (r.status === 'PENDING' ? '待發放' : '已駁回');
+    csvRows.push([
+      r.apply_date, st, r.tx_type, `"${r.dept_group}"`, r.item_code, `"${r.item_name}"`,
+      r.qty, r.unit, `"${r.applicant}"`, `"${r.issuer || ''}"`, `"${r.issued_at || ''}"`, `"${r.remark || ''}"`
+    ].join(','));
+  }
+  const blob = new Blob(['\uFEFF' + csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  const labelDate = Array.isArray(dailyDateRange.value) ? `${dailyDateRange.value[0]}_${dailyDateRange.value[1]}` : todayStr;
+  link.download = `每日進貨及領用明細_${labelDate}.csv`;
+  link.click();
 };
 
 const exportMonthlyCsv = () => {
@@ -885,6 +1085,57 @@ onMounted(() => {
   line-height: 1.5;
 }
 
+.dark-warn-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background-color: rgba(250, 204, 21, 0.12);
+  border: 1px solid rgba(250, 204, 21, 0.4);
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  color: #fef08a;
+}
+
+.daily-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 1100px) {
+  .daily-kpi-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.daily-kpi-card {
+  background-color: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kpi-label {
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.kpi-val {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.text-green { color: #4ade80; }
+.text-blue { color: #38bdf8; }
+.text-yellow { color: #facc15; }
+.text-purple { color: #c084fc; }
+
 .section-toolbar {
   display: flex;
   justify-content: space-between;
@@ -922,6 +1173,7 @@ onMounted(() => {
 
 .text-muted {
   color: #64748b;
+  font-size: 12px;
 }
 
 .submit-bar {
@@ -930,7 +1182,7 @@ onMounted(() => {
   padding-top: 4px;
 }
 
-/* ==================== 深度覆寫 Element Plus 為系統暗黑主色 ==================== */
+/* 深度覆寫 Element Plus 為系統暗黑主色 */
 :deep(.el-tabs--border-card) {
   background-color: #1e293b !important;
   border: none !important;
@@ -973,7 +1225,8 @@ onMounted(() => {
 
 :deep(.el-input__wrapper),
 :deep(.el-textarea__inner),
-:deep(.el-select__wrapper) {
+:deep(.el-select__wrapper),
+:deep(.el-range-editor.el-input__wrapper) {
   background-color: #0f172a !important;
   box-shadow: 0 0 0 1px #334155 inset !important;
   color: #f8fafc !important;
@@ -981,8 +1234,13 @@ onMounted(() => {
 
 :deep(.el-input__inner),
 :deep(.el-select__selected-item),
-:deep(.el-select__placeholder) {
+:deep(.el-select__placeholder),
+:deep(.el-range-input) {
   color: #f8fafc !important;
+}
+
+:deep(.el-range-separator) {
+  color: #94a3b8 !important;
 }
 
 :deep(.el-select__placeholder.is-transparent) {

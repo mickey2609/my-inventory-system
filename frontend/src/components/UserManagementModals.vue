@@ -291,11 +291,11 @@ const MODULE_CATEGORY_DEFS = [
   },
   {
     id: 'staff_ai',
-    title: '🧑‍💼 人員能力與 AI 輔助工具',
+    title: '🧑‍💼 人員能力、總務與 AI 輔助工具',
     titleColor: '#c084fc',
     headerBg: 'rgba(192, 132, 252, 0.14)',
     borderColor: 'rgba(192, 132, 252, 0.4)',
-    keys: ['staff_competency', 'wms_fish_screenshot']
+    keys: ['staff_competency', 'general_affairs', 'wms_fish_screenshot']
   }
 ];
 
@@ -325,6 +325,7 @@ export default {
     return {
       userAccountGroups: [
         '管理組',
+        '行政-總務',
         '進貨驗收組',
         '儲位上架組',
         '進出貨作業組',
@@ -612,7 +613,6 @@ export default {
   gap: 8px;
 }
 
-/* 雙欄並排 Grid：大螢幕一次看清全部四個分類 */
 .perm-grouped-grid {
   max-height: 74vh;
   overflow-y: auto;

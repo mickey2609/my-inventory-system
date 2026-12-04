@@ -250,6 +250,7 @@ import { ElMessage } from 'element-plus';
 
 const GROUP_DISPLAY_ORDER = [
   '管理組',
+  '行政-總務',
   '進出貨作業組',
   '進貨驗收組',
   '儲位上架組',
@@ -282,8 +283,9 @@ const MODULE_INFO_MAP = {
   delivery_cost: { label: '物流費包材成本', cat: 'deliv' },
   delivery_undelivered: { label: '未配達異常追蹤', cat: 'deliv' },
 
-  // 人員與 AI 工具 (staff)
+  // 人員、總務與 AI 工具 (staff)
   staff_competency: { label: '人員綜合能力', cat: 'staff' },
+  general_affairs: { label: '總務文具耗材', cat: 'staff' },
   wms_fish_screenshot: { label: 'WMS截圖辨識', cat: 'staff' }
 };
 
@@ -398,6 +400,7 @@ export default {
   methods: {
     getGroupIcon(grp) {
       if (grp === '管理組') return '👑';
+      if (grp === '行政-總務') return '📎';
       if (grp === '進貨驗收組') return '📥';
       if (grp === '儲位上架組') return '📦';
       if (grp === '進出貨作業組' || grp === '揀出貨作業組') return '🚚';

@@ -153,6 +153,7 @@
             :is-admin="isAdmin"
             :is-sys-admin="isSysAdmin"
             :current-user="currentUser"
+            :current-username="currentUsername"
           />
 
           <SettingsLog 
