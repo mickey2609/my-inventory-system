@@ -85,14 +85,20 @@ async function ensureTablesAndSeed() {
     )
   `);
 
-  // 新增：動態組別與班別主檔表（方便前端隨時清空與重新匯入）
   await dbRun(`
     CREATE TABLE IF NOT EXISTS ga_org_options (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      opt_type TEXT NOT NULL, -- 'GROUP' 或 'SHIFT'
+      opt_type TEXT NOT NULL,
       opt_value TEXT NOT NULL,
       sort_order INTEGER DEFAULT 0,
       UNIQUE(opt_type, opt_value)
+    )
+  `);
+
+  await dbRun(`
+    CREATE TABLE IF NOT EXISTS ga_meta_flags (
+      flag_key TEXT PRIMARY KEY,
+      flag_val TEXT DEFAULT ''
     )
   `);
 
@@ -120,6 +126,9 @@ async function ensureTablesAndSeed() {
     )
   `);
 
+  // 清除過去版本可能遺留的假帳號 ADMIN-總務管理員
+  await dbRun(`DELETE FROM ga_employees WHERE emp_id = 'ADMIN'`);
+
   // 補齊 200 項品項主檔
   const itemRow = await dbGet(`SELECT COUNT(*) AS cnt FROM ga_items`);
   const expectedItems = (seedData && Array.isArray(seedData.ITEMS)) ? seedData.ITEMS : [];
@@ -140,26 +149,29 @@ async function ensureTablesAndSeed() {
   }
 
   // 若組別/班別表完全為空（首次啟動），才寫入預設清單
+  const orgFlag = await dbGet(`SELECT flag_val FROM ga_meta_flags WHERE flag_key = 'org_seeded'`);
   const orgRow = await dbGet(`SELECT COUNT(*) AS cnt FROM ga_org_options`);
-  if (!orgRow || orgRow.cnt === 0) {
+  if (!orgFlag && (!orgRow || orgRow.cnt === 0)) {
     await dbRun('BEGIN TRANSACTION');
     try {
-      DEFAULT_DEPT_GROUPS.forEach((g, idx) => {
-        gaDb.run(`INSERT OR IGNORE INTO ga_org_options (opt_type, opt_value, sort_order) VALUES ('GROUP', ?, ?)`, [g, idx + 1]);
-      });
-      DEFAULT_SHIFTS.forEach((s, idx) => {
-        gaDb.run(`INSERT OR IGNORE INTO ga_org_options (opt_type, opt_value, sort_order) VALUES ('SHIFT', ?, ?)`, [s, idx + 1]);
-      });
+      for (let i = 0; i < DEFAULT_DEPT_GROUPS.length; i++) {
+        await dbRun(`INSERT OR IGNORE INTO ga_org_options (opt_type, opt_value, sort_order) VALUES ('GROUP', ?, ?)`, [DEFAULT_DEPT_GROUPS[i], i + 1]);
+      }
+      for (let i = 0; i < DEFAULT_SHIFTS.length; i++) {
+        await dbRun(`INSERT OR IGNORE INTO ga_org_options (opt_type, opt_value, sort_order) VALUES ('SHIFT', ?, ?)`, [DEFAULT_SHIFTS[i], i + 1]);
+      }
+      await dbRun(`INSERT OR REPLACE INTO ga_meta_flags (flag_key, flag_val) VALUES ('org_seeded', '1')`);
       await dbRun('COMMIT');
     } catch (e) {
       await dbRun('ROLLBACK').catch(() => {});
     }
   }
 
-  // 若員工表完全為空，才寫入初始種子員工（一旦透過介面清空重匯後，不會被舊種子覆蓋）
-  const empInitialized = await dbGet(`SELECT COUNT(*) AS cnt FROM ga_employees`);
+  // 僅在第一次初始化且尚未執行過重置時，寫入初始種子員工
+  const empFlag = await dbGet(`SELECT flag_val FROM ga_meta_flags WHERE flag_key = 'emp_seeded'`);
+  const empRow = await dbGet(`SELECT COUNT(*) AS cnt FROM ga_employees`);
   const expectedEmps = (seedData && Array.isArray(seedData.EMPLOYEES)) ? seedData.EMPLOYEES : [];
-  if ((!empInitialized || empInitialized.cnt === 0) && expectedEmps.length > 0) {
+  if (!empFlag && (!empRow || empRow.cnt === 0) && expectedEmps.length > 0) {
     await dbRun('BEGIN TRANSACTION');
     try {
       for (const emp of expectedEmps) {
@@ -169,6 +181,7 @@ async function ensureTablesAndSeed() {
           [emp.id, emp.name, `${emp.id}-${emp.name}`]
         );
       }
+      await dbRun(`INSERT OR REPLACE INTO ga_meta_flags (flag_key, flag_val) VALUES ('emp_seeded', '1')`);
       await dbRun('COMMIT');
     } catch (e) {
       await dbRun('ROLLBACK').catch(() => {});
@@ -223,6 +236,7 @@ router.post('/org-reset-import', async (req, res) => {
     let gCount = 0;
     if (clearGroups) {
       await dbRun(`DELETE FROM ga_org_options WHERE opt_type = 'GROUP'`);
+      await dbRun(`INSERT OR REPLACE INTO ga_meta_flags (flag_key, flag_val) VALUES ('org_seeded', '1')`);
       if (Array.isArray(groups)) {
         for (let i = 0; i < groups.length; i++) {
           const val = String(groups[i] || '').trim();
@@ -236,6 +250,7 @@ router.post('/org-reset-import', async (req, res) => {
     let sCount = 0;
     if (clearShifts) {
       await dbRun(`DELETE FROM ga_org_options WHERE opt_type = 'SHIFT'`);
+      await dbRun(`INSERT OR REPLACE INTO ga_meta_flags (flag_key, flag_val) VALUES ('org_seeded', '1')`);
       if (Array.isArray(shifts)) {
         for (let i = 0; i < shifts.length; i++) {
           const val = String(shifts[i] || '').trim();
@@ -249,6 +264,7 @@ router.post('/org-reset-import', async (req, res) => {
     let eCount = 0;
     if (clearEmployees) {
       await dbRun(`DELETE FROM ga_employees`);
+      await dbRun(`INSERT OR REPLACE INTO ga_meta_flags (flag_key, flag_val) VALUES ('emp_seeded', '1')`);
       if (Array.isArray(employees) && employees.length > 0) {
         for (const emp of employees) {
           const empId = String(emp.emp_id || '').trim();
@@ -267,12 +283,6 @@ router.post('/org-reset-import', async (req, res) => {
           );
           eCount++;
         }
-      } else {
-        // 避免完全為空時下次重啟被預設種子回填，寫入一筆佔位或保留空白標記
-        await dbRun(
-          `INSERT INTO ga_employees (emp_id, emp_name, full_label, dept_group, shift)
-           VALUES ('ADMIN', '總務管理員', 'ADMIN-總務管理員', '行政-總務', '')`
-        );
       }
     }
 
@@ -287,17 +297,22 @@ router.post('/org-reset-import', async (req, res) => {
   }
 });
 
-// 2. 現場幹部填單申請（PENDING，尚未扣庫存）
+// 2. 現場幹部填單申請（PENDING，尚未扣庫存；嚴格驗證領用人必須存在於清單中）
 router.post('/apply', async (req, res) => {
   const { apply_date, dept_group, shift, applicant, remark, items } = req.body;
-  if (!dept_group || !applicant || !Array.isArray(items) || items.length === 0) {
-    return res.status(400).json({ success: false, message: '請完整填寫組別、領用人與至少一項申請物品' });
+  if (!dept_group || !shift || !applicant || !Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ success: false, message: '請完整選擇領用組別、班別、領用人與至少一項申請物品' });
   }
 
-  const batchNo = 'GA-' + Date.now();
-  const dateStr = apply_date || new Date().toISOString().slice(0, 10);
-
   try {
+    const validEmp = await dbGet(`SELECT * FROM ga_employees WHERE full_label = ?`, [applicant]);
+    if (!validEmp) {
+      return res.status(400).json({ success: false, message: `領用人「${applicant}」不在有效人員清單中，請從清單內選取！` });
+    }
+
+    const batchNo = 'GA-' + Date.now();
+    const dateStr = apply_date || new Date().toISOString().slice(0, 10);
+
     await dbRun('BEGIN TRANSACTION');
     for (const row of items) {
       const txType = row.tx_type || '2-領用';
@@ -310,7 +325,7 @@ router.post('/apply', async (req, res) => {
           batchNo,
           dateStr,
           dept_group,
-          shift || '',
+          shift,
           row.category,
           txType,
           row.item_code,
@@ -430,13 +445,13 @@ router.post('/stock-move', async (req, res) => {
         batch_no, apply_date, dept_group, shift, category, tx_type,
         item_code, item_name, qty, unit, applicant, remark, status, issuer, issued_at
       ) VALUES (
-        ?, ?, '總務', '日班 8:00-17:00', ?, ?,
+        ?, ?, '行政-總務', '日班 8:00-17:00', ?, ?,
         ?, ?, ?, ?, ?, ?, 'COMPLETED', ?, datetime('now', 'localtime')
       )`,
       [
         batchNo, dateStr, item.category, tx_type,
         item.item_code, item.item_name, numQty, unit || item.unit,
-        operator || '總務', remark || '', operator || '總務'
+        operator || '行政-總務', remark || '', operator || '行政-總務'
       ]
     );
     await dbRun('COMMIT');

@@ -56,31 +56,42 @@
               </el-col>
               <el-col :xs="24" :sm="6" :md="5">
                 <el-form-item label="領用組別" required>
-                  <el-select v-model="applyForm.dept_group" filterable placeholder="請選擇組別" style="width: 100%;">
+                  <el-select
+                    v-model="applyForm.dept_group"
+                    filterable
+                    placeholder="請先選擇組別"
+                    style="width: 100%;"
+                    @change="onGroupOrShiftChange"
+                  >
                     <el-option v-for="g in meta.deptGroups" :key="g" :label="g" :value="g" />
                   </el-select>
                 </el-form-item>
               </el-col>
               <el-col :xs="24" :sm="6" :md="5">
-                <el-form-item label="班別">
-                  <el-select v-model="applyForm.shift" clearable placeholder="請選擇班別" style="width: 100%;">
+                <el-form-item label="班別" required>
+                  <el-select
+                    v-model="applyForm.shift"
+                    filterable
+                    placeholder="請選擇班別"
+                    style="width: 100%;"
+                    @change="onGroupOrShiftChange"
+                  >
                     <el-option v-for="s in meta.shifts" :key="s" :label="s" :value="s" />
                   </el-select>
                 </el-form-item>
               </el-col>
               <el-col :xs="24" :sm="6" :md="9">
-                <el-form-item label="領用人（輸入工號或姓名搜尋）" required>
+                <el-form-item label="領用人（選完組別與班別後，從清單選取）" required>
                   <el-select
                     v-model="applyForm.applicant"
                     filterable
-                    allow-create
-                    default-first-option
-                    placeholder="輸入工號或姓名搜尋"
+                    :disabled="!applyForm.dept_group || !applyForm.shift"
+                    :placeholder="applicantPlaceholder"
+                    no-data-text="此組別與班別尚無建檔人員"
                     style="width: 100%;"
-                    @change="onSelectApplicant"
                   >
                     <el-option
-                      v-for="emp in meta.employees"
+                      v-for="emp in filteredEmployeesByGroupAndShift"
                       :key="emp.emp_id"
                       :label="emp.full_label"
                       :value="emp.full_label"
@@ -644,15 +655,15 @@
       <div style="margin-top: 14px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
           <el-checkbox v-model="orgImportDialog.clearEmployees" style="color: #4ade80; font-weight: bold;">
-            清空並覆蓋【領用人名單】（支援從 Excel 直接複製貼上）
+            清空並覆蓋【領用人名單】（請貼上「工號、姓名、組別、班別」4 欄以支援組別×班別連動）
           </el-checkbox>
-          <span class="text-muted">格式：工號-姓名 或 工號 [Tab] 姓名 [Tab] 組別 [Tab] 班別</span>
+          <span class="text-muted">格式：工號 [Tab] 姓名 [Tab] 組別 [Tab] 班別</span>
         </div>
         <el-input
           v-model="orgImportDialog.employeesText"
           type="textarea"
           :rows="8"
-          placeholder="可直接從 Excel 複製貼上（支援以下任一格式）：&#10;801854-黃勝鴻&#10;800590	趙盈琁	進貨組	日班 8:00-17:00"
+          placeholder="請從 Excel 複製 4 欄（工號、姓名、組別、班別）貼上：&#10;801854	黃勝鴻	行政-總務	日班 8:00-17:00&#10;800590	趙盈琁	進貨組	日班 8:00-17:00"
         />
       </div>
 
@@ -738,6 +749,55 @@ const applyForm = ref({
     { categoryFilter: '', item_code: '', item_name: '', category: '', tx_type: '2-領用', qty: 1, unit: '支' }
   ]
 });
+
+// 依「組別 × 班別」精準篩選領用人員名單
+const filteredEmployeesByGroupAndShift = computed(() => {
+  const grp = (applyForm.value.dept_group || '').trim();
+  const sh = (applyForm.value.shift || '').trim();
+  if (!grp || !sh) return [];
+  return (meta.value.employees || []).filter(emp => {
+    const empGrp = (emp.dept_group || '').trim();
+    const empShift = (emp.shift || '').trim();
+    return empGrp === grp && empShift === sh;
+  });
+});
+
+const applicantPlaceholder = computed(() => {
+  if (!applyForm.value.dept_group) return '請先選擇左側「領用組別」';
+  if (!applyForm.value.shift) return '請先選擇左側「班別」';
+  const count = filteredEmployeesByGroupAndShift.value.length;
+  return count > 0
+    ? `請選擇領用人（符合條件共 ${count} 人，可輸入工號/姓名搜尋）`
+    : '此組別與班別尚無建檔人員';
+});
+
+// 切換組別或班別時，若已選領用人不屬於新組合則自動清空
+const onGroupOrShiftChange = () => {
+  if (!applyForm.value.applicant) return;
+  const stillValid = filteredEmployeesByGroupAndShift.value.some(
+    emp => emp.full_label === applyForm.value.applicant
+  );
+  if (!stillValid) {
+    applyForm.value.applicant = '';
+  }
+};
+
+// 若目前登入帳號有建檔在領用人清單內，自動帶入組別、班別與領用人
+const autoBindApplicantFromLoginUser = () => {
+  if (applyForm.value.applicant) return;
+  const uId = String(props.currentUsername || '').trim();
+  const uName = String(props.currentUser || '').trim();
+  if (!uId && !uName) return;
+
+  const matched = (meta.value.employees || []).find(
+    emp => (uId && emp.emp_id === uId) || (uName && emp.emp_name === uName)
+  );
+  if (matched) {
+    if (matched.dept_group) applyForm.value.dept_group = matched.dept_group;
+    if (matched.shift) applyForm.value.shift = matched.shift;
+    applyForm.value.applicant = matched.full_label;
+  }
+};
 
 // 庫存篩選
 const stockCategoryFilter = ref('');
@@ -852,19 +912,11 @@ const onSelectApplyItem = (row, code) => {
   }
 };
 
-// 選取領用人時，若該員工已有綁定組別或班別，自動帶出
-const onSelectApplicant = (val) => {
-  const found = meta.value.employees.find(e => e.full_label === val);
-  if (found) {
-    if (found.dept_group) applyForm.value.dept_group = found.dept_group;
-    if (found.shift) applyForm.value.shift = found.shift;
-  }
-};
-
 const fetchMeta = async () => {
   const res = await axios.get('/api/ga/meta');
   if (res.data.success) {
     meta.value = res.data;
+    autoBindApplicantFromLoginUser();
   }
 };
 
@@ -1019,8 +1071,14 @@ const submitOrgResetImport = async () => {
 
 const submitApply = async () => {
   const validItems = applyForm.value.items.filter(i => i.item_code && i.qty > 0);
-  if (!applyForm.value.dept_group || !applyForm.value.applicant || validItems.length === 0) {
-    return ElMessage.warning('請填寫組別、領用人並至少選擇一項物品');
+  if (!applyForm.value.dept_group || !applyForm.value.shift || !applyForm.value.applicant || validItems.length === 0) {
+    return ElMessage.warning('請完整選擇領用組別、班別、領用人並至少選擇一項物品');
+  }
+  const inList = filteredEmployeesByGroupAndShift.value.some(
+    emp => emp.full_label === applyForm.value.applicant
+  );
+  if (!inList) {
+    return ElMessage.warning('領用人必須從清單中選取！');
   }
   submitting.value = true;
   try {
