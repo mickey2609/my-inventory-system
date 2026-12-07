@@ -103,7 +103,13 @@
             <el-table :data="applyForm.items" border size="default" style="width: 100%; margin-bottom: 18px;">
               <el-table-column label="類別篩選" width="160">
                 <template #default="{ row }">
-                  <el-select v-model="row.categoryFilter" clearable placeholder="全部類別" style="width: 100%;">
+                  <el-select
+                    v-model="row.categoryFilter"
+                    clearable
+                    placeholder="全部類別"
+                    style="width: 100%;"
+                    @change="onCategoryFilterChange(row)"
+                  >
                     <el-option label="A-文具" value="A-文具" />
                     <el-option label="B-雜項" value="B-雜項" />
                     <el-option label="C-設備" value="C-設備" />
@@ -118,7 +124,7 @@
                   <el-select
                     v-model="row.item_code"
                     filterable
-                    placeholder="搜尋 A01 或 原子筆..."
+                    placeholder="點選或搜尋編號/品名..."
                     style="width: 100%;"
                     @change="(val) => onSelectApplyItem(row, val)"
                   >
@@ -399,7 +405,7 @@
 
             <el-table :data="dailyLogs" border stripe size="default" height="calc(100vh - 415px)">
               <el-table-column prop="apply_date" label="日期" width="110" />
-              <el-table-column prop="status" label="發放狀態" width="100" align="center">
+              <el-table-column prop="status" label="發放狀態" width="105" align="center">
                 <template #default="{ row }">
                   <el-tag v-if="row.status === 'COMPLETED'" type="success" effect="dark" size="small">已入庫/已發放</el-tag>
                   <el-tag v-else-if="row.status === 'PENDING'" type="warning" effect="dark" size="small">待發放</el-tag>
@@ -717,7 +723,10 @@ const lowStockCount = computed(() => meta.value.items.filter(i => i.current_stoc
 
 const filteredItems = (cat) => {
   if (!cat) return meta.value.items;
-  return meta.value.items.filter(i => i.category === cat);
+  const prefix = cat.charAt(0).toUpperCase();
+  return meta.value.items.filter(
+    i => i.category === cat || String(i.item_code || '').toUpperCase().startsWith(prefix)
+  );
 };
 
 const filteredStockItems = computed(() => {
@@ -741,6 +750,12 @@ const addApplyRow = () => {
   applyForm.value.items.push({
     categoryFilter: '', item_code: '', item_name: '', category: '', tx_type: '2-領用', qty: 1, unit: '支'
   });
+};
+
+const onCategoryFilterChange = (row) => {
+  row.item_code = '';
+  row.item_name = '';
+  row.category = row.categoryFilter || '';
 };
 
 const onSelectApplyItem = (row, code) => {
