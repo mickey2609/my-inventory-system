@@ -35,7 +35,7 @@ const dbAll = (sql, params = []) =>
     });
   });
 
-// 確保資料表與種子主檔存在（啟動時與讀取 /meta 時皆會檢查）
+// 確保資料表與種子主檔完整存在（使用 INSERT OR IGNORE 補齊缺少的品項，已存在的庫存不會被覆蓋）
 async function ensureTablesAndSeed() {
   await dbRun('PRAGMA journal_mode = WAL');
   await dbRun('PRAGMA synchronous = NORMAL');
@@ -90,10 +90,11 @@ async function ensureTablesAndSeed() {
   `);
 
   const itemRow = await dbGet(`SELECT COUNT(*) AS cnt FROM ga_items`);
-  if ((!itemRow || itemRow.cnt === 0) && seedData && Array.isArray(seedData.ITEMS)) {
+  const expectedItems = (seedData && Array.isArray(seedData.ITEMS)) ? seedData.ITEMS : [];
+  if ((!itemRow || itemRow.cnt < expectedItems.length) && expectedItems.length > 0) {
     await dbRun('BEGIN TRANSACTION');
     try {
-      for (const it of seedData.ITEMS) {
+      for (const it of expectedItems) {
         await dbRun(
           `INSERT OR IGNORE INTO ga_items (item_code, category, item_name, unit, current_stock, safety_stock)
            VALUES (?, ?, ?, ?, 0, 5)`,
@@ -101,17 +102,18 @@ async function ensureTablesAndSeed() {
         );
       }
       await dbRun('COMMIT');
-      console.log(`✅ [總務模組] 已自動匯入 ${seedData.ITEMS.length} 項文具耗材主檔！`);
+      console.log(`✅ [總務模組] 已自動補齊完整 ${expectedItems.length} 項文具耗材主檔（既有庫存完整保留）！`);
     } catch (e) {
       await dbRun('ROLLBACK').catch(() => {});
     }
   }
 
   const empRow = await dbGet(`SELECT COUNT(*) AS cnt FROM ga_employees`);
-  if ((!empRow || empRow.cnt === 0) && seedData && Array.isArray(seedData.EMPLOYEES)) {
+  const expectedEmps = (seedData && Array.isArray(seedData.EMPLOYEES)) ? seedData.EMPLOYEES : [];
+  if ((!empRow || empRow.cnt < expectedEmps.length) && expectedEmps.length > 0) {
     await dbRun('BEGIN TRANSACTION');
     try {
-      for (const emp of seedData.EMPLOYEES) {
+      for (const emp of expectedEmps) {
         await dbRun(
           `INSERT OR IGNORE INTO ga_employees (emp_id, emp_name, full_label)
            VALUES (?, ?, ?)`,
@@ -119,7 +121,7 @@ async function ensureTablesAndSeed() {
         );
       }
       await dbRun('COMMIT');
-      console.log(`✅ [總務模組] 已自動匯入 ${seedData.EMPLOYEES.length} 位員工名單！`);
+      console.log(`✅ [總務模組] 已自動補齊完整 ${expectedEmps.length} 位員工名單！`);
     } catch (e) {
       await dbRun('ROLLBACK').catch(() => {});
     }

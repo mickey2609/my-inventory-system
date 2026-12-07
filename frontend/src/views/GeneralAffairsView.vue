@@ -96,7 +96,7 @@
 
             <!-- 多筆品項清單 -->
             <div class="section-toolbar">
-              <span class="section-title">📋 申請物品明細（可一次新增多項，同批送出）</span>
+              <span class="section-title">📋 申請物品明細（請先選擇「類別篩選」，再選取該類別品項）</span>
               <el-button type="success" size="small" @click="addApplyRow">➕ 新增一列品項</el-button>
             </div>
 
@@ -106,7 +106,7 @@
                   <el-select
                     v-model="row.categoryFilter"
                     clearable
-                    placeholder="全部類別"
+                    placeholder="請先選類別"
                     style="width: 100%;"
                     @change="onCategoryFilterChange(row)"
                   >
@@ -124,7 +124,9 @@
                   <el-select
                     v-model="row.item_code"
                     filterable
-                    placeholder="點選或搜尋編號/品名..."
+                    :disabled="!row.categoryFilter"
+                    :placeholder="row.categoryFilter ? `請選擇 ${row.categoryFilter} 品項（共 ${filteredItems(row.categoryFilter).length} 項）...` : '請先在左側選擇類別'"
+                    no-data-text="此類別目前無品項"
                     style="width: 100%;"
                     @change="(val) => onSelectApplyItem(row, val)"
                   >
@@ -299,15 +301,16 @@
         <el-tab-pane label="📦 庫存總覽 / 進貨與期初匯入" name="stock">
           <div class="toolbar-row">
             <div class="toolbar-group">
-              <el-select v-model="stockCategoryFilter" clearable placeholder="全部類別" style="width: 150px;">
-                <el-option label="A-文具" value="A-文具" />
-                <el-option label="B-雜項" value="B-雜項" />
-                <el-option label="C-設備" value="C-設備" />
-                <el-option label="D-清潔用品" value="D-清潔用品" />
+              <el-select v-model="stockCategoryFilter" clearable placeholder="全部類別（共 200 項）" style="width: 190px;">
+                <el-option label="A-文具 (82項)" value="A-文具" />
+                <el-option label="B-雜項 (80項)" value="B-雜項" />
+                <el-option label="C-設備 (21項)" value="C-設備" />
+                <el-option label="D-清潔用品 (17項)" value="D-清潔用品" />
                 <el-option label="E-耗材" value="E-耗材" />
               </el-select>
               <el-input v-model="stockKeyword" clearable placeholder="搜尋編號或品名..." style="width: 240px;" />
               <el-checkbox v-model="onlyLowStock" style="color: #e2e8f0;">僅顯示低於安全存量</el-checkbox>
+              <el-tag type="info" effect="plain">顯示 {{ filteredStockItems.length }} 筆</el-tag>
             </div>
 
             <div class="toolbar-group" v-if="canManageGA">
@@ -721,8 +724,9 @@ const batchImportDialog = ref({ visible: false, rawText: '' });
 const validApplyCount = computed(() => applyForm.value.items.filter(i => i.item_code && i.qty > 0).length);
 const lowStockCount = computed(() => meta.value.items.filter(i => i.current_stock <= i.safety_stock).length);
 
+// 尚未選擇類別篩選前，不帶出任何品項；選擇類別後才列出該類別所有品項
 const filteredItems = (cat) => {
-  if (!cat) return meta.value.items;
+  if (!cat) return [];
   const prefix = cat.charAt(0).toUpperCase();
   return meta.value.items.filter(
     i => i.category === cat || String(i.item_code || '').toUpperCase().startsWith(prefix)
@@ -731,7 +735,11 @@ const filteredItems = (cat) => {
 
 const filteredStockItems = computed(() => {
   return meta.value.items.filter(item => {
-    if (stockCategoryFilter.value && item.category !== stockCategoryFilter.value) return false;
+    if (stockCategoryFilter.value) {
+      const prefix = stockCategoryFilter.value.charAt(0).toUpperCase();
+      const matchCat = item.category === stockCategoryFilter.value || String(item.item_code || '').toUpperCase().startsWith(prefix);
+      if (!matchCat) return false;
+    }
     if (onlyLowStock.value && item.current_stock > item.safety_stock) return false;
     if (stockKeyword.value) {
       const kw = stockKeyword.value.toLowerCase();
