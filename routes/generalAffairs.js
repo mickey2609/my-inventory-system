@@ -35,7 +35,27 @@ const dbAll = (sql, params = []) =>
     });
   });
 
-// 確保資料表與種子主檔完整存在（使用 INSERT OR IGNORE 補齊缺少的品項，已存在的庫存不會被覆蓋）
+const DEFAULT_DEPT_GROUPS = [
+  '進貨組', '上架組', '撿出組', '庫存組', '還貨組', '驗退組',
+  '行政組(管理)', '總務', '工務', 'HR_人事', '職安', '職護',
+  '物流技術', '現場維運科', '自動化維運處', '網路管理科',
+  '3PL服務1組', '3PL服務2組', '駐點單位', '清潔', '警衛'
+];
+
+const DEFAULT_SHIFTS = [
+  '日班 8:00-17:00',
+  '夜班 16:00-01:00',
+  '大夜班 00:30-09:00',
+  '早班 07:30-16:30',
+  '晚班 09:30-18:30'
+];
+
+const UNITS = [
+  '支', '盒', '打', '個', '罐', '台', '入', '條', '包', '本',
+  '捲', '卡', '塊', '瓶', '箱', '桶', '組', '雙', '對', '袋'
+];
+
+// 確保資料表與種子主檔完整存在
 async function ensureTablesAndSeed() {
   await dbRun('PRAGMA journal_mode = WAL');
   await dbRun('PRAGMA synchronous = NORMAL');
@@ -65,6 +85,17 @@ async function ensureTablesAndSeed() {
     )
   `);
 
+  // 新增：動態組別與班別主檔表（方便前端隨時清空與重新匯入）
+  await dbRun(`
+    CREATE TABLE IF NOT EXISTS ga_org_options (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      opt_type TEXT NOT NULL, -- 'GROUP' 或 'SHIFT'
+      opt_value TEXT NOT NULL,
+      sort_order INTEGER DEFAULT 0,
+      UNIQUE(opt_type, opt_value)
+    )
+  `);
+
   await dbRun(`
     CREATE TABLE IF NOT EXISTS ga_transactions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -89,6 +120,7 @@ async function ensureTablesAndSeed() {
     )
   `);
 
+  // 補齊 200 項品項主檔
   const itemRow = await dbGet(`SELECT COUNT(*) AS cnt FROM ga_items`);
   const expectedItems = (seedData && Array.isArray(seedData.ITEMS)) ? seedData.ITEMS : [];
   if ((!itemRow || itemRow.cnt < expectedItems.length) && expectedItems.length > 0) {
@@ -102,15 +134,32 @@ async function ensureTablesAndSeed() {
         );
       }
       await dbRun('COMMIT');
-      console.log(`✅ [總務模組] 已自動補齊完整 ${expectedItems.length} 項文具耗材主檔（既有庫存完整保留）！`);
     } catch (e) {
       await dbRun('ROLLBACK').catch(() => {});
     }
   }
 
-  const empRow = await dbGet(`SELECT COUNT(*) AS cnt FROM ga_employees`);
+  // 若組別/班別表完全為空（首次啟動），才寫入預設清單
+  const orgRow = await dbGet(`SELECT COUNT(*) AS cnt FROM ga_org_options`);
+  if (!orgRow || orgRow.cnt === 0) {
+    await dbRun('BEGIN TRANSACTION');
+    try {
+      DEFAULT_DEPT_GROUPS.forEach((g, idx) => {
+        gaDb.run(`INSERT OR IGNORE INTO ga_org_options (opt_type, opt_value, sort_order) VALUES ('GROUP', ?, ?)`, [g, idx + 1]);
+      });
+      DEFAULT_SHIFTS.forEach((s, idx) => {
+        gaDb.run(`INSERT OR IGNORE INTO ga_org_options (opt_type, opt_value, sort_order) VALUES ('SHIFT', ?, ?)`, [s, idx + 1]);
+      });
+      await dbRun('COMMIT');
+    } catch (e) {
+      await dbRun('ROLLBACK').catch(() => {});
+    }
+  }
+
+  // 若員工表完全為空，才寫入初始種子員工（一旦透過介面清空重匯後，不會被舊種子覆蓋）
+  const empInitialized = await dbGet(`SELECT COUNT(*) AS cnt FROM ga_employees`);
   const expectedEmps = (seedData && Array.isArray(seedData.EMPLOYEES)) ? seedData.EMPLOYEES : [];
-  if ((!empRow || empRow.cnt < expectedEmps.length) && expectedEmps.length > 0) {
+  if ((!empInitialized || empInitialized.cnt === 0) && expectedEmps.length > 0) {
     await dbRun('BEGIN TRANSACTION');
     try {
       for (const emp of expectedEmps) {
@@ -121,37 +170,15 @@ async function ensureTablesAndSeed() {
         );
       }
       await dbRun('COMMIT');
-      console.log(`✅ [總務模組] 已自動補齊完整 ${expectedEmps.length} 位員工名單！`);
     } catch (e) {
       await dbRun('ROLLBACK').catch(() => {});
     }
   }
 }
 
-// 伺服器啟動時立即執行一次初始化
 ensureTablesAndSeed().catch(err => console.error('❌ [總務模組] 啟動初始化錯誤:', err.message));
 
-const DEPT_GROUPS = [
-  '進貨組', '上架組', '撿出組', '庫存組', '還貨組', '驗退組',
-  '行政組(管理)', '總務', '工務', 'HR_人事', '職安', '職護',
-  '物流技術', '現場維運科', '自動化維運處', '網路管理科',
-  '3PL服務1組', '3PL服務2組', '駐點單位', '清潔', '警衛'
-];
-
-const SHIFTS = [
-  '日班 8:00-17:00',
-  '夜班 16:00-01:00',
-  '大夜班 00:30-09:00',
-  '早班 07:30-16:30',
-  '晚班 09:30-18:30'
-];
-
-const UNITS = [
-  '支', '盒', '打', '個', '罐', '台', '入', '條', '包', '本',
-  '捲', '卡', '塊', '瓶', '箱', '桶', '組', '雙', '對', '袋'
-];
-
-// 1. 取得品項主檔、即時庫存（含待發放預扣量）、員工名單
+// 1. 取得品項主檔、即時庫存、組別、班別、領用人清單
 router.get('/meta', async (req, res) => {
   try {
     await ensureTablesAndSeed();
@@ -168,6 +195,8 @@ router.get('/meta', async (req, res) => {
     `);
 
     const employees = await dbAll(`SELECT * FROM ga_employees ORDER BY emp_id ASC`);
+    const groupRows = await dbAll(`SELECT opt_value FROM ga_org_options WHERE opt_type = 'GROUP' ORDER BY sort_order ASC, id ASC`);
+    const shiftRows = await dbAll(`SELECT opt_value FROM ga_org_options WHERE opt_type = 'SHIFT' ORDER BY sort_order ASC, id ASC`);
     const pendingRow = await dbGet(`SELECT COUNT(*) AS cnt FROM ga_transactions WHERE status = 'PENDING'`);
 
     res.json({
@@ -175,11 +204,85 @@ router.get('/meta', async (req, res) => {
       items,
       employees,
       pendingCount: pendingRow ? pendingRow.cnt : 0,
-      deptGroups: DEPT_GROUPS,
-      shifts: SHIFTS,
+      deptGroups: groupRows.map(r => r.opt_value),
+      shifts: shiftRows.map(r => r.opt_value),
       units: UNITS
     });
   } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// 1.1 🌟 一鍵清空舊的「領用組別、班別、領用人」並重新匯入新名單
+router.post('/org-reset-import', async (req, res) => {
+  const { clearGroups, groups, clearShifts, shifts, clearEmployees, employees } = req.body;
+
+  try {
+    await dbRun('BEGIN TRANSACTION');
+
+    let gCount = 0;
+    if (clearGroups) {
+      await dbRun(`DELETE FROM ga_org_options WHERE opt_type = 'GROUP'`);
+      if (Array.isArray(groups)) {
+        for (let i = 0; i < groups.length; i++) {
+          const val = String(groups[i] || '').trim();
+          if (!val) continue;
+          await dbRun(`INSERT OR IGNORE INTO ga_org_options (opt_type, opt_value, sort_order) VALUES ('GROUP', ?, ?)`, [val, i + 1]);
+          gCount++;
+        }
+      }
+    }
+
+    let sCount = 0;
+    if (clearShifts) {
+      await dbRun(`DELETE FROM ga_org_options WHERE opt_type = 'SHIFT'`);
+      if (Array.isArray(shifts)) {
+        for (let i = 0; i < shifts.length; i++) {
+          const val = String(shifts[i] || '').trim();
+          if (!val) continue;
+          await dbRun(`INSERT OR IGNORE INTO ga_org_options (opt_type, opt_value, sort_order) VALUES ('SHIFT', ?, ?)`, [val, i + 1]);
+          sCount++;
+        }
+      }
+    }
+
+    let eCount = 0;
+    if (clearEmployees) {
+      await dbRun(`DELETE FROM ga_employees`);
+      if (Array.isArray(employees) && employees.length > 0) {
+        for (const emp of employees) {
+          const empId = String(emp.emp_id || '').trim();
+          const empName = String(emp.emp_name || '').trim();
+          const deptGroup = String(emp.dept_group || '').trim();
+          const shift = String(emp.shift || '').trim();
+          if (!empId && !empName) continue;
+          const finalId = empId || empName;
+          const finalName = empName || empId;
+          const fullLabel = empId && empName && empId !== empName ? `${empId}-${empName}` : finalName;
+
+          await dbRun(
+            `INSERT OR REPLACE INTO ga_employees (emp_id, emp_name, full_label, dept_group, shift)
+             VALUES (?, ?, ?, ?, ?)`,
+            [finalId, finalName, fullLabel, deptGroup, shift]
+          );
+          eCount++;
+        }
+      } else {
+        // 避免完全為空時下次重啟被預設種子回填，寫入一筆佔位或保留空白標記
+        await dbRun(
+          `INSERT INTO ga_employees (emp_id, emp_name, full_label, dept_group, shift)
+           VALUES ('ADMIN', '總務管理員', 'ADMIN-總務管理員', '行政-總務', '')`
+        );
+      }
+    }
+
+    await dbRun('COMMIT');
+    res.json({
+      success: true,
+      message: `已成功清空舊資料並重新匯入（組別 ${gCount} 筆、班別 ${sCount} 筆、領用人 ${eCount} 筆）！`
+    });
+  } catch (err) {
+    await dbRun('ROLLBACK').catch(() => {});
     res.status(500).json({ success: false, message: err.message });
   }
 });

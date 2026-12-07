@@ -22,7 +22,10 @@
         </el-tag>
       </div>
 
-      <div class="header-right">
+      <div class="header-right" style="display: flex; gap: 8px;">
+        <el-button v-if="canManageGA" type="warning" size="small" @click="openOrgImportDialog">
+          ⚙️ 重置/匯入組別・班別・領用人
+        </el-button>
         <el-button type="primary" size="small" @click="refreshAll" :loading="loading">
           🔄 重新整理資料
         </el-button>
@@ -72,8 +75,9 @@
                     filterable
                     allow-create
                     default-first-option
-                    placeholder="輸入工號或姓名（如 800590）"
+                    placeholder="輸入工號或姓名搜尋"
                     style="width: 100%;"
+                    @change="onSelectApplicant"
                   >
                     <el-option
                       v-for="emp in meta.employees"
@@ -595,6 +599,70 @@
         <el-button type="primary" @click="submitBatchImport">執行批次更新庫存</el-button>
       </template>
     </el-dialog>
+
+    <!-- 彈窗 4：一鍵清空舊資料並重新匯入「領用組別、班別、領用人」 -->
+    <el-dialog v-model="orgImportDialog.visible" title="⚙️ 清空舊資料並重新匯入（領用組別・班別・領用人）" width="760px" top="4vh">
+      <div class="dark-warn-bar" style="margin-bottom: 12px;">
+        <span>⚠️ 勾選「清空舊資料並覆蓋」後按確定，系統會先刪除該欄位的全部舊資料，再寫入下方貼上的新名單（已送出的歷史申請與庫存紀錄不受影響）。</span>
+      </div>
+
+      <el-row :gutter="16">
+        <!-- 1. 領用組別 -->
+        <el-col :xs="24" :sm="12">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+            <el-checkbox v-model="orgImportDialog.clearGroups" style="color: #38bdf8; font-weight: bold;">
+              清空並覆蓋【領用組別】
+            </el-checkbox>
+            <span class="text-muted">每行一個組別</span>
+          </div>
+          <el-input
+            v-model="orgImportDialog.groupsText"
+            type="textarea"
+            :rows="7"
+            placeholder="進貨組&#10;上架組&#10;撿出組&#10;行政-總務"
+          />
+        </el-col>
+
+        <!-- 2. 班別 -->
+        <el-col :xs="24" :sm="12">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+            <el-checkbox v-model="orgImportDialog.clearShifts" style="color: #38bdf8; font-weight: bold;">
+              清空並覆蓋【班別】
+            </el-checkbox>
+            <span class="text-muted">每行一個班別</span>
+          </div>
+          <el-input
+            v-model="orgImportDialog.shiftsText"
+            type="textarea"
+            :rows="7"
+            placeholder="日班 8:00-17:00&#10;夜班 16:00-01:00&#10;大夜班 00:30-09:00"
+          />
+        </el-col>
+      </el-row>
+
+      <!-- 3. 領用人 -->
+      <div style="margin-top: 14px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+          <el-checkbox v-model="orgImportDialog.clearEmployees" style="color: #4ade80; font-weight: bold;">
+            清空並覆蓋【領用人名單】（支援從 Excel 直接複製貼上）
+          </el-checkbox>
+          <span class="text-muted">格式：工號-姓名 或 工號 [Tab] 姓名 [Tab] 組別 [Tab] 班別</span>
+        </div>
+        <el-input
+          v-model="orgImportDialog.employeesText"
+          type="textarea"
+          :rows="8"
+          placeholder="可直接從 Excel 複製貼上（支援以下任一格式）：&#10;801854-黃勝鴻&#10;800590	趙盈琁	進貨組	日班 8:00-17:00"
+        />
+      </div>
+
+      <template #footer>
+        <el-button @click="orgImportDialog.visible = false">取消</el-button>
+        <el-button type="danger" :loading="submitting" @click="submitOrgResetImport">
+          🗑️ 確認刪除舊資料並重新匯入
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -628,7 +696,6 @@ const borrowedList = ref([]);
 const logList = ref([]);
 const selectedPendingIds = ref([]);
 
-// 目前登入使用者的組別與發放人識別
 const currentUserStaffGroup = ref('');
 const issuerName = ref('');
 
@@ -664,7 +731,7 @@ const todayStr = new Date().toISOString().slice(0, 10);
 const applyForm = ref({
   apply_date: todayStr,
   dept_group: '',
-  shift: '日班 8:00-17:00',
+  shift: '',
   applicant: '',
   remark: '',
   items: [
@@ -721,10 +788,20 @@ const stockMoveDialog = ref({ visible: false, title: '', tx_type: '1-進貨', ap
 const upsertDialog = ref({ visible: false, isEdit: false, item_code: '', category: 'A-文具', item_name: '', unit: '支', current_stock: 0, safety_stock: 5 });
 const batchImportDialog = ref({ visible: false, rawText: '' });
 
+// 組織與領用人重置匯入彈窗
+const orgImportDialog = ref({
+  visible: false,
+  clearGroups: true,
+  groupsText: '',
+  clearShifts: true,
+  shiftsText: '',
+  clearEmployees: true,
+  employeesText: ''
+});
+
 const validApplyCount = computed(() => applyForm.value.items.filter(i => i.item_code && i.qty > 0).length);
 const lowStockCount = computed(() => meta.value.items.filter(i => i.current_stock <= i.safety_stock).length);
 
-// 尚未選擇類別篩選前，不帶出任何品項；選擇類別後才列出該類別所有品項
 const filteredItems = (cat) => {
   if (!cat) return [];
   const prefix = cat.charAt(0).toUpperCase();
@@ -772,6 +849,15 @@ const onSelectApplyItem = (row, code) => {
     row.item_name = found.item_name;
     row.category = found.category;
     row.unit = found.unit;
+  }
+};
+
+// 選取領用人時，若該員工已有綁定組別或班別，自動帶出
+const onSelectApplicant = (val) => {
+  const found = meta.value.employees.find(e => e.full_label === val);
+  if (found) {
+    if (found.dept_group) applyForm.value.dept_group = found.dept_group;
+    if (found.shift) applyForm.value.shift = found.shift;
   }
 };
 
@@ -841,6 +927,93 @@ const refreshAll = async () => {
     ]);
   } finally {
     loading.value = false;
+  }
+};
+
+// 開啟清空與重新匯入「領用組別、班別、領用人」視窗
+const openOrgImportDialog = () => {
+  orgImportDialog.value = {
+    visible: true,
+    clearGroups: true,
+    groupsText: (meta.value.deptGroups || []).join('\n'),
+    clearShifts: true,
+    shiftsText: (meta.value.shifts || []).join('\n'),
+    clearEmployees: true,
+    employeesText: ''
+  };
+};
+
+const submitOrgResetImport = async () => {
+  const groups = orgImportDialog.value.groupsText
+    .split(/\r?\n/)
+    .map(s => s.trim())
+    .filter(Boolean);
+
+  const shifts = orgImportDialog.value.shiftsText
+    .split(/\r?\n/)
+    .map(s => s.trim())
+    .filter(Boolean);
+
+  const empLines = orgImportDialog.value.employeesText
+    .split(/\r?\n/)
+    .map(s => s.trim())
+    .filter(Boolean);
+
+  const employees = [];
+  for (const line of empLines) {
+    if (line.includes('\t') || line.includes(',')) {
+      const cols = line.split(/[\t,]+/).map(c => c.trim());
+      employees.push({
+        emp_id: cols[0] || '',
+        emp_name: cols[1] || cols[0] || '',
+        dept_group: cols[2] || '',
+        shift: cols[3] || ''
+      });
+    } else if (line.includes('-')) {
+      const idx = line.indexOf('-');
+      employees.push({
+        emp_id: line.slice(0, idx).trim(),
+        emp_name: line.slice(idx + 1).trim(),
+        dept_group: '',
+        shift: ''
+      });
+    } else {
+      employees.push({ emp_id: line, emp_name: line, dept_group: '', shift: '' });
+    }
+  }
+
+  try {
+    await ElMessageBox.confirm(
+      '確定要刪除勾選項目的舊名單並重新匯入嗎？（若領用人文字框留白並勾選清空，舊領用人名單將會被清除）',
+      '確認清空並覆蓋名單',
+      { type: 'warning', confirmButtonText: '確認執行', cancelButtonText: '取消' }
+    );
+  } catch (e) {
+    return;
+  }
+
+  submitting.value = true;
+  try {
+    const res = await axios.post('/api/ga/org-reset-import', {
+      clearGroups: orgImportDialog.value.clearGroups,
+      groups,
+      clearShifts: orgImportDialog.value.clearShifts,
+      shifts,
+      clearEmployees: orgImportDialog.value.clearEmployees,
+      employees
+    });
+    if (res.data.success) {
+      ElMessage.success(res.data.message);
+      orgImportDialog.value.visible = false;
+      applyForm.value.dept_group = '';
+      applyForm.value.shift = '';
+      applyForm.value.applicant = '';
+      await refreshAll();
+    }
+  } catch (err) {
+    ElMessage.error(err.response?.data?.message || '匯入失敗');
+  } finally {
+    submitting.value = false;
   }
 };
 
