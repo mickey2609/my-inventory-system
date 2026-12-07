@@ -758,7 +758,9 @@ const filteredEmployeesByGroupAndShift = computed(() => {
   return (meta.value.employees || []).filter(emp => {
     const empGrp = (emp.dept_group || '').trim();
     const empShift = (emp.shift || '').trim();
-    return empGrp === grp && empShift === sh;
+    const groupMatch = empGrp === grp;
+    const shiftMatch = empShift === sh || sh.startsWith(empShift) || empShift.startsWith(sh);
+    return groupMatch && shiftMatch;
   });
 });
 
@@ -1013,11 +1015,14 @@ const submitOrgResetImport = async () => {
 
   const employees = [];
   for (const line of empLines) {
-    if (line.includes('\t') || line.includes(',')) {
-      const cols = line.split(/[\t,]+/).map(c => c.trim());
+    // 支援 Tab、逗號、或 2 個以上連續空白分隔
+    const cols = line.split(/[\t,]+|\s{2,}/).map(c => c.trim()).filter(Boolean);
+    if (cols.length >= 2) {
+      // 自動跳過表頭標題列
+      if (['員編', '工號', 'emp_id'].includes(cols[0])) continue;
       employees.push({
         emp_id: cols[0] || '',
-        emp_name: cols[1] || cols[0] || '',
+        emp_name: cols[1] || '',
         dept_group: cols[2] || '',
         shift: cols[3] || ''
       });
@@ -1036,7 +1041,7 @@ const submitOrgResetImport = async () => {
 
   try {
     await ElMessageBox.confirm(
-      '確定要刪除勾選項目的舊名單並重新匯入嗎？（若領用人文字框留白並勾選清空，舊領用人名單將會被清除）',
+      `即將寫入：組別 ${groups.length} 筆、班別 ${shifts.length} 筆、領用人 ${employees.length} 筆。確定執行？`,
       '確認清空並覆蓋名單',
       { type: 'warning', confirmButtonText: '確認執行', cancelButtonText: '取消' }
     );
