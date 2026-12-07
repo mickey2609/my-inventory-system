@@ -24,7 +24,7 @@
 
       <div class="header-right" style="display: flex; gap: 8px;">
         <el-button v-if="canManageGA" type="warning" size="small" @click="openOrgImportDialog">
-          ⚙️ 重置/匯入組別・班別・領用人
+          ⚙️ Excel 重置/匯入組別・班別・領用人
         </el-button>
         <el-button type="primary" size="small" @click="refreshAll" :loading="loading">
           🔄 重新整理資料
@@ -611,10 +611,37 @@
       </template>
     </el-dialog>
 
-    <!-- 彈窗 4：一鍵清空舊資料並重新匯入「領用組別、班別、領用人」 -->
-    <el-dialog v-model="orgImportDialog.visible" title="⚙️ 清空舊資料並重新匯入（領用組別・班別・領用人）" width="760px" top="4vh">
-      <div class="dark-warn-bar" style="margin-bottom: 12px;">
-        <span>⚠️ 勾選「清空舊資料並覆蓋」後按確定，系統會先刪除該欄位的全部舊資料，再寫入下方貼上的新名單（已送出的歷史申請與庫存紀錄不受影響）。</span>
+    <!-- 彈窗 4：Excel 檔案匯入或貼上重置「領用組別、班別、領用人」 -->
+    <el-dialog v-model="orgImportDialog.visible" title="⚙️ Excel 匯入重置（領用組別・班別・領用人）" width="760px" top="4vh">
+      <div class="dark-warn-bar" style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+        <span>⚠️ 匯入後會先清空勾選項目的舊名單，再寫入新資料（已送出的歷史申請與庫存不受影響）。</span>
+        <el-button type="success" size="small" @click="downloadOrgExcelTemplate">
+          📥 下載標準 Excel 匯入範本 (.xlsx)
+        </el-button>
+      </div>
+
+      <!-- Excel 檔案上傳區塊 -->
+      <div style="background: #0f172a; border: 1px dashed #38bdf8; border-radius: 8px; padding: 14px; margin-bottom: 14px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
+        <div>
+          <div style="font-weight: bold; color: #38bdf8; margin-bottom: 4px;">📂 方式一：直接上傳 Excel 檔案（支援 .xlsx / .xls / .csv）</div>
+          <div style="font-size: 12px; color: #94a3b8;">系統會自動讀取 Excel 內的「領用組別」、「班別」與「領用人（員編、姓名、組別、班別）」</div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <input
+            ref="orgExcelInputRef"
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            style="display: none;"
+            @change="handleOrgExcelFileChange"
+          />
+          <el-button type="primary" @click="orgExcelInputRef && orgExcelInputRef.click()">
+            選擇 Excel 檔案
+          </el-button>
+        </div>
+      </div>
+
+      <div style="font-size: 12px; color: #94a3b8; margin-bottom: 8px;">
+        📝 方式二：也可在下方直接檢視或微調解析後的清單內容（預覽確認筆數）：
       </div>
 
       <el-row :gutter="16">
@@ -622,15 +649,14 @@
         <el-col :xs="24" :sm="12">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
             <el-checkbox v-model="orgImportDialog.clearGroups" style="color: #38bdf8; font-weight: bold;">
-              清空並覆蓋【領用組別】
+              覆蓋【領用組別】({{ parsedPreviewCounts.groups }} 筆)
             </el-checkbox>
-            <span class="text-muted">每行一個組別</span>
           </div>
           <el-input
             v-model="orgImportDialog.groupsText"
             type="textarea"
-            :rows="7"
-            placeholder="進貨組&#10;上架組&#10;撿出組&#10;行政-總務"
+            :rows="6"
+            placeholder="上傳 Excel 後自動帶入，或手動每行輸入一個組別"
           />
         </el-col>
 
@@ -638,15 +664,14 @@
         <el-col :xs="24" :sm="12">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
             <el-checkbox v-model="orgImportDialog.clearShifts" style="color: #38bdf8; font-weight: bold;">
-              清空並覆蓋【班別】
+              覆蓋【班別】({{ parsedPreviewCounts.shifts }} 筆)
             </el-checkbox>
-            <span class="text-muted">每行一個班別</span>
           </div>
           <el-input
             v-model="orgImportDialog.shiftsText"
             type="textarea"
-            :rows="7"
-            placeholder="日班 8:00-17:00&#10;夜班 16:00-01:00&#10;大夜班 00:30-09:00"
+            :rows="6"
+            placeholder="上傳 Excel 後自動帶入，或手動每行輸入一個班別"
           />
         </el-col>
       </el-row>
@@ -655,22 +680,22 @@
       <div style="margin-top: 14px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
           <el-checkbox v-model="orgImportDialog.clearEmployees" style="color: #4ade80; font-weight: bold;">
-            清空並覆蓋【領用人名單】（請貼上「工號、姓名、組別、班別」4 欄以支援組別×班別連動）
+            覆蓋【領用人名單】({{ parsedPreviewCounts.employees }} 筆)
           </el-checkbox>
-          <span class="text-muted">格式：工號 [Tab] 姓名 [Tab] 組別 [Tab] 班別</span>
+          <span class="text-muted">欄位順序：員編 ｜ 姓名 ｜ 組別 ｜ 班別</span>
         </div>
         <el-input
           v-model="orgImportDialog.employeesText"
           type="textarea"
-          :rows="8"
-          placeholder="請從 Excel 複製 4 欄（工號、姓名、組別、班別）貼上：&#10;801854	黃勝鴻	行政-總務	日班 8:00-17:00&#10;800590	趙盈琁	進貨組	日班 8:00-17:00"
+          :rows="7"
+          placeholder="上傳 Excel 後會自動顯示解析出的領用人資料（格式：員編 [Tab] 姓名 [Tab] 組別 [Tab] 班別）"
         />
       </div>
 
       <template #footer>
         <el-button @click="orgImportDialog.visible = false">取消</el-button>
         <el-button type="danger" :loading="submitting" @click="submitOrgResetImport">
-          🗑️ 確認刪除舊資料並重新匯入
+          🗑️ 確認刪除舊資料並寫入新名單
         </el-button>
       </template>
     </el-dialog>
@@ -750,7 +775,7 @@ const applyForm = ref({
   ]
 });
 
-// 依「組別 × 班別」精準篩選領用人員名單
+// 依「組別 × 班別」精準篩選領用人員名單（支援班別前綴彈性比對）
 const filteredEmployeesByGroupAndShift = computed(() => {
   const grp = (applyForm.value.dept_group || '').trim();
   const sh = (applyForm.value.shift || '').trim();
@@ -851,6 +876,7 @@ const upsertDialog = ref({ visible: false, isEdit: false, item_code: '', categor
 const batchImportDialog = ref({ visible: false, rawText: '' });
 
 // 組織與領用人重置匯入彈窗
+const orgExcelInputRef = ref(null);
 const orgImportDialog = ref({
   visible: false,
   clearGroups: true,
@@ -859,6 +885,18 @@ const orgImportDialog = ref({
   shiftsText: '',
   clearEmployees: true,
   employeesText: ''
+});
+
+const parsedPreviewCounts = computed(() => {
+  const groups = orgImportDialog.value.groupsText.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const shifts = orgImportDialog.value.shiftsText.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const empLines = orgImportDialog.value.employeesText.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  let empCnt = 0;
+  for (const line of empLines) {
+    const cols = line.split(/[\t,]+|\s{2,}/).map(c => c.trim()).filter(Boolean);
+    if (cols.length >= 2 && !['員編', '工號', 'emp_id'].includes(cols[0])) empCnt++;
+  }
+  return { groups: groups.length, shifts: shifts.length, employees: empCnt };
 });
 
 const validApplyCount = computed(() => applyForm.value.items.filter(i => i.item_code && i.qty > 0).length);
@@ -984,7 +1022,7 @@ const refreshAll = async () => {
   }
 };
 
-// 開啟清空與重新匯入「領用組別、班別、領用人」視窗
+// 開啟 Excel 匯入重置「領用組別、班別、領用人」視窗
 const openOrgImportDialog = () => {
   orgImportDialog.value = {
     visible: true,
@@ -995,6 +1033,80 @@ const openOrgImportDialog = () => {
     clearEmployees: true,
     employeesText: ''
   };
+};
+
+// 下載標準 Excel 範本檔
+const downloadOrgExcelTemplate = async () => {
+  const XLSX = (await import('xlsx')).default || await import('xlsx');
+  const wb = XLSX.utils.book_new();
+
+  const empSheetData = [
+    { '員編': '800758', '姓名': '周明瑩', '組別': '庫存作業組', '班別': '日班' },
+    { '員編': '801705', '姓名': '黃翊婷', '組別': '庫存作業組', '班別': '日班' },
+    { '員編': '801881', '姓名': '林家齊', '組別': '還貨作業組', '班別': '日班' }
+  ];
+  const wsEmp = XLSX.utils.json_to_sheet(empSheetData);
+  XLSX.utils.book_append_sheet(wb, wsEmp, '領用人名單');
+
+  const grpSheetData = (meta.value.deptGroups && meta.value.deptGroups.length > 0
+    ? meta.value.deptGroups
+    : ['庫存作業組', '還貨作業組', '行政-總務']
+  ).map(g => ({ '領用組別': g }));
+  const wsGrp = XLSX.utils.json_to_sheet(grpSheetData);
+  XLSX.utils.book_append_sheet(wb, wsGrp, '領用組別');
+
+  const shiftSheetData = (meta.value.shifts && meta.value.shifts.length > 0
+    ? meta.value.shifts
+    : ['日班', '夜班', '大夜班']
+  ).map(s => ({ '班別': s }));
+  const wsShift = XLSX.utils.json_to_sheet(shiftSheetData);
+  XLSX.utils.book_append_sheet(wb, wsShift, '班別');
+
+  XLSX.writeFile(wb, '總務領用組別班別人員匯入範本.xlsx');
+};
+
+// 讀取使用者上傳的 Excel 檔案
+const handleOrgExcelFileChange = async (event) => {
+  const file = event.target.files ? event.target.files[0] : null;
+  if (!file) return;
+
+  try {
+    const XLSX = (await import('xlsx')).default || await import('xlsx');
+    const arrayBuffer = await file.arrayBuffer();
+    const wb = XLSX.read(arrayBuffer, { type: 'array' });
+
+    const groupSet = new Set();
+    const shiftSet = new Set();
+    const empLines = [];
+
+    for (const sheetName of wb.SheetNames) {
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: '' });
+      for (const r of rows) {
+        const grpVal = String(r['領用組別'] || r['組別'] || r['部門'] || '').trim();
+        if (grpVal) groupSet.add(grpVal);
+
+        const shiftVal = String(r['班別'] || '').trim();
+        if (shiftVal) shiftSet.add(shiftVal);
+
+        const empId = String(r['員編'] || r['工號'] || r['帳號'] || r['emp_id'] || '').trim();
+        const empName = String(r['姓名'] || r['領用人'] || r['name'] || '').trim();
+        if (empId || empName) {
+          if (['員編', '工號'].includes(empId)) continue;
+          empLines.push(`${empId || empName}\t${empName || empId}\t${grpVal}\t${shiftVal}`);
+        }
+      }
+    }
+
+    if (groupSet.size > 0) orgImportDialog.value.groupsText = Array.from(groupSet).join('\n');
+    if (shiftSet.size > 0) orgImportDialog.value.shiftsText = Array.from(shiftSet).join('\n');
+    if (empLines.length > 0) orgImportDialog.value.employeesText = empLines.join('\n');
+
+    ElMessage.success(`✅ 成功讀取 Excel！共解析組別 ${groupSet.size} 筆、班別 ${shiftSet.size} 筆、領用人 ${empLines.length} 筆，請確認無誤後按下方紅色按鈕寫入。`);
+  } catch (err) {
+    ElMessage.error('讀取 Excel 檔案失敗：' + err.message);
+  } finally {
+    if (event.target) event.target.value = '';
+  }
 };
 
 const submitOrgResetImport = async () => {
@@ -1015,10 +1127,8 @@ const submitOrgResetImport = async () => {
 
   const employees = [];
   for (const line of empLines) {
-    // 支援 Tab、逗號、或 2 個以上連續空白分隔
     const cols = line.split(/[\t,]+|\s{2,}/).map(c => c.trim()).filter(Boolean);
     if (cols.length >= 2) {
-      // 自動跳過表頭標題列
       if (['員編', '工號', 'emp_id'].includes(cols[0])) continue;
       employees.push({
         emp_id: cols[0] || '',
