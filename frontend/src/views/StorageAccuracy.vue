@@ -2511,6 +2511,28 @@ export default {
   },
   methods: {
     // 存放健康度計算（才數使用率 = 已佔用才數 / 設定存放才數 × 100%）
+    expandXRange(xStart, xEnd) {
+      const s = String(xStart || '').trim().toUpperCase()
+      const e = String(xEnd || '').trim().toUpperCase()
+      if (!s || !e || s === e) return [s]
+      const ms = s.match(/^([A-Z]+)(\d+)$/)
+      const me = e.match(/^([A-Z]+)(\d+)$/)
+      if (ms && me && ms[1] === me[1]) {
+        const prefix = ms[1]
+        const padLen = ms[2].length
+        const n1 = parseInt(ms[2], 10)
+        const n2 = parseInt(me[2], 10)
+        const step = n1 <= n2 ? 1 : -1
+        const list = []
+        for (let n = n1; step > 0 ? n <= n2 : n >= n2; n += step) {
+          list.push(`${prefix}${String(n).padStart(padLen, '0')}`)
+          if (list.length > 200) break
+        }
+        return list
+      }
+      return [s, e]
+    },
+
     evaluateCubicHealth(usedCf, maxCf) {
       const used = Number(usedCf || 0)
       const cap = Number(maxCf || 0)
@@ -2563,7 +2585,7 @@ export default {
     getRuleCubicMetric(r) {
       const fl = String(r.floor || '').trim()
       const baseFl = fl.startsWith('2F') ? '2F' : fl
-      const xList = expandXRange(r.x_start, r.x_end)
+      const xList = this.expandXRange(r.x_start, r.x_end)
       const y1 = Math.min(parseInt(r.y_start || '0', 10), parseInt(r.y_end || '999', 10))
       const y2 = Math.max(parseInt(r.y_start || '0', 10), parseInt(r.y_end || '999', 10))
       const bySlot = this.report.bySlot || {}
