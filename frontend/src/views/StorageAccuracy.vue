@@ -92,7 +92,9 @@
       </div>
 
       <div class="header-right">
-        <span v-if="uploadProgressText" class="upload-status-pill">{{ uploadProgressText }}</span>
+        <span v-if="uploadProgressText || bgSyncing" class="upload-status-pill">
+          {{ uploadProgressText || '背景同步重算中...' }}
+        </span>
         <el-button
           v-if="isSysAdmin"
           size="mini"
@@ -103,7 +105,7 @@
         >
           上傳 80庫 CSV
         </el-button>
-        <el-button size="mini" type="primary" icon="el-icon-refresh" @click="refreshAll">
+        <el-button size="mini" type="primary" icon="el-icon-refresh" @click="refreshAll({ silent: false, force: true })">
           重新計算
         </el-button>
       </div>
@@ -115,7 +117,7 @@
         :is="activeTabComponent"
         ref="activeTabRef"
         v-bind="activeTabProps"
-        @refresh="refreshAll"
+        @refresh="handleSilentRefresh"
         @apply-mode="applyModeFromSim"
         @save="saveModeSettings"
       />
@@ -148,6 +150,7 @@ export default {
       activeTab: 'dashboard',
       simSubView: 'ROUTE',
       loading: false,
+      bgSyncing: false,
       uploading: false,
       uploadProgressText: '',
       detectedAuth: {
@@ -344,25 +347,41 @@ export default {
         }, 400)
         return
       }
-      await this.refreshAll()
+      await this.refreshAll({ silent: false, force: false })
       if (this.rules.length === 0 && !this.report.hasData && attempt < 25) {
         setTimeout(() => {
           this.initLoadWithRetry(attempt + 1)
         }, 500)
       }
     },
-    async refreshAll() {
-      if (this.activeTab === 'ai_diagnosis') {
+    handleSilentRefresh() {
+      this.refreshAll({ silent: true, force: false })
+    },
+    async refreshAll(options = {}) {
+      const isSilent = Boolean(options && options.silent)
+      const isForce = Boolean(options && options.force)
+
+      if (this.activeTab === 'ai_diagnosis' && !isSilent) {
         await this.fetchAiDiagnosis()
         return
       }
-      this.loading = true
+
+      if (isSilent) this.bgSyncing = true
+      else this.loading = true
+
       try {
-        const [modeRes, ruleRes, lookupRes] = await Promise.all([
+        const forceQuery = isForce ? '?force=1' : ''
+        const needLookup = !isSilent || this.lookupOptions.skus.length === 0
+        const reqs = [
           axios.get('/api/storage-accuracy/mode-settings'),
-          axios.get('/api/storage-accuracy/rules'),
-          axios.get('/api/storage-accuracy/lookup-options')
-        ])
+          axios.get('/api/storage-accuracy/rules')
+        ]
+        if (needLookup) {
+          reqs.push(axios.get(`/api/storage-accuracy/lookup-options${forceQuery}`))
+        }
+
+        const [modeRes, ruleRes, lookupRes] = await Promise.all(reqs)
+
         if (modeRes.data?.success && modeRes.data?.settings) {
           this.modeSettings = {
             ...this.modeSettings,
@@ -375,7 +394,7 @@ export default {
             this.unitCfCatalog = Object.freeze(ruleRes.data.unitCfCatalog)
           }
         }
-        if (lookupRes.data?.success) {
+        if (lookupRes && lookupRes.data?.success) {
           this.lookupOptions = Object.freeze({
             skus: lookupRes.data.skus || [],
             zones: lookupRes.data.zones || [],
@@ -383,7 +402,8 @@ export default {
           })
         }
 
-        const repRes = await axios.get(`/api/storage-accuracy/audit/report?mode=${this.modeSettings.mode}`)
+        const repUrl = `/api/storage-accuracy/audit/report?mode=${this.modeSettings.mode}${isForce ? '&force=1' : ''}`
+        const repRes = await axios.get(repUrl)
         if (repRes.data?.success) {
           this.report = Object.freeze(repRes.data)
         }
@@ -394,7 +414,8 @@ export default {
       } catch (e) {
         ElMessage.error('載入儲位準確率資料失敗：' + e.message)
       } finally {
-        this.loading = false
+        if (isSilent) this.bgSyncing = false
+        else this.loading = false
       }
     },
     openAiDiagnosisTab() {
@@ -437,7 +458,7 @@ export default {
         if (res.data?.success) {
           this.modeSettings = res.data.settings
           ElMessage.success(res.data.message)
-          await this.refreshAll()
+          await this.refreshAll({ silent: true, force: false })
         }
       } catch (e) {
         ElMessage.error('儲存參數設定失敗：' + (e.response?.data?.message || e.message))
@@ -564,7 +585,7 @@ export default {
         }
 
         this.uploadProgressText = '計算擺放準確率與動線分析中...'
-        await this.refreshAll()
+        await this.refreshAll({ silent: false, force: true })
         ElMessage.success(`🎉 成功匯入 ${parsedRows.length.toLocaleString()} 筆 80 庫儲位明細並完成準確率稽核！`)
       } catch (err) {
         ElMessage.error('上傳 80 庫 CSV 失敗：' + (err.response?.data?.message || err.message))
