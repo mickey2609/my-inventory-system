@@ -1,26 +1,27 @@
 <!-- frontend/src/components/TopNavbar.vue -->
 <template>
   <div class="top-navbar">
+    <!-- 左側：三合一動態輪播膠囊（系統名稱 ➔ 版本號 ➔ 歡迎登入） -->
     <div class="nav-left">
-      <div class="pchome-animated-brand" @click="$emit('switch-tab', 'home')">
+      <div
+        class="pchome-animated-brand"
+        title="點擊返回系統首頁"
+        @click="$emit('switch-tab', 'home')"
+      >
         <div class="pchome-pill-badge">
-          <span class="pchome-typing-text">PChome 24h 倉儲營運管理系統</span>
+          <span :key="currentSlideIndex" class="pchome-typing-text">
+            {{ currentSlideText }}
+          </span>
           <span class="pchome-cursor">|</span>
           <span class="pchome-shine"></span>
         </div>
       </div>
-      <span class="version-tag">{{ appVersion }}</span>
-
-      <!-- 歡迎登入使用者標示區塊 -->
-      <div v-if="currentUser" class="user-welcome-tag">
-        👋 <span class="user-name">{{ currentUser }}</span>，歡迎登入
-      </div>
     </div>
 
-    <!-- 中間頁籤列 -->
+    <!-- 中間頁籤列（空間大幅釋放，可容納更多開啟模組） -->
     <div class="nav-center">
-      <div 
-        v-for="tab in openedTabs" 
+      <div
+        v-for="tab in openedTabs"
         :key="tab"
         class="tab-item"
         :class="{ 'is-active': currentTab === tab }"
@@ -33,19 +34,19 @@
 
     <!-- 右側功能按鈕列 -->
     <div class="nav-right">
-      <el-button 
+      <el-button
         v-if="showExportBtn"
-        type="success" 
-        size="mini" 
+        type="success"
+        size="mini"
         class="export-btn"
         @click="$emit('export-excel')"
       >
         📊 匯出總表 Excel
       </el-button>
 
-      <el-button 
-        type="primary" 
-        size="mini" 
+      <el-button
+        type="primary"
+        size="mini"
         class="drawer-btn"
         @click="$emit('open-drawer')"
       >
@@ -67,6 +68,36 @@ export default {
     appVersion: String,
     showExportBtn: Boolean,
     currentUser: String
+  },
+  data() {
+    return {
+      currentSlideIndex: 0,
+      slideTimer: null
+    };
+  },
+  computed: {
+    slides() {
+      const list = [
+        'PChome 24h 倉儲營運管理系統',
+        `📌 系統版本：${this.appVersion || 'v2026.12.08'}`
+      ];
+      if (this.currentUser) {
+        list.push(`👋 ${this.currentUser}，歡迎登入`);
+      }
+      return list;
+    },
+    currentSlideText() {
+      return this.slides[this.currentSlideIndex % this.slides.length] || this.slides[0];
+    }
+  },
+  mounted() {
+    // 每 4.2 秒切換下一組輪播訊息，搭配 CSS 打字機動畫剛好完整呈現
+    this.slideTimer = setInterval(() => {
+      this.currentSlideIndex = (this.currentSlideIndex + 1) % this.slides.length;
+    }, 4200);
+  },
+  beforeUnmount() {
+    if (this.slideTimer) clearInterval(this.slideTimer);
   },
   methods: {
     getTabName(k) {
@@ -94,9 +125,9 @@ export default {
         'settings_log': '📜 日誌歷程查詢'
       };
       return names[k] || '📈 全商品歷史銷量與進貨履歷';
-    },
+    }
   }
-}
+};
 </script>
 
 <style scoped>
@@ -114,7 +145,6 @@ export default {
 .nav-left {
   display: flex;
   align-items: center;
-  gap: 10px;
   flex-shrink: 0;
 }
 
@@ -125,17 +155,22 @@ export default {
   user-select: none;
 }
 
+/* 固定寬度 278px，切換三組文字時右側頁籤完全不會晃動 */
 .pchome-pill-badge {
   position: relative;
   display: inline-flex;
   align-items: center;
-  padding: 4px 12px;
-  border-radius: 10px 4px 4px 4px;
+  width: 278px;
+  height: 34px;
+  padding: 0 14px;
+  box-sizing: border-box;
+  border-radius: 12px 4px 4px 4px;
   background: radial-gradient(circle at 45% 35%, #38bdf8 0%, #0284c7 58%, #0369a1 100%);
   box-shadow: 0 2px 8px rgba(2, 132, 199, 0.5), inset 0 1px 1px rgba(255, 255, 255, 0.45);
   overflow: hidden;
 }
 
+/* 每次切換 key 時重新觸發打字機逐字展開動畫 */
 .pchome-typing-text {
   font-family: 'Arial Black', 'Microsoft JhengHei', sans-serif;
   font-weight: 900;
@@ -147,7 +182,7 @@ export default {
   white-space: nowrap;
   overflow: hidden;
   display: inline-block;
-  animation: navBrandTyping 6s steps(20, end) infinite;
+  animation: slideTypeIn 1.1s steps(22, end) forwards;
 }
 
 .pchome-cursor {
@@ -157,7 +192,8 @@ export default {
   color: #7dd3fc;
   margin-left: 3px;
   line-height: 1;
-  animation: cursorBlink 0.75s step-end infinite;
+  flex-shrink: 0;
+  animation: cursorBlink 0.7s step-end infinite;
 }
 
 .pchome-shine {
@@ -172,15 +208,12 @@ export default {
     rgba(255, 255, 255, 0.35) 50%,
     rgba(255, 255, 255, 0) 100%
   );
-  animation: badgeShine 6s ease-in-out infinite;
+  animation: badgeShine 4.2s ease-in-out infinite;
 }
 
-@keyframes navBrandTyping {
-  0%   { max-width: 0; }
-  32%  { max-width: 260px; }
-  85%  { max-width: 260px; }
-  95%  { max-width: 0; }
-  100% { max-width: 0; }
+@keyframes slideTypeIn {
+  0%   { max-width: 0; opacity: 0.4; }
+  100% { max-width: 245px; opacity: 1; }
 }
 
 @keyframes cursorBlink {
@@ -189,35 +222,8 @@ export default {
 }
 
 @keyframes badgeShine {
-  0%, 35%  { left: -100%; }
-  55%, 100% { left: 160%; }
-}
-
-.version-tag {
-  background-color: #0284c7;
-  color: #ffffff;
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 12px;
-  font-weight: 600;
-}
-
-.user-welcome-tag {
-  margin-left: 4px;
-  padding: 3px 10px;
-  background: rgba(30, 41, 59, 0.8);
-  border: 1px solid #334155;
-  border-radius: 20px;
-  font-size: 12px;
-  color: #94a3b8;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.user-welcome-tag .user-name {
-  color: #38bdf8;
-  font-weight: bold;
+  0%, 25%  { left: -100%; }
+  50%, 100% { left: 160%; }
 }
 
 .nav-center {
@@ -225,7 +231,7 @@ export default {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 0 20px;
+  margin: 0 16px;
   overflow-x: auto;
 }
 
