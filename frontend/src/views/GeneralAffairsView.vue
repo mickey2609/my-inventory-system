@@ -69,11 +69,11 @@
       <!-- 主分頁容器 -->
       <div class="ga-main-card">
         <el-tabs v-model="activeTab" type="border-card" class="dark-tabs">
-          <!-- ==================== 分頁 1：現場幹部填單申請（支援電腦表格＋手機卡片） ==================== -->
+          <!-- ==================== 分頁 1：現場幹部填單申請（最多 10 項・支援電腦表格＋手機卡片） ==================== -->
           <el-tab-pane label="📝 現場領用 / 借用申請" name="apply">
             <div class="dark-notice-bar">
               <span class="notice-icon">ℹ️</span>
-              <span>送出申請後系統會先<strong>預扣可用庫存</strong>並建立「待發放」申請單（無可用庫存品項無法申請）；待 <strong>行政-總務</strong> 點交發放後正式扣帳。</span>
+              <span>送出申請後系統會先<strong>預扣可用庫存</strong>並建立「待發放」申請單（無可用庫存或超過領用上限無法申請）；每張單據最多可申請 <strong>10 個品項</strong>。</span>
             </div>
 
             <el-form :model="applyForm" label-position="top" class="dark-form">
@@ -143,15 +143,20 @@
                 </el-col>
               </el-row>
 
-              <!-- 圖 2 工具列：新增「列印申請物品明細 (A5)」按鈕 -->
+              <!-- 工具列：列印申請物品明細 (A5 滿版 16px) ＋ 新增品項（上限 10 列） -->
               <div class="section-toolbar">
-                <span class="section-title">📋 申請物品明細（請先選擇「類別篩選」，再選取該類別品項）</span>
+                <span class="section-title">📋 申請物品明細（已選 {{ applyForm.items.length }} / 10 項，請先選擇「類別篩選」）</span>
                 <div style="display: flex; gap: 8px; flex-wrap: wrap;">
                   <el-button type="info" size="small" @click="printApplySlipA5">
                     🖨️ 列印申請物品明細 (A5)
                   </el-button>
-                  <el-button type="success" size="small" @click="addApplyRow">
-                    ➕ 新增一列品項
+                  <el-button
+                    type="success"
+                    size="small"
+                    :disabled="applyForm.items.length >= 10"
+                    @click="addApplyRow"
+                  >
+                    ➕ 新增一列品項 ({{ applyForm.items.length }}/10)
                   </el-button>
                 </div>
               </div>
@@ -197,20 +202,21 @@
                         v-for="it in filteredItems(row.categoryFilter)"
                         :key="it.item_code"
                         :disabled="getAvailableStock(it.item_code) <= 0"
-                        :label="getAvailableStock(it.item_code) > 0
-                          ? `${it.item_name}（可用庫存: ${getAvailableStock(it.item_code)} ${it.unit}）`
-                          : `${it.item_name}（⛔ 無可用庫存，無法申請）`"
+                        :label="formatItemOptionLabel(it)"
                         :value="it.item_code"
                       />
                     </el-select>
                   </template>
                 </el-table-column>
 
-                <el-table-column label="可用庫存" width="125" align="center">
+                <el-table-column label="可用庫存 / 上限" width="150" align="center">
                   <template #default="{ row }">
                     <template v-if="row.item_code">
-                      <el-tag :type="getAvailableStock(row.item_code) >= row.qty && getAvailableStock(row.item_code) > 0 ? 'success' : 'danger'" effect="dark">
-                        {{ getAvailableStock(row.item_code) }} {{ row.unit }}
+                      <el-tag :type="getEffectiveMaxQty(row.item_code) >= row.qty && getEffectiveMaxQty(row.item_code) > 0 ? 'success' : 'danger'" effect="dark">
+                        可用 {{ getAvailableStock(row.item_code) }}
+                        <template v-if="getItemMaxLimit(row.item_code) > 0">
+                          / 限{{ getItemMaxLimit(row.item_code) }}
+                        </template>
                       </el-tag>
                     </template>
                     <span v-else class="text-muted">-</span>
@@ -231,8 +237,8 @@
                     <el-input-number
                       v-model="row.qty"
                       :min="1"
-                      :max="Math.max(1, getAvailableStock(row.item_code))"
-                      :disabled="!row.item_code || getAvailableStock(row.item_code) <= 0"
+                      :max="Math.max(1, getEffectiveMaxQty(row.item_code))"
+                      :disabled="!row.item_code || getEffectiveMaxQty(row.item_code) <= 0"
                       style="width: 100%;"
                     />
                   </template>
@@ -307,9 +313,7 @@
                         v-for="it in filteredItems(row.categoryFilter)"
                         :key="it.item_code"
                         :disabled="getAvailableStock(it.item_code) <= 0"
-                        :label="getAvailableStock(it.item_code) > 0
-                          ? `${it.item_name}（可用: ${getAvailableStock(it.item_code)} ${it.unit}）`
-                          : `${it.item_name}（⛔ 無庫存）`"
+                        :label="formatItemOptionLabel(it)"
                         :value="it.item_code"
                       />
                     </el-select>
@@ -324,12 +328,14 @@
                       </el-select>
                     </div>
                     <div>
-                      <label>4. 數量（可用: {{ row.item_code ? getAvailableStock(row.item_code) : 0 }} {{ row.unit }}）</label>
+                      <label>
+                        4. 數量（可申上限: {{ row.item_code ? getEffectiveMaxQty(row.item_code) : 0 }} {{ row.unit }}）
+                      </label>
                       <el-input-number
                         v-model="row.qty"
                         :min="1"
-                        :max="Math.max(1, getAvailableStock(row.item_code))"
-                        :disabled="!row.item_code || getAvailableStock(row.item_code) <= 0"
+                        :max="Math.max(1, getEffectiveMaxQty(row.item_code))"
+                        :disabled="!row.item_code || getEffectiveMaxQty(row.item_code) <= 0"
                         style="width: 100%;"
                       />
                     </div>
@@ -351,7 +357,7 @@
             </el-form>
           </el-tab-pane>
 
-          <!-- ==================== 分頁 2：總務待發放審核 & 確認扣庫存（限非訪客模式） ==================== -->
+          <!-- ==================== 分頁 2：總務待發放審核 & 確認扣庫存 ==================== -->
           <el-tab-pane v-if="!isGuestSelfService" name="issue">
             <template #label>
               <span>
@@ -453,7 +459,7 @@
             </div>
           </el-tab-pane>
 
-          <!-- ==================== 分頁 3：庫存總覽、盤點作業（手機+電腦）與期初匯入 ==================== -->
+          <!-- ==================== 分頁 3：庫存總覽（含每品項領用上限）、盤點作業與期初匯入 ==================== -->
           <el-tab-pane v-if="!isGuestSelfService" label="📦 庫存總覽 / 盤點與匯入" name="stock">
             <div class="toolbar-row">
               <div class="toolbar-group">
@@ -490,7 +496,7 @@
               </div>
             </div>
 
-            <!-- 子模式 A：庫存總覽表格 -->
+            <!-- 子模式 A：庫存總覽表格（在可用庫存旁加入「每品項領用上限」欄位） -->
             <el-table
               v-if="stockSubMode === 'overview'"
               :data="filteredStockItems"
@@ -499,34 +505,42 @@
               size="default"
               height="calc(100vh - 280px)"
             >
-              <el-table-column prop="item_code" label="編號" width="95" sortable align="center" />
-              <el-table-column prop="category" label="類別" width="120" sortable align="center" />
-              <el-table-column prop="item_name" label="品名" min-width="250" />
-              <el-table-column prop="unit" label="單位" width="80" align="center" />
-              <el-table-column label="現有庫存" width="115" align="right" sortable prop="current_stock">
+              <el-table-column prop="item_code" label="編號" width="90" sortable align="center" />
+              <el-table-column prop="category" label="類別" width="115" sortable align="center" />
+              <el-table-column prop="item_name" label="品名" min-width="240" />
+              <el-table-column prop="unit" label="單位" width="75" align="center" />
+              <el-table-column label="現有庫存" width="110" align="right" sortable prop="current_stock">
                 <template #default="{ row }">
                   <el-tag :type="row.current_stock <= row.safety_stock ? 'danger' : 'success'" effect="dark">
                     {{ row.current_stock }}
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column prop="pending_qty" label="待發放預扣" width="115" align="right">
+              <el-table-column prop="pending_qty" label="待發放預扣" width="110" align="right">
                 <template #default="{ row }">
                   <span v-if="row.pending_qty > 0" style="color: #facc15; font-weight: 700;">{{ row.pending_qty }}</span>
                   <span v-else class="text-muted">0</span>
                 </template>
               </el-table-column>
-              <el-table-column label="可用庫存" width="115" align="right">
+              <el-table-column label="可用庫存" width="105" align="right">
                 <template #default="{ row }">
                   <strong :style="{ color: row.available_stock > 0 ? '#4ade80' : '#f87171' }">
                     {{ row.available_stock }}
                   </strong>
                 </template>
               </el-table-column>
-              <el-table-column prop="safety_stock" label="安全警戒線" width="110" align="right" />
-              <el-table-column v-if="canManageGA" label="管理操作" width="145" align="center" fixed="right">
+              <el-table-column label="每品項領用上限" width="140" align="center" sortable prop="max_limit">
                 <template #default="{ row }">
-                  <el-button type="primary" link @click="openUpsertItemDialog(row)">修改庫存/警戒線</el-button>
+                  <el-tag v-if="row.max_limit > 0" type="warning" effect="plain">
+                    限 {{ row.max_limit }} {{ row.unit }}
+                  </el-tag>
+                  <span v-else class="text-muted">不限制</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="safety_stock" label="安全警戒線" width="105" align="right" />
+              <el-table-column v-if="canManageGA" label="管理操作" width="150" align="center" fixed="right">
+                <template #default="{ row }">
+                  <el-button type="primary" link @click="openUpsertItemDialog(row)">修改庫存/上限</el-button>
                 </template>
               </el-table-column>
             </el-table>
@@ -637,7 +651,7 @@
               </el-radio-group>
             </div>
 
-            <!-- 子模式 0：每日進貨及領用管理（預設日期往前抓一個月） -->
+            <!-- 子模式 0：每日進貨及領用管理 -->
             <div v-if="reportSubMode === 'daily'">
               <div class="toolbar-row">
                 <div class="toolbar-group">
@@ -788,7 +802,7 @@
             </div>
           </el-tab-pane>
 
-          <!-- ==================== 分頁 5：👥 領用人管理（免系統帳號也可由此建立名單登入申請） ==================== -->
+          <!-- ==================== 分頁 5：👥 領用人管理 ==================== -->
           <el-tab-pane v-if="!isGuestSelfService" label="👥 領用人管理" name="employees">
             <div class="dark-notice-bar">
               <span class="notice-icon">💡</span>
@@ -873,9 +887,9 @@
       </template>
     </el-dialog>
 
-    <!-- 彈窗 2：新增/修改單一品項與庫存 -->
-    <el-dialog v-model="upsertDialog.visible" :title="upsertDialog.isEdit ? '修改品項庫存與警戒線' : '新增品項'" width="480px">
-      <el-form :model="upsertDialog" label-width="100px">
+    <!-- 彈窗 2：新增/修改單一品項、庫存與每品項領用上限 -->
+    <el-dialog v-model="upsertDialog.visible" :title="upsertDialog.isEdit ? '修改品項庫存、上限與警戒線' : '新增品項'" width="500px">
+      <el-form :model="upsertDialog" label-width="115px">
         <el-form-item label="品項編號" required>
           <el-input v-model="upsertDialog.item_code" :disabled="upsertDialog.isEdit" placeholder="例如：A83 或 E01" />
         </el-form-item>
@@ -899,6 +913,10 @@
         <el-form-item label="現有庫存量">
           <el-input-number v-model="upsertDialog.current_stock" :min="0" :max="999999" style="width: 100%;" />
         </el-form-item>
+        <el-form-item label="每品項領用上限">
+          <el-input-number v-model="upsertDialog.max_limit" :min="0" :max="99999" style="width: 100%;" />
+          <div style="font-size: 12px; color: #94a3b8; margin-top: 2px;">設為 0 代表不限制單次領用上限</div>
+        </el-form-item>
         <el-form-item label="安全警戒線">
           <el-input-number v-model="upsertDialog.safety_stock" :min="0" :max="99999" style="width: 100%;" />
         </el-form-item>
@@ -909,21 +927,21 @@
       </template>
     </el-dialog>
 
-    <!-- 彈窗 3：批次貼上匯入期初庫存 -->
-    <el-dialog v-model="batchImportDialog.visible" title="📥 批次匯入期初庫存（直接從 Excel 複製貼上）" width="560px">
+    <!-- 彈窗 3：批次貼上匯入期初庫存（支援可選第3欄：領用上限） -->
+    <el-dialog v-model="batchImportDialog.visible" title="📥 批次匯入期初庫存與領用上限（直接從 Excel 複製貼上）" width="580px">
       <div class="dark-notice-bar" style="margin-bottom: 12px;">
         <span class="notice-icon">💡</span>
-        <span>請直接從 Excel 複製兩欄（第1欄：品項編號如 <strong>A01</strong>，第2欄：現有庫存數量），貼入下方框內即可一鍵更新！</span>
+        <span>請從 Excel 複製貼入（第1欄：編號如 <strong>A01</strong>，第2欄：現有庫存，第3欄選填：<strong>每品項領用上限</strong>）！</span>
       </div>
       <el-input
         v-model="batchImportDialog.rawText"
         type="textarea"
         :rows="10"
-        placeholder="範例（直接從 Excel 複製貼上）：&#10;A01	50&#10;A02	30&#10;B05	12"
+        placeholder="範例（直接從 Excel 複製貼上）：&#10;A01	50	5&#10;A02	30	5&#10;B05	12	2"
       />
       <template #footer>
         <el-button @click="batchImportDialog.visible = false">取消</el-button>
-        <el-button type="primary" @click="submitBatchImport">執行批次更新庫存</el-button>
+        <el-button type="primary" @click="submitBatchImport">執行批次更新</el-button>
       </template>
     </el-dialog>
 
@@ -1038,7 +1056,7 @@ const windowWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1280
 const isMobile = computed(() => windowWidth.value < 768);
 const handleResize = () => { windowWidth.value = window.innerWidth; };
 
-// 免系統帳號模式（訪客直達 /general-affairs 時，只需輸入員編驗證即可申請文具）
+// 免系統帳號模式（輸入員編驗證即可）
 const isGuestSelfService = computed(() => props.isGuestMode || props.currentUsername === 'guest');
 const guestEmpIdInput = ref('');
 const verifiedGuestEmp = ref(null);
@@ -1144,7 +1162,6 @@ const applyForm = ref({
   ]
 });
 
-// 依「組別 × 班別」精準篩選領用人員名單
 const filteredEmployeesByGroupAndShift = computed(() => {
   const grp = (applyForm.value.dept_group || '').trim();
   const sh = (applyForm.value.shift || '').trim();
@@ -1390,7 +1407,7 @@ const deleteEmployee = async (row) => {
 
 // 彈窗狀態
 const stockMoveDialog = ref({ visible: false, title: '', tx_type: '1-進貨', apply_date: todayStr, item_code: '', qty: 1, operator: '', remark: '' });
-const upsertDialog = ref({ visible: false, isEdit: false, item_code: '', category: 'A-文具', item_name: '', unit: '支', current_stock: 0, safety_stock: 5 });
+const upsertDialog = ref({ visible: false, isEdit: false, item_code: '', category: 'A-文具', item_name: '', unit: '支', current_stock: 0, safety_stock: 5, max_limit: 0 });
 const batchImportDialog = ref({ visible: false, rawText: '' });
 
 // 組織與領用人重置匯入彈窗
@@ -1417,7 +1434,7 @@ const parsedPreviewCounts = computed(() => {
   return { groups: groups.length, shifts: shifts.length, employees: empCnt };
 });
 
-const validApplyCount = computed(() => applyForm.value.items.filter(i => i.item_code && i.qty > 0 && getAvailableStock(i.item_code) > 0).length);
+const validApplyCount = computed(() => applyForm.value.items.filter(i => i.item_code && i.qty > 0 && getEffectiveMaxQty(i.item_code) > 0).length);
 const lowStockCount = computed(() => meta.value.items.filter(i => i.current_stock <= i.safety_stock).length);
 
 const filteredItems = (cat) => {
@@ -1455,7 +1472,29 @@ const getAvailableStock = (code) => {
   return Math.max(0, Number(found.current_stock || 0) - Number(found.pending_qty || 0));
 };
 
+const getItemMaxLimit = (code) => {
+  const found = meta.value.items.find(i => i.item_code === code);
+  return found ? Number(found.max_limit || 0) : 0;
+};
+
+const getEffectiveMaxQty = (code) => {
+  const avail = getAvailableStock(code);
+  const limit = getItemMaxLimit(code);
+  if (limit > 0) return Math.min(avail, limit);
+  return avail;
+};
+
+const formatItemOptionLabel = (it) => {
+  const avail = getAvailableStock(it.item_code);
+  if (avail <= 0) return `${it.item_name}（⛔ 無可用庫存，無法申請）`;
+  const limitStr = Number(it.max_limit || 0) > 0 ? `｜單次上限: ${it.max_limit} ${it.unit}` : '';
+  return `${it.item_name}（可用: ${avail} ${it.unit}${limitStr}）`;
+};
+
 const addApplyRow = () => {
+  if (applyForm.value.items.length >= 10) {
+    return ElMessage.warning('單張申請單最多可申請 10 個品項！');
+  }
   applyForm.value.items.push({
     categoryFilter: '', item_code: '', item_name: '', category: '', tx_type: '2-領用', qty: 1, unit: '支'
   });
@@ -1470,8 +1509,8 @@ const onCategoryFilterChange = (row) => {
 const onSelectApplyItem = (row, code) => {
   const found = meta.value.items.find(i => i.item_code === code);
   if (found) {
-    const avail = getAvailableStock(code);
-    if (avail <= 0) {
+    const maxAllowed = getEffectiveMaxQty(code);
+    if (maxAllowed <= 0) {
       ElMessage.warning(`【${found.item_name}】目前無可用庫存，無法申請！`);
       row.item_code = '';
       return;
@@ -1479,11 +1518,11 @@ const onSelectApplyItem = (row, code) => {
     row.item_name = found.item_name;
     row.category = found.category;
     row.unit = found.unit;
-    if (row.qty > avail) row.qty = avail;
+    if (row.qty > maxAllowed) row.qty = maxAllowed;
   }
 };
 
-// 🖨️ 列印申請物品明細 (A5 橫式 10 列最大化・表格外三欄簽名・對齊 15庫 物品申請登記表格式)
+// 🖨️ 列印申請物品明細 (A5 橫式滿版 16px 字體・10 列上限・表格外三欄簽名區)
 const executeA5PrintWindow = ({ applyDate, deptGroup, shift, applicant, remark, items }) => {
   const MAX_ROWS = 10;
   const paddedRows = [];
@@ -1509,14 +1548,14 @@ const executeA5PrintWindow = ({ applyDate, deptGroup, shift, applicant, remark, 
         <td style="text-align:center;">${it.item_code || ''}</td>
         <td style="text-align:center;">${it.tx_type || '2-領用'}</td>
         <td style="text-align:left; padding-left:6px;">${it.item_name || ''}</td>
-        <td style="text-align:right; font-weight:bold; padding-right:6px;">${it.qty || ''}</td>
+        <td style="text-align:right; font-weight:bold; padding-right:8px;">${it.qty || ''}</td>
         <td style="text-align:center;">${it.unit || ''}</td>
       </tr>
     `;
   }).join('');
 
   const unitAndShift = [deptGroup, shift].filter(Boolean).join(' / ');
-  const printWin = window.open('', '_blank', 'width=840,height=620');
+  const printWin = window.open('', '_blank', 'width=860,height=640');
   if (!printWin) return ElMessage.warning('瀏覽器封鎖了彈出視窗，請允許彈出視窗以進行 A5 列印！');
 
   printWin.document.write(`
@@ -1524,57 +1563,83 @@ const executeA5PrintWindow = ({ applyDate, deptGroup, shift, applicant, remark, 
     <html>
     <head>
       <meta charset="utf-8" />
-      <title>15庫 物品申請登記表 (A5 橫式)</title>
+      <title>15庫 物品申請登記表 (A5 橫式滿版)</title>
       <style>
-        @page { size: A5 landscape; margin: 6mm 8mm; }
-        body { font-family: "Microsoft JhengHei", Arial, sans-serif; color: #0f172a; margin: 0; padding: 0; font-size: 11px; }
+        @page { size: A5 landscape; margin: 4mm 6mm; }
+        * { box-sizing: border-box; }
+        body {
+          font-family: "Microsoft JhengHei", Arial, sans-serif;
+          color: #0f172a;
+          margin: 0;
+          padding: 0;
+          font-size: 16px;
+        }
         .hdr-table { width: 100%; border-collapse: collapse; margin-bottom: 4px; }
         .hdr-table td { vertical-align: middle; }
         .pchome-logo-box { display: inline-flex; align-items: baseline; font-family: "Arial Black", Arial, sans-serif; font-weight: 900; font-style: italic; }
-        .pchome-blue { color: #0055a5; font-size: 19px; letter-spacing: -0.5px; }
-        .pchome-red { color: #e60012; font-size: 21px; margin-left: 2px; }
-        .pchome-sub { color: #e60012; font-size: 14px; font-style: normal; font-weight: 900; margin-left: 2px; }
-        .form-title { text-align: center; font-size: 17px; font-weight: 900; letter-spacing: 1px; }
-        .form-meta-right { text-align: right; font-size: 10px; color: #475569; line-height: 1.4; }
-        .main-table { width: 100%; border-collapse: collapse; table-layout: fixed; border: 1.5px solid #1e293b; }
-        .main-table th, .main-table td { border: 1px solid #64748b; padding: 3px 4px; font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-        .info-row td { background-color: #ffffff; font-weight: bold; padding: 5px 6px; font-size: 11px; border-bottom: 1.5px solid #1e293b; }
-        .head-row th { background-color: #e2e8f0; font-weight: bold; text-align: center; padding: 4px; }
-        .data-rows td { height: 22px; }
+        .pchome-blue { color: #0055a5; font-size: 20px; letter-spacing: -0.5px; }
+        .pchome-red { color: #e60012; font-size: 22px; margin-left: 2px; }
+        .pchome-sub { color: #e60012; font-size: 15px; font-style: normal; font-weight: 900; margin-left: 2px; }
+        .form-title { text-align: center; font-size: 20px; font-weight: 900; letter-spacing: 1px; }
+        .form-meta-right { text-align: right; font-size: 11px; color: #334155; line-height: 1.3; font-weight: bold; }
+        .main-table { width: 100%; border-collapse: collapse; table-layout: fixed; border: 2px solid #0f172a; }
+        .main-table th, .main-table td {
+          border: 1px solid #475569;
+          padding: 2px 5px;
+          font-size: 16px;
+          overflow: hidden;
+          white-space: nowrap;
+          text-overflow: ellipsis;
+        }
+        .info-row td {
+          background-color: #ffffff;
+          font-weight: bold;
+          padding: 4px 6px;
+          font-size: 15px;
+          border-bottom: 2px solid #0f172a;
+        }
+        .head-row th {
+          background-color: #e2e8f0;
+          font-weight: 900;
+          text-align: center;
+          padding: 4px 2px;
+          font-size: 15px;
+        }
+        .data-rows td { height: 32px; line-height: 28px; }
         .sign-outside { width: 100%; border-collapse: collapse; margin-top: 8px; }
-        .sign-outside td { font-weight: bold; font-size: 11px; padding-top: 2px; }
+        .sign-outside td { font-weight: bold; font-size: 15px; padding-top: 2px; }
       </style>
     </head>
     <body>
       <table class="hdr-table">
         <tr>
-          <td style="width: 28%;">
+          <td style="width: 27%;">
             <div class="pchome-logo-box">
               <span class="pchome-blue">PChome</span>
               <span class="pchome-red">24h</span>
               <span class="pchome-sub">購物</span>
             </div>
           </td>
-          <td style="width: 44%;" class="form-title">15庫 物品申請登記表</td>
-          <td style="width: 28%;" class="form-meta-right">
-            紙張規格：A5 橫式<br/>
-            單號：GA-____________
+          <td style="width: 46%;" class="form-title">15庫 物品申請登記表</td>
+          <td style="width: 27%;" class="form-meta-right">
+            A5 橫式｜最多 10 項<br/>
+            單號：GA-__________
           </td>
         </tr>
       </table>
 
       <table class="main-table">
         <colgroup>
-          <col style="width: 7.5%;" />
-          <col style="width: 9.5%;" />
-          <col style="width: 67.5%;" />
-          <col style="width: 7.8%;" />
-          <col style="width: 7.7%;" />
+          <col style="width: 9%;" />
+          <col style="width: 11.5%;" />
+          <col style="width: 62.5%;" />
+          <col style="width: 8.5%;" />
+          <col style="width: 8.5%;" />
         </colgroup>
         <tr class="info-row">
-          <td colspan="2">領用日期：${applyDate || '2026 /    /    '}</td>
-          <td>申請單位 / 班別：${unitAndShift}</td>
-          <td colspan="2">申請人：${applicant || ''}</td>
+          <td colspan="2" style="width: 26%;">領用日期：${applyDate || '2026 /  /  '}</td>
+          <td style="width: 48%;">申請單位/班別：${unitAndShift}</td>
+          <td colspan="2" style="width: 26%;">申請人：${applicant || ''}</td>
         </tr>
         <tr class="head-row">
           <th>編號</th>
@@ -1590,9 +1655,9 @@ const executeA5PrintWindow = ({ applyDate, deptGroup, shift, applicant, remark, 
 
       <table class="sign-outside">
         <tr>
-          <td style="width: 34%; text-align: left;">領收人簽名：____________________</td>
-          <td style="width: 33%; text-align: center;">單位主管確認：____________________</td>
-          <td style="width: 33%; text-align: right;">總務發放人簽名：__________________</td>
+          <td style="width: 34%; text-align: left;">領收人簽名：______________</td>
+          <td style="width: 33%; text-align: center;">單位主管確認：______________</td>
+          <td style="width: 33%; text-align: right;">總務發放人簽名：____________</td>
         </tr>
       </table>
 
@@ -1706,7 +1771,6 @@ const refreshAll = async () => {
   }
 };
 
-// 開啟 Excel 匯入重置「領用組別、班別、領用人」視窗
 const openOrgImportDialog = () => {
   orgImportDialog.value = {
     visible: true,
@@ -1860,6 +1924,9 @@ const submitApply = async () => {
   if (!applyForm.value.dept_group || !applyForm.value.shift || !applyForm.value.applicant || validItems.length === 0) {
     return ElMessage.warning('請完整選擇領用組別、班別、領用人並至少選擇一項有庫存的物品');
   }
+  if (validItems.length > 10) {
+    return ElMessage.warning('單張申請單最多可申請 10 個品項！');
+  }
   const inList = filteredEmployeesByGroupAndShift.value.some(
     emp => emp.full_label === applyForm.value.applicant
   );
@@ -1867,9 +1934,9 @@ const submitApply = async () => {
     return ElMessage.warning('領用人必須從清單中選取！');
   }
   for (const row of validItems) {
-    const avail = getAvailableStock(row.item_code);
-    if (avail <= 0 || row.qty > avail) {
-      return ElMessage.warning(`【${row.item_name}】可用庫存僅剩 ${avail} ${row.unit}，無法申請 ${row.qty} ${row.unit}！`);
+    const maxAllowed = getEffectiveMaxQty(row.item_code);
+    if (maxAllowed <= 0 || row.qty > maxAllowed) {
+      return ElMessage.warning(`【${row.item_name}】可申領上限為 ${maxAllowed} ${row.unit}，無法申請 ${row.qty} ${row.unit}！`);
     }
   }
 
@@ -1987,9 +2054,9 @@ const submitStockMove = async () => {
 
 const openUpsertItemDialog = (row) => {
   if (row) {
-    upsertDialog.value = { visible: true, isEdit: true, ...row };
+    upsertDialog.value = { visible: true, isEdit: true, max_limit: 0, ...row };
   } else {
-    upsertDialog.value = { visible: true, isEdit: false, item_code: '', category: 'A-文具', item_name: '', unit: '支', current_stock: 0, safety_stock: 5 };
+    upsertDialog.value = { visible: true, isEdit: false, item_code: '', category: 'A-文具', item_name: '', unit: '支', current_stock: 0, safety_stock: 5, max_limit: 0 };
   }
 };
 
@@ -2016,7 +2083,11 @@ const submitBatchImport = async () => {
   for (const line of lines) {
     const parts = line.split(/[\t,]+/);
     if (parts.length >= 2) {
-      rows.push({ item_code: parts[0].trim(), current_stock: Number(parts[1].trim() || 0) });
+      rows.push({
+        item_code: parts[0].trim(),
+        current_stock: Number(parts[1].trim() || 0),
+        max_limit: parts[2] != null && parts[2].trim() !== '' ? Number(parts[2].trim()) : null
+      });
     }
   }
   if (rows.length === 0) return ElMessage.warning('無法解析有效格式，請確認每行包含「編號」與「庫存數量」');
@@ -2097,7 +2168,6 @@ onBeforeUnmount(() => {
   color: #f8fafc;
 }
 
-/* 訪客/現場人員輸入員編驗證卡片 */
 .guest-verify-overlay {
   display: flex;
   justify-content: center;
@@ -2134,7 +2204,6 @@ onBeforeUnmount(() => {
   margin-bottom: 18px;
 }
 
-/* 手機版卡片式清單 */
 .mobile-cards-list {
   display: flex;
   flex-direction: column;

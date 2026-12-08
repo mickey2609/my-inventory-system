@@ -68,10 +68,17 @@ async function ensureTablesAndSeed() {
       unit TEXT DEFAULT '個',
       current_stock INTEGER DEFAULT 0,
       safety_stock INTEGER DEFAULT 5,
+      max_limit INTEGER DEFAULT 0,
       is_active INTEGER DEFAULT 1,
       updated_at TEXT DEFAULT (datetime('now', 'localtime'))
     )
   `);
+
+  // 兼容舊資料庫，若無 max_limit 欄位則自動補上
+  const cols = await dbAll(`PRAGMA table_info(ga_items)`);
+  if (!cols.some(c => c.name === 'max_limit')) {
+    await dbRun(`ALTER TABLE ga_items ADD COLUMN max_limit INTEGER DEFAULT 0`).catch(() => {});
+  }
 
   await dbRun(`
     CREATE TABLE IF NOT EXISTS ga_employees (
@@ -134,8 +141,8 @@ async function ensureTablesAndSeed() {
     try {
       for (const it of expectedItems) {
         await dbRun(
-          `INSERT OR IGNORE INTO ga_items (item_code, category, item_name, unit, current_stock, safety_stock)
-           VALUES (?, ?, ?, ?, 0, 5)`,
+          `INSERT OR IGNORE INTO ga_items (item_code, category, item_name, unit, current_stock, safety_stock, max_limit)
+           VALUES (?, ?, ?, ?, 0, 5, 0)`,
           [it.code, it.cat, it.name, it.unit]
         );
       }
@@ -186,7 +193,7 @@ async function ensureTablesAndSeed() {
 
 ensureTablesAndSeed().catch(err => console.error('❌ [總務模組] 啟動初始化錯誤:', err.message));
 
-// 1. 取得品項主檔（含待發放預扣量與可用庫存）、組別、班別、領用人清單
+// 1. 取得品項主檔（含待發放預扣量、可用庫存與每品項領用上限）、組別、班別、領用人清單
 router.get('/meta', async (req, res) => {
   try {
     await ensureTablesAndSeed();
@@ -204,6 +211,7 @@ router.get('/meta', async (req, res) => {
 
     const formattedItems = items.map(it => ({
       ...it,
+      max_limit: Number(it.max_limit || 0),
       available_stock: Math.max(0, Number(it.current_stock || 0) - Number(it.pending_qty || 0))
     }));
 
@@ -226,7 +234,7 @@ router.get('/meta', async (req, res) => {
   }
 });
 
-// 1.0 免系統帳號快速登入驗證（只要輸入員編，比對領用人名單存在即可進入申請文具）
+// 1.0 免系統帳號快速登入驗證（輸入員編即可）
 router.post('/verify-applicant', async (req, res) => {
   const empId = String(req.body.emp_id || '').trim();
   if (!empId) {
@@ -363,11 +371,14 @@ router.delete('/employees/:empId', async (req, res) => {
   }
 });
 
-// 2. 現場幹部填單申請（嚴格驗證可用庫存：現有庫存 - 待發放預扣量 >= 申請數量）
+// 2. 現場幹部填單申請（驗證可用庫存、每品項領用上限、最多 10 項）
 router.post('/apply', async (req, res) => {
   const { apply_date, dept_group, shift, applicant, remark, items } = req.body;
   if (!dept_group || !shift || !applicant || !Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ success: false, message: '請完整選擇領用組別、班別、領用人與至少一項申請物品' });
+  }
+  if (items.length > 10) {
+    return res.status(400).json({ success: false, message: '單張申請單最多可申請 10 個品項！' });
   }
 
   try {
@@ -376,7 +387,6 @@ router.post('/apply', async (req, res) => {
       return res.status(400).json({ success: false, message: `領用人「${applicant}」不在有效人員清單中，請從清單內選取！` });
     }
 
-    // 合併同品項申請數量進行可用庫存檢查
     const reqQtyByCode = new Map();
     for (const row of items) {
       const q = Number(row.qty || 0);
@@ -398,11 +408,18 @@ router.post('/apply', async (req, res) => {
       );
       const pendingQty = pendRow ? Number(pendRow.p_qty || 0) : 0;
       const available = Math.max(0, Number(itemRow.current_stock || 0) - pendingQty);
+      const maxLimit = Number(itemRow.max_limit || 0);
 
       if (available <= 0) {
         return res.status(400).json({
           success: false,
           message: `【${itemRow.item_name}】目前無可用庫存（現有 ${itemRow.current_stock}、已預扣 ${pendingQty}），無法申請！`
+        });
+      }
+      if (maxLimit > 0 && totalReq > maxLimit) {
+        return res.status(400).json({
+          success: false,
+          message: `【${itemRow.item_name}】每品項領用上限為 ${maxLimit} ${itemRow.unit}，無法申請 ${totalReq} ${itemRow.unit}！`
         });
       }
       if (totalReq > available) {
@@ -565,7 +582,7 @@ router.post('/stock-move', async (req, res) => {
   }
 });
 
-// 5.1 庫存盤點過帳調整（5-盤點調整，自動計算盤盈虧並寫入流水）
+// 5.1 庫存盤點過帳調整（5-盤點調整）
 router.post('/stocktake', async (req, res) => {
   const { apply_date, operator, entries } = req.body;
   if (!Array.isArray(entries) || entries.length === 0) {
@@ -710,33 +727,42 @@ router.get('/monthly-summary', async (req, res) => {
   }
 });
 
-// 9. 單筆新增/編輯品項與安全存量
+// 9. 單筆新增/編輯品項、安全存量與每品項領用上限
 router.post('/items/upsert', async (req, res) => {
-  const { item_code, category, item_name, unit, current_stock, safety_stock } = req.body;
+  const { item_code, category, item_name, unit, current_stock, safety_stock, max_limit } = req.body;
   if (!item_code || !category || !item_name) {
     return res.status(400).json({ success: false, message: '編號、類別與品名為必填' });
   }
   try {
     await dbRun(
-      `INSERT INTO ga_items (item_code, category, item_name, unit, current_stock, safety_stock, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
+      `INSERT INTO ga_items (item_code, category, item_name, unit, current_stock, safety_stock, max_limit, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
        ON CONFLICT(item_code) DO UPDATE SET
          category = excluded.category,
          item_name = excluded.item_name,
          unit = excluded.unit,
          current_stock = excluded.current_stock,
          safety_stock = excluded.safety_stock,
+         max_limit = excluded.max_limit,
          updated_at = datetime('now', 'localtime')`,
-      [item_code.trim(), category, item_name.trim(), unit || '個', Number(current_stock || 0), Number(safety_stock || 5)]
+      [
+        item_code.trim(),
+        category,
+        item_name.trim(),
+        unit || '個',
+        Number(current_stock || 0),
+        Number(safety_stock || 5),
+        Number(max_limit || 0)
+      ]
     );
 
-    res.json({ success: true, message: '品項主檔與庫存已儲存！' });
+    res.json({ success: true, message: '品項主檔、庫存與領用上限已儲存！' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
 });
 
-// 10. 批次匯入期初庫存
+// 10. 批次匯入期初庫存（支援可選第3欄：每品項領用上限）
 router.post('/items/batch-import', async (req, res) => {
   const { rows } = req.body;
   if (!Array.isArray(rows) || rows.length === 0) {
@@ -752,12 +778,14 @@ router.post('/items/batch-import', async (req, res) => {
         `UPDATE ga_items
          SET current_stock = ?,
              safety_stock = COALESCE(?, safety_stock),
+             max_limit = COALESCE(?, max_limit),
              unit = COALESCE(NULLIF(?, ''), unit),
              updated_at = datetime('now', 'localtime')
          WHERE item_code = ?`,
         [
           Number(r.current_stock || 0),
           r.safety_stock != null ? Number(r.safety_stock) : null,
+          r.max_limit != null ? Number(r.max_limit) : null,
           r.unit || '',
           String(r.item_code).trim()
         ]
@@ -765,7 +793,7 @@ router.post('/items/batch-import', async (req, res) => {
       updated += info.changes;
     }
     await dbRun('COMMIT');
-    res.json({ success: true, message: `已成功更新 ${updated} 項品項的庫存數量！` });
+    res.json({ success: true, message: `已成功更新 ${updated} 項品項的庫存與上限設定！` });
   } catch (err) {
     await dbRun('ROLLBACK').catch(() => {});
     res.status(500).json({ success: false, message: err.message });
