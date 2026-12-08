@@ -109,7 +109,7 @@
       </div>
     </div>
 
-    <!-- 分頁內容區：使用 keep-alive 快取已開啟的分頁，避免切換時重建 DOM -->
+    <!-- 分頁內容區 -->
     <keep-alive>
       <component
         :is="activeTabComponent"
@@ -172,6 +172,12 @@ export default {
         skus: [],
         zones: [],
         categories: []
+      }),
+
+      unitCfCatalog: Object.freeze({
+        exactMap: {},
+        floorTypeMap: {},
+        globalTypeMap: {}
       }),
 
       rules: Object.freeze([]),
@@ -239,6 +245,7 @@ export default {
           report: this.report,
           modeSettings: this.modeSettings,
           lookupOptions: this.lookupOptions,
+          unitCfCatalog: this.unitCfCatalog,
           adminHeaders: this.getAdminHeaders()
         }
       }
@@ -364,6 +371,9 @@ export default {
         }
         if (ruleRes.data?.success) {
           this.rules = Object.freeze(ruleRes.data.rules || [])
+          if (ruleRes.data.unitCfCatalog) {
+            this.unitCfCatalog = Object.freeze(ruleRes.data.unitCfCatalog)
+          }
         }
         if (lookupRes.data?.success) {
           this.lookupOptions = Object.freeze({

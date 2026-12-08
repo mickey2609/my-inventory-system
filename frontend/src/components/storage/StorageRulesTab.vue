@@ -92,7 +92,7 @@
               <th style="width: 130px;">區域名稱</th>
               <th style="width: 95px;">X軸 (排號)</th>
               <th style="width: 88px;">Y軸 / 層</th>
-              <th style="width: 105px;">🗄️ 儲位類型</th>
+              <th style="width: 145px;">🗄️ 儲位類型 / 格數</th>
               <th style="width: 102px;">🏷️ 區域用途</th>
               <th style="width: 115px;">📐 已用/設定才數</th>
               <th style="width: 115px;">🩺 存放健康度</th>
@@ -132,8 +132,15 @@
               </td>
               <td style="font-size: 11px;">{{ item.raw.y_start }}~{{ item.raw.y_end }} ({{ item.raw.layer_start }}~{{ item.raw.layer_end }})</td>
               <td>
-                <span v-if="item.raw.storage_type" class="stype-badge">{{ item.raw.storage_type }}</span>
-                <span v-else class="text-dim">-</span>
+                <div style="display: flex; flex-direction: column; align-items: center; gap: 2px;">
+                  <span v-if="item.raw.storage_type" class="stype-badge">
+                    {{ item.raw.storage_type }}<template v-if="Number(item.raw.rack_grid_count || 0) > 0"> ×{{ item.raw.rack_grid_count }}格</template>
+                  </span>
+                  <span v-if="item.raw.sub_storage_type && Number(item.raw.sub_rack_grid_count || 0) > 0" class="stype-sub-badge">
+                    ＋{{ item.raw.sub_storage_type }} ×{{ item.raw.sub_rack_grid_count }}格
+                  </span>
+                  <span v-if="!item.raw.storage_type" class="text-dim">-</span>
+                </div>
               </td>
               <td>
                 <span class="role-pill" :class="`role-${item.raw.zone_role || 'PICK'}`">
@@ -155,7 +162,6 @@
                 <span v-else class="text-dim">皆可</span>
               </td>
 
-              <!-- 方案一＋方案二：最多顯示 2 個標籤 ＋ 點擊彈出大區分類明細視窗 -->
               <td class="text-left">
                 <template v-if="item.raw.allowed_targets && item.raw.allowed_targets.length">
                   <div class="compact-targets-wrap">
@@ -274,25 +280,25 @@
       </template>
     </el-dialog>
 
-    <!-- Modal 1: 新增 / 編輯單條規則（含完整可移除標籤池） -->
+    <!-- Modal 1: 新增 / 編輯單條規則（含主/副層架格數自動換算） -->
     <el-dialog
       v-model="showRuleModal"
       :title="ruleForm.id ? `✏️ 編輯儲位規則（${ruleForm.floor} - ${ruleForm.x_start}）` : '➕ 新增儲位擺放規則'"
-      width="680px"
-      top="4vh"
+      width="700px"
+      top="3vh"
       append-to-body
       class="dark-dialog"
     >
       <div class="modal-grid-2">
         <div>
           <label class="m-lbl">樓層 *</label>
-          <el-select v-model="ruleForm.floor" size="mini" style="width: 100%;">
+          <el-select v-model="ruleForm.floor" size="mini" style="width: 100%;" @change="recalcRuleFormCubicFeet">
             <el-option v-for="fl in floorOptions" :key="fl" :label="fl" :value="fl" />
           </el-select>
         </div>
         <div>
           <label class="m-lbl">所屬分區 (A~D)</label>
-          <el-select v-model="ruleForm.area" size="mini" clearable placeholder="選擇 A~D 區" style="width: 100%;">
+          <el-select v-model="ruleForm.area" size="mini" clearable placeholder="選擇 A~D 區" style="width: 100%;" @change="recalcRuleFormCubicFeet">
             <el-option label="A區" value="A" />
             <el-option label="B區" value="B" />
             <el-option label="C區" value="C" />
@@ -327,20 +333,91 @@
           <label class="m-lbl">層別終點</label>
           <el-input v-model="ruleForm.layer_end" size="mini" placeholder="Z" />
         </div>
-        <div>
-          <label class="m-lbl">🗄️ 儲位類型（實際層架規格）</label>
-          <el-select
-            v-model="ruleForm.storage_type"
-            filterable
-            allow-create
-            clearable
-            size="mini"
-            placeholder="選擇或輸入儲位類型..."
-            style="width: 100%;"
-          >
-            <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
-          </el-select>
+
+        <!-- 🗄️ 層架規格與格數自動換算區塊 -->
+        <div class="rack-calc-box" style="grid-column: span 2;">
+          <div class="row-between" style="margin-bottom: 6px;">
+            <span style="font-size: 12px; font-weight: bold; color: #38bdf8;">
+              🗄️ 層架規格與格數自動換算（自動帶入儲位結構定義之單格才數）
+            </span>
+            <el-checkbox v-model="ruleForm.hasSubRack" size="mini" @change="onToggleRuleFormSubRack">
+              ＋混合副層架（如 B/C 層紙抽）
+            </el-checkbox>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1.4fr 1fr 1.1fr; gap: 8px; align-items: end;">
+            <div>
+              <label class="m-lbl">主儲位類型：</label>
+              <el-select
+                v-model="ruleForm.storage_type"
+                filterable
+                allow-create
+                clearable
+                size="mini"
+                placeholder="選擇儲位類型..."
+                style="width: 100%;"
+                @change="recalcRuleFormCubicFeet"
+              >
+                <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
+              </el-select>
+            </div>
+            <div>
+              <label class="m-lbl">主格數 (板/格)：</label>
+              <el-input-number
+                v-model="ruleForm.rack_grid_count"
+                :min="0"
+                :max="9999"
+                :step="1"
+                size="mini"
+                style="width: 100%;"
+                @change="recalcRuleFormCubicFeet"
+              />
+            </div>
+            <div class="unit-cf-hint">
+              單格：<strong>{{ ruleFormMainUnitCf > 0 ? `${ruleFormMainUnitCf} 才` : '未定義' }}</strong>
+              <span v-if="ruleFormMainUnitCf > 0 && ruleForm.rack_grid_count > 0">
+                = <strong>{{ Number((ruleFormMainUnitCf * ruleForm.rack_grid_count).toFixed(1)) }} 才</strong>
+              </span>
+            </div>
+          </div>
+
+          <div v-if="ruleForm.hasSubRack" style="display: grid; grid-template-columns: 1.4fr 1fr 1.1fr; gap: 8px; align-items: end; margin-top: 8px; padding-top: 8px; border-top: 1px dashed #334155;">
+            <div>
+              <label class="m-lbl">混合副儲位類型（如紙抽）：</label>
+              <el-select
+                v-model="ruleForm.sub_storage_type"
+                filterable
+                allow-create
+                clearable
+                size="mini"
+                placeholder="選擇副儲位類型..."
+                style="width: 100%;"
+                @change="recalcRuleFormCubicFeet"
+              >
+                <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
+              </el-select>
+            </div>
+            <div>
+              <label class="m-lbl">副格數 (板/格)：</label>
+              <el-input-number
+                v-model="ruleForm.sub_rack_grid_count"
+                :min="0"
+                :max="9999"
+                :step="1"
+                size="mini"
+                style="width: 100%;"
+                @change="recalcRuleFormCubicFeet"
+              />
+            </div>
+            <div class="unit-cf-hint">
+              單格：<strong>{{ ruleFormSubUnitCf > 0 ? `${ruleFormSubUnitCf} 才` : '未定義' }}</strong>
+              <span v-if="ruleFormSubUnitCf > 0 && ruleForm.sub_rack_grid_count > 0">
+                = <strong>{{ Number((ruleFormSubUnitCf * ruleForm.sub_rack_grid_count).toFixed(1)) }} 才</strong>
+              </span>
+            </div>
+          </div>
         </div>
+
         <div>
           <label class="m-lbl">🏷️ 區域用途屬性</label>
           <el-select v-model="ruleForm.zone_role" size="mini" style="width: 100%;">
@@ -351,7 +428,7 @@
           </el-select>
         </div>
         <div>
-          <label class="m-lbl">📐 設定存放才數上限 (才)</label>
+          <label class="m-lbl">📐 設定存放才數上限 (才｜填格數自動算，亦可微調)</label>
           <el-input-number
             v-model="ruleForm.max_cubic_feet"
             :min="0"
@@ -381,7 +458,7 @@
             <el-option label="僅限「採」" value="採" />
           </el-select>
         </div>
-        <div>
+        <div style="grid-column: span 2;">
           <label class="m-lbl">② 第二順位｜主條件類別</label>
           <el-select
             v-model="ruleForm.target_type"
@@ -475,12 +552,12 @@
       </template>
     </el-dialog>
 
-    <!-- Modal 2: 規則總表勾選批次編輯（同樣配備完整可移除標籤池） -->
+    <!-- Modal 2: 規則總表勾選批次編輯 -->
     <el-dialog
       v-model="showTableBatchModal"
       :title="`⚡ 批次修改已勾選的 ${selectedRuleIds.length} 條規則`"
-      width="580px"
-      top="4vh"
+      width="600px"
+      top="3vh"
       append-to-body
       class="dark-dialog"
     >
@@ -497,13 +574,44 @@
             </el-select>
           </div>
           <div>
-            <label class="m-lbl">🗄️ 儲位類型：</label>
+            <label class="m-lbl">🗄️ 主儲位類型：</label>
             <el-select v-model="tableBatchForm.storage_type" filterable allow-create size="mini" style="width: 100%;">
               <el-option label="（維持原設定）" value="KEEP" />
               <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
             </el-select>
           </div>
         </div>
+
+        <!-- 批次填寫格數自動換算才數 -->
+        <div class="rack-calc-box">
+          <div class="row-between" style="margin-bottom: 6px;">
+            <el-checkbox v-model="tableBatchForm.applyGridCounts" size="mini">
+              <strong>📐 依「格數 (板數)」自動換算才數上限</strong>
+            </el-checkbox>
+            <el-checkbox v-if="tableBatchForm.applyGridCounts" v-model="tableBatchForm.hasSubRack" size="mini">
+              ＋混合副層架（紙抽）
+            </el-checkbox>
+          </div>
+          <div v-if="tableBatchForm.applyGridCounts" style="display: grid; grid-template-columns: 1fr 1.3fr; gap: 8px;">
+            <div>
+              <label class="m-lbl">主層架格數 (板)：</label>
+              <el-input-number v-model="tableBatchForm.rack_grid_count" :min="0" :max="9999" size="mini" style="width: 100%;" />
+            </div>
+            <div v-if="tableBatchForm.hasSubRack" style="display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 6px;">
+              <div>
+                <label class="m-lbl">副層架類型：</label>
+                <el-select v-model="tableBatchForm.sub_storage_type" filterable allow-create size="mini" style="width: 100%;">
+                  <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
+                </el-select>
+              </div>
+              <div>
+                <label class="m-lbl">副格數：</label>
+                <el-input-number v-model="tableBatchForm.sub_rack_grid_count" :min="0" :max="9999" size="mini" style="width: 100%;" />
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div>
           <label class="m-lbl">🏷️ 區域用途屬性：</label>
           <el-select v-model="tableBatchForm.zone_role" size="mini" style="width: 100%;">
@@ -514,9 +622,9 @@
             <el-option label="🚫 關閉中" value="CLOSED" />
           </el-select>
         </div>
-        <div>
+        <div v-if="!tableBatchForm.applyGridCounts">
           <div style="display: flex; justify-content: space-between; align-items: center;">
-            <label class="m-lbl">📐 設定存放才數上限（才）：</label>
+            <label class="m-lbl">📐 手動設定存放才數上限（才）：</label>
             <el-checkbox v-model="tableBatchForm.applyMaxCubicFeet" size="mini">套用此才數</el-checkbox>
           </div>
           <el-input-number
@@ -650,6 +758,7 @@ export default {
     report: { type: Object, required: true },
     modeSettings: { type: Object, required: true },
     lookupOptions: { type: Object, required: true },
+    unitCfCatalog: { type: Object, default: () => ({ exactMap: {}, floorTypeMap: {}, globalTypeMap: {} }) },
     adminHeaders: { type: Object, required: true }
   },
   emits: ['refresh'],
@@ -666,7 +775,7 @@ export default {
       selectedRuleIds: [],
 
       floorOptions: ['1F', '2F東', '2F西', '3F', '4F', '6F', '7F', '8F'],
-      storageTypeOptions: ['AGV層架', '重型層架', '重型層架-低', '落地儲位', '自動化板式', '鐵櫃', '中型層架(格)', '小藍格'],
+      storageTypeOptions: ['AGV層架', 'AGV層架-紙抽', '重型層架', '重型層架-低', '落地儲位', '自動化板式', '鐵櫃', '中型層架(格)', '小藍格'],
       volumeTypeOptions: ['小材積', '大材積', '超大材'],
       targetTypeLabelMap: { GROUP: '商品ID**區', ZONE: '區編 - 區名', CAT: '大區編 - 大區名' },
       zoneRoleLabelMap: { STORAGE: '庫區', PICK: '撿貨區', BOTH: '庫區+撿貨區', CLOSED: '關閉中' },
@@ -697,6 +806,10 @@ export default {
         zone_role: 'PICK',
         rack_length_m: 20,
         max_cubic_feet: 0,
+        rack_grid_count: 0,
+        hasSubRack: false,
+        sub_storage_type: 'AGV層架-紙抽',
+        sub_rack_grid_count: 0,
         allowed_trade: 'ALL',
         target_type: 'NONE',
         allowed_targets: [],
@@ -709,6 +822,11 @@ export default {
         area: 'KEEP',
         storage_type: 'KEEP',
         zone_role: 'KEEP',
+        applyGridCounts: false,
+        rack_grid_count: 0,
+        hasSubRack: false,
+        sub_storage_type: 'AGV層架-紙抽',
+        sub_rack_grid_count: 0,
         applyMaxCubicFeet: false,
         max_cubic_feet: 60,
         allowed_trade: 'KEEP',
@@ -722,12 +840,21 @@ export default {
     }
   },
   computed: {
+    ruleFormMainUnitCf() {
+      return this.lookupUnitCf(this.ruleForm.floor, this.ruleForm.area, this.ruleForm.storage_type)
+    },
+    ruleFormSubUnitCf() {
+      if (!this.ruleForm.hasSubRack) return 0
+      return this.lookupUnitCf(this.ruleForm.floor, this.ruleForm.area, this.ruleForm.sub_storage_type)
+    },
     filteredRules() {
       const kw = this.ruleKeyword.trim().toLowerCase()
       return this.rules.filter(r => {
         const okFloor = this.ruleFloorFilter === 'ALL' || r.floor === this.ruleFloorFilter
         const okArea = this.ruleAreaFilter === 'ALL' || this.resolveRuleArea(r) === this.ruleAreaFilter
-        const okSt = this.ruleStorageTypeFilter === 'ALL' || (r.storage_type || '') === this.ruleStorageTypeFilter
+        const okSt = this.ruleStorageTypeFilter === 'ALL' ||
+          (r.storage_type || '') === this.ruleStorageTypeFilter ||
+          (r.sub_storage_type || '') === this.ruleStorageTypeFilter
         const okRole = this.ruleRoleFilter === 'ALL' || (r.zone_role || 'PICK') === this.ruleRoleFilter
         const okKw = !kw ||
           r.zone_name.toLowerCase().includes(kw) ||
@@ -794,6 +921,35 @@ export default {
     }
   },
   methods: {
+    lookupUnitCf(floor, area, storageType) {
+      const st = String(storageType || '').trim()
+      const cat = this.unitCfCatalog
+      if (!st || !cat) return 0
+      const fl = String(floor || '').trim()
+      const ar = String(area || '').trim().toUpperCase()
+      const baseFl = fl.startsWith('2F') ? '2F' : fl
+      return (
+        cat.exactMap?.[`${fl}|${ar}|${st}`] ||
+        cat.exactMap?.[`${baseFl}|${ar}|${st}`] ||
+        cat.floorTypeMap?.[`${fl}|${st}`] ||
+        cat.floorTypeMap?.[`${baseFl}|${st}`] ||
+        cat.globalTypeMap?.[st] ||
+        0
+      )
+    },
+    recalcRuleFormCubicFeet() {
+      const mGrids = Math.max(0, Number(this.ruleForm.rack_grid_count || 0))
+      const sGrids = this.ruleForm.hasSubRack ? Math.max(0, Number(this.ruleForm.sub_rack_grid_count || 0)) : 0
+      if (mGrids <= 0 && sGrids <= 0) return
+      const total = Number((mGrids * this.ruleFormMainUnitCf + sGrids * this.ruleFormSubUnitCf).toFixed(1))
+      if (total > 0) this.ruleForm.max_cubic_feet = total
+    },
+    onToggleRuleFormSubRack(val) {
+      if (val && !this.ruleForm.sub_storage_type) {
+        this.ruleForm.sub_storage_type = 'AGV層架-紙抽'
+      }
+      this.recalcRuleFormCubicFeet()
+    },
     expandXRange(xStart, xEnd) {
       const s = String(xStart || '').trim().toUpperCase()
       const e = String(xEnd || '').trim().toUpperCase()
@@ -944,7 +1100,7 @@ export default {
         zone_name: '',
         floor: '7F',
         storage_type: 'AGV層架',
-        area: '',
+        area: 'A',
         x_start: '',
         x_end: '',
         y_start: '001',
@@ -954,6 +1110,10 @@ export default {
         zone_role: 'PICK',
         rack_length_m: 20,
         max_cubic_feet: 0,
+        rack_grid_count: 0,
+        hasSubRack: false,
+        sub_storage_type: 'AGV層架-紙抽',
+        sub_rack_grid_count: 0,
         allowed_trade: 'ALL',
         target_type: 'NONE',
         allowed_targets: [],
@@ -965,6 +1125,7 @@ export default {
     },
     openEditRuleModal(r) {
       const targets = [...(r.allowed_targets || [])]
+      const hasSub = Boolean(r.sub_storage_type && Number(r.sub_rack_grid_count || 0) > 0)
       this.ruleForm = {
         ...r,
         area: this.resolveRuleArea(r),
@@ -972,6 +1133,10 @@ export default {
         zone_role: r.zone_role || 'PICK',
         rack_length_m: Number(r.rack_length_m || 20),
         max_cubic_feet: Number(r.max_cubic_feet || 0),
+        rack_grid_count: Number(r.rack_grid_count || 0),
+        hasSubRack: hasSub,
+        sub_storage_type: r.sub_storage_type || 'AGV層架-紙抽',
+        sub_rack_grid_count: Number(r.sub_rack_grid_count || 0),
         target_type: this.detectTargetType(targets),
         allowed_targets: targets,
         allowed_volumes: [...(r.allowed_volumes || [])],
@@ -985,6 +1150,8 @@ export default {
       const payload = {
         ...this.ruleForm,
         x_end: this.ruleForm.x_end || this.ruleForm.x_start,
+        sub_storage_type: this.ruleForm.hasSubRack ? (this.ruleForm.sub_storage_type || '') : '',
+        sub_rack_grid_count: this.ruleForm.hasSubRack ? Number(this.ruleForm.sub_rack_grid_count || 0) : 0,
         allowed_targets: this.ruleForm.target_type === 'NONE' ? [] : [...(this.ruleForm.allowed_targets || [])]
       }
       try {
@@ -1001,6 +1168,11 @@ export default {
         area: 'KEEP',
         storage_type: 'KEEP',
         zone_role: 'KEEP',
+        applyGridCounts: false,
+        rack_grid_count: 0,
+        hasSubRack: false,
+        sub_storage_type: 'AGV層架-紙抽',
+        sub_rack_grid_count: 0,
         applyMaxCubicFeet: false,
         max_cubic_feet: 60,
         allowed_trade: 'KEEP',
@@ -1016,7 +1188,7 @@ export default {
     async submitTableBatchEdit() {
       if (!this.isSysAdmin) return ElMessage.warning('僅限系統管理員可修改儲位規則')
       const f = this.tableBatchForm
-      if (f.area === 'KEEP' && f.storage_type === 'KEEP' && f.zone_role === 'KEEP' && !f.applyMaxCubicFeet && f.allowed_trade === 'KEEP' && f.target_type === 'KEEP' && !f.applyVolumes && !f.applyTiers) {
+      if (f.area === 'KEEP' && f.storage_type === 'KEEP' && f.zone_role === 'KEEP' && !f.applyGridCounts && !f.applyMaxCubicFeet && f.allowed_trade === 'KEEP' && f.target_type === 'KEEP' && !f.applyVolumes && !f.applyTiers) {
         return ElMessage.warning('請至少選擇一項要修改的屬性！')
       }
       this.batchSaving = true
@@ -1028,7 +1200,16 @@ export default {
           if (f.area !== 'KEEP') copy.area = f.area
           if (f.storage_type !== 'KEEP') copy.storage_type = f.storage_type
           if (f.zone_role !== 'KEEP') copy.zone_role = f.zone_role
-          if (f.applyMaxCubicFeet) copy.max_cubic_feet = f.max_cubic_feet
+          if (f.applyGridCounts) {
+            copy.rack_grid_count = Number(f.rack_grid_count || 0)
+            copy.sub_storage_type = f.hasSubRack ? (f.sub_storage_type || '') : ''
+            copy.sub_rack_grid_count = f.hasSubRack ? Number(f.sub_rack_grid_count || 0) : 0
+          } else if (f.applyMaxCubicFeet) {
+            copy.rack_grid_count = 0
+            copy.sub_storage_type = ''
+            copy.sub_rack_grid_count = 0
+            copy.max_cubic_feet = f.max_cubic_feet
+          }
           if (f.allowed_trade !== 'KEEP') copy.allowed_trade = f.allowed_trade
           if (f.target_type === 'NONE') copy.allowed_targets = []
           else if (['GROUP', 'ZONE', 'CAT'].includes(f.target_type)) copy.allowed_targets = [...f.allowed_targets]
@@ -1144,13 +1325,14 @@ export default {
     },
     exportRulesExcel() {
       const rows = [
-        ['規則ID(勿改)', '啟用(1/0)', '樓層', '區(A~D)', '區域名稱', 'X軸起點', 'X軸終點', 'Y軸起點', 'Y軸終點', '層別起點', '層別終點', '儲位類型', '區域用途(PICK/STORAGE/BOTH/CLOSED)', '設定存放才數(才)', '層架長度(m)', '允許借採(ALL/借/採)', '第二順位專區/區名/大區代碼', '第三順位材積判斷(逗號分隔)', '第四順位月銷級距(逗號分隔)']
+        ['規則ID(勿改)', '啟用(1/0)', '樓層', '區(A~D)', '區域名稱', 'X軸起點', 'X軸終點', 'Y軸起點', 'Y軸終點', '層別起點', '層別終點', '儲位類型', '主格數(板)', '混合副儲位類型', '副格數(板)', '區域用途(PICK/STORAGE/BOTH/CLOSED)', '設定存放才數(才)', '層架長度(m)', '允許借採(ALL/借/採)', '第二順位專區/區名/大區代碼', '第三順位材積判斷(逗號分隔)', '第四順位月銷級距(逗號分隔)']
       ]
       this.filteredRules.forEach(r => {
         rows.push([
           r.id || '', r.enabled ? 1 : 0, r.floor, this.resolveRuleArea(r), r.zone_name, r.x_start, r.x_end,
           r.y_start || '001', r.y_end || '999', r.layer_start || 'A', r.layer_end || 'Z',
-          r.storage_type || '', r.zone_role || 'PICK', Number(r.max_cubic_feet || 0), r.rack_length_m || 20,
+          r.storage_type || '', Number(r.rack_grid_count || 0), r.sub_storage_type || '', Number(r.sub_rack_grid_count || 0),
+          r.zone_role || 'PICK', Number(r.max_cubic_feet || 0), r.rack_length_m || 20,
           r.allowed_trade || 'ALL', (r.allowed_targets || []).join(','), (r.allowed_volumes || []).join(','), (r.allowed_sales_tiers || []).join(',')
         ])
       })
@@ -1198,6 +1380,9 @@ export default {
               layer_start: String(row['層別起點'] || 'A').trim(),
               layer_end: String(row['層別終點'] || 'Z').trim(),
               storage_type: String(row['儲位類型'] || '').trim(),
+              rack_grid_count: Number(row['主格數(板)'] || 0),
+              sub_storage_type: String(row['混合副儲位類型'] || '').trim(),
+              sub_rack_grid_count: Number(row['副格數(板)'] || 0),
               zone_role: String(row['區域用途(PICK/STORAGE/BOTH/CLOSED)'] || 'PICK').trim(),
               max_cubic_feet: Number(row['設定存放才數(才)'] || 0),
               rack_length_m: Number(row['層架長度(m)'] || 20),
@@ -1244,6 +1429,22 @@ export default {
 .closed-rule-row td { background: rgba(239, 68, 68, 0.06) !important; }
 .selected-rule-row td { background: rgba(56, 189, 248, 0.12) !important; }
 .status-dot-txt { font-size: 11px; font-weight: bold; }
+
+.rack-calc-box {
+  background: #1e293b;
+  border: 1px solid #38bdf8;
+  border-radius: 6px;
+  padding: 9px 10px;
+}
+.unit-cf-hint {
+  font-size: 11.5px;
+  color: #fde047;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid #334155;
+  border-radius: 4px;
+  padding: 4px 8px;
+  white-space: nowrap;
+}
 
 .compact-targets-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .more-targets-btn {
@@ -1340,6 +1541,7 @@ export default {
 .role-CLOSED { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.45); }
 
 .stype-badge { display: inline-block; background: rgba(14, 165, 233, 0.16); border: 1px solid rgba(14, 165, 233, 0.4); color: #7dd3fc; padding: 1px 6px; border-radius: 4px; font-size: 11px; white-space: nowrap; }
+.stype-sub-badge { display: inline-block; background: rgba(250, 204, 21, 0.14); border: 1px solid rgba(250, 204, 21, 0.4); color: #fde047; padding: 1px 6px; border-radius: 4px; font-size: 10.5px; white-space: nowrap; }
 .vol-pill { display: inline-block; background: rgba(45, 212, 191, 0.16); border: 1px solid rgba(45, 212, 191, 0.4); color: #5eead4; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: bold; white-space: nowrap; }
 .area-badge { display: inline-block; background: rgba(168, 85, 247, 0.18); border: 1px solid rgba(168, 85, 247, 0.45); color: #d8b4fe; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: bold; }
 
