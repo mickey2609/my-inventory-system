@@ -288,16 +288,26 @@
 
           <!-- 庫存統計 ＋ 存放才數與存放健康度卡片 -->
           <div class="insp-stat-card">
-            <div class="row-between" style="margin-bottom: 6px;">
-              <div class="insp-sub-title" style="margin: 0;">📦 目前該段庫存與才數健康度</div>
-              <el-button
-                v-if="selectedRackStats.failed > 0"
-                size="mini"
-                type="danger"
-                @click="openRackExceptionDialog(selectedMapRacks[0])"
-              >
-                🚨 檢視異常 ({{ selectedRackStats.failed }})
-              </el-button>
+            <div class="row-between" style="margin-bottom: 6px; gap: 4px;">
+              <div class="insp-sub-title" style="margin: 0;">📦 目前該段庫存與才數</div>
+              <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
+                <el-button
+                  size="mini"
+                  type="primary"
+                  plain
+                  @click="openSegmentItemsModal(selectedMapRacks[0])"
+                >
+                  📦 檢視商品
+                </el-button>
+                <el-button
+                  v-if="selectedRackStats.failed > 0"
+                  size="mini"
+                  type="danger"
+                  @click="openRackExceptionDialog(selectedMapRacks[0])"
+                >
+                  🚨 異常 ({{ selectedRackStats.failed }})
+                </el-button>
+              </div>
             </div>
             <div v-if="selectedRackStats.total === 0 && Number(mapEditRule.max_cubic_feet || 0) <= 0" class="text-dim" style="font-size: 12px;">
               尚無庫存資料
@@ -763,7 +773,115 @@
       </div>
     </div>
 
-    <!-- 點擊右側「🚨 檢視異常」彈出的明細視窗 -->
+    <!-- Modal S: 該段存放商品明細視窗（支援上百品項分頁、搜尋、總才數排序與 Excel 匯出） -->
+    <el-dialog
+      v-model="segmentItemsModal.visible"
+      :title="`📦 儲位存放商品明細（${segmentItemsModal.title}｜共 ${segmentItemsModal.summary.itemCount} 筆）`"
+      width="92%"
+      top="4vh"
+      append-to-body
+      class="dark-dialog"
+    >
+      <div v-loading="segmentItemsModal.loading">
+        <div class="row-between" style="margin-bottom: 10px; gap: 8px;">
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <el-input
+              v-model="segmentItemsModal.keyword"
+              size="mini"
+              placeholder="搜尋商品ID、商品名稱、儲位或大區..."
+              clearable
+              style="width: 260px;"
+              @input="segmentItemsModal.page = 1"
+            />
+            <span class="seg-stat-pill">
+              品項筆數：<strong>{{ filteredSegmentItems.length }}</strong> 筆
+            </span>
+            <span class="seg-stat-pill">
+              總庫存數：<strong>{{ segmentItemsModal.summary.totalQty.toLocaleString() }}</strong> PCS
+            </span>
+            <span class="seg-stat-pill">
+              總佔用才數：<strong class="text-yellow">{{ segmentItemsModal.summary.totalCf }}</strong> 才
+            </span>
+          </div>
+          <el-button
+            size="mini"
+            type="success"
+            icon="el-icon-download"
+            :disabled="segmentItemsModal.items.length === 0"
+            @click="exportSegmentItemsExcel"
+          >
+            匯出本段商品明細 Excel
+          </el-button>
+        </div>
+
+        <div style="max-height: 60vh; overflow: auto; border: 1px solid #334155; border-radius: 6px;">
+          <table class="dark-table">
+            <thead>
+              <tr>
+                <th style="width: 48px;">#</th>
+                <th>儲位</th>
+                <th>商品ID</th>
+                <th>商品名稱</th>
+                <th>借/採</th>
+                <th>庫存數(PCS)</th>
+                <th>單品才數</th>
+                <th>總才數(排序)</th>
+                <th>大區</th>
+                <th>小區</th>
+                <th>材積判斷</th>
+                <th>月銷量</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="paginatedSegmentItems.length === 0">
+                <td colspan="12" class="empty-td">此段目前無存放任何商品資料</td>
+              </tr>
+              <tr v-for="(it, idx) in paginatedSegmentItems" :key="`${it.bin_code}-${it.sku_id}-${idx}`">
+                <td class="text-dim">{{ (segmentItemsModal.page - 1) * segmentItemsModal.pageSize + idx + 1 }}</td>
+                <td class="text-yellow font-bold">{{ it.bin_code }}</td>
+                <td class="text-blue font-bold">{{ it.sku_id }}</td>
+                <td class="text-left">{{ it.sku_name }}</td>
+                <td>
+                  <span v-if="it.trade_type === '借'" class="trade-pill pill-borrow">借</span>
+                  <span v-else-if="it.trade_type === '採'" class="trade-pill pill-buy">採</span>
+                  <span v-else class="text-dim">-</span>
+                </td>
+                <td class="font-bold">{{ it.qty.toLocaleString() }}</td>
+                <td class="text-dim">{{ it.unit_cubic_feet }}</td>
+                <td class="text-yellow font-bold">{{ it.total_cubic_feet }}</td>
+                <td>{{ it.cat_code ? `${it.cat_code}-${it.cat_name}` : (it.cat_name || '-') }}</td>
+                <td>{{ it.zone_id ? `${it.zone_id}-${it.zone_name}` : (it.zone_name || '-') }}</td>
+                <td>{{ it.volume_type || '-' }}</td>
+                <td>{{ it.monthly_sales }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="pagination-bar" style="margin-top: 8px; border-radius: 6px; border: 1px solid #334155;">
+          <span class="text-dim" style="font-size: 12px;">
+            顯示第 {{ filteredSegmentItems.length === 0 ? 0 : (segmentItemsModal.page - 1) * segmentItemsModal.pageSize + 1 }}
+            ～ {{ Math.min(segmentItemsModal.page * segmentItemsModal.pageSize, filteredSegmentItems.length) }} 筆，共 {{ filteredSegmentItems.length }} 筆
+          </span>
+          <el-pagination
+            background
+            layout="sizes, prev, pager, next"
+            :total="filteredSegmentItems.length"
+            :current-page="segmentItemsModal.page"
+            :page-size="segmentItemsModal.pageSize"
+            :page-sizes="[50, 100, 200]"
+            @current-change="val => segmentItemsModal.page = val"
+            @size-change="val => { segmentItemsModal.pageSize = val; segmentItemsModal.page = 1; }"
+          />
+        </div>
+      </div>
+
+      <template #footer>
+        <el-button size="mini" type="primary" @click="segmentItemsModal.visible = false">關閉視窗</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 點擊右側「🚨 異常」彈出的明細視窗 -->
     <el-dialog
       v-model="showRackExceptionModal"
       :title="`🚨 儲位異常明細與層架配置建議（${rackExceptionTitle}｜共 ${rackExceptionList.length} 筆）`"
@@ -879,6 +997,17 @@ export default {
         appendMode: false
       },
 
+      segmentItemsModal: {
+        visible: false,
+        loading: false,
+        title: '',
+        keyword: '',
+        page: 1,
+        pageSize: 50,
+        summary: { itemCount: 0, totalQty: 0, totalCf: 0 },
+        items: Object.freeze([])
+      },
+
       showRackExceptionModal: false,
       rackExceptionTitle: '',
       rackExceptionList: [],
@@ -932,6 +1061,21 @@ export default {
     }
   },
   computed: {
+    filteredSegmentItems() {
+      const kw = (this.segmentItemsModal.keyword || '').trim().toLowerCase()
+      if (!kw) return this.segmentItemsModal.items
+      return this.segmentItemsModal.items.filter(it =>
+        it.sku_id.toLowerCase().includes(kw) ||
+        it.sku_name.toLowerCase().includes(kw) ||
+        it.bin_code.toLowerCase().includes(kw) ||
+        (it.cat_name || '').toLowerCase().includes(kw) ||
+        (it.zone_name || '').toLowerCase().includes(kw)
+      )
+    },
+    paginatedSegmentItems() {
+      const start = (this.segmentItemsModal.page - 1) * this.segmentItemsModal.pageSize
+      return this.filteredSegmentItems.slice(start, start + this.segmentItemsModal.pageSize)
+    },
     mapEditMainUnitCf() {
       return this.lookupUnitCf(this.mapEditRule.floor, this.mapEditRule.area, this.mapEditRule.storage_type)
     },
@@ -1307,6 +1451,64 @@ export default {
     window.removeEventListener('mouseup', this.onCanvasMouseUp)
   },
   methods: {
+    async openSegmentItemsModal(rackObj) {
+      const range = this.parseRackYRange(rackObj.label, rackObj.xCode)
+      const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds(rackObj)
+      const y1 = range.hasYRange ? String(range.yStart).padStart(3, '0') : '001'
+      const y2 = range.hasYRange ? String(range.yEnd).padStart(3, '0') : '999'
+      const l1 = hasLayer ? layerStart : 'A'
+      const l2 = hasLayer ? layerEnd : 'Z'
+
+      this.segmentItemsModal = {
+        visible: true,
+        loading: true,
+        title: `${this.currentRuleFloorKey} - ${rackObj.label || rackObj.xCode} (${y1}~${y2}座 ${l1}~${l2}層)`,
+        keyword: '',
+        page: 1,
+        pageSize: 50,
+        summary: { itemCount: 0, totalQty: 0, totalCf: 0 },
+        items: Object.freeze([])
+      }
+      try {
+        const res = await axios.get('/api/storage-accuracy/segment-items', {
+          params: {
+            floor: this.currentRuleFloorKey,
+            x_start: rackObj.xCode,
+            x_end: rackObj.xCode,
+            y_start: y1,
+            y_end: y2,
+            layer_start: l1,
+            layer_end: l2
+          }
+        })
+        if (res.data?.success) {
+          this.segmentItemsModal.summary = res.data.summary || { itemCount: 0, totalQty: 0, totalCf: 0 }
+          this.segmentItemsModal.items = Object.freeze(res.data.items || [])
+        }
+      } catch (e) {
+        ElMessage.error('載入儲位商品明細失敗：' + (e.response?.data?.message || e.message))
+      } finally {
+        this.segmentItemsModal.loading = false
+      }
+    },
+    exportSegmentItemsExcel() {
+      const rows = [
+        ['儲位', '商品ID', '商品名稱', '借/採', '庫存數(PCS)', '單品才數', '總才數', '大區編', '大區名', '區編', '區名', '材積判斷', '月銷量', '月銷級距']
+      ]
+      this.segmentItemsModal.items.forEach(it => {
+        rows.push([
+          it.bin_code, it.sku_id, it.sku_name, it.trade_type, it.qty,
+          it.unit_cubic_feet, it.total_cubic_feet, it.cat_code, it.cat_name,
+          it.zone_id, it.zone_name, it.volume_type, it.monthly_sales, it.sales_tier_label
+        ])
+      })
+      const ws = XLSX.utils.aoa_to_sheet(rows)
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, '段位商品明細')
+      const safeTitle = this.segmentItemsModal.title.replace(/[\\/:*?"<>|]/g, '_')
+      XLSX.writeFile(wb, `儲位商品明細_${safeTitle}_${new Date().toISOString().slice(0, 10)}.xlsx`)
+      ElMessage.success('🎉 已匯出該段商品明細 Excel！')
+    },
     lookupUnitCf(floor, area, storageType) {
       const st = String(storageType || '').trim()
       const cat = this.unitCfCatalog
@@ -1832,6 +2034,15 @@ export default {
 .panel-head { background: #0f172a; padding: 7px 12px; font-size: 13px; font-weight: bold; border-bottom: 1px solid #334155; flex-shrink: 0; }
 .row-between { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
 
+.seg-stat-pill {
+  background: #1e293b;
+  border: 1px solid #334155;
+  color: #cbd5e1;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 5px;
+}
+
 .fp-toolbar { padding: 8px 12px; flex-shrink: 0; gap: 8px; }
 .fp-floor-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
 .fp-fl-btn { background: #0f172a; border: 1px solid #334155; color: #cbd5e1; padding: 5px 12px; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer; }
@@ -1940,6 +2151,11 @@ export default {
 .health-tight { background: rgba(250, 204, 21, 0.18); color: #facc15; border: 1px solid rgba(250, 204, 21, 0.45); }
 .health-overload { background: rgba(239, 68, 68, 0.22); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.5); }
 .health-unset { background: rgba(148, 163, 184, 0.14); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.3); }
+
+.trade-pill { padding: 2px 7px; border-radius: 4px; font-weight: bold; font-size: 11px; }
+.pill-borrow { background: rgba(250, 204, 21, 0.2); color: #facc15; }
+.pill-buy { background: rgba(56, 189, 248, 0.2); color: #38bdf8; }
+.pagination-bar { background: #0f172a; border-top: 1px solid #334155; padding: 6px 12px; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
 
 .dark-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .dark-table th { position: sticky; top: 0; z-index: 10; background: #0f172a; color: #cbd5e1; padding: 8px 6px; border-bottom: 1px solid #475569; border-right: 1px solid #334155; white-space: nowrap; }

@@ -94,7 +94,7 @@
               <th style="width: 88px;">Y軸 / 層</th>
               <th style="width: 145px;">🗄️ 儲位類型 / 格數</th>
               <th style="width: 102px;">🏷️ 區域用途</th>
-              <th style="width: 115px;">📐 已用/設定才數</th>
+              <th style="width: 125px;">📐 已用/設定才數</th>
               <th style="width: 115px;">🩺 存放健康度</th>
               <th style="width: 78px;">① 借/採</th>
               <th style="min-width: 240px;">② 商品ID專區 / 區名 / 大區名</th>
@@ -148,7 +148,14 @@
                 </span>
               </td>
               <td style="white-space: nowrap; font-size: 11.5px;">
-                <span class="text-blue font-bold">{{ item.metric.usedCf }}</span>
+                <button
+                  type="button"
+                  class="cf-inspect-btn"
+                  title="點擊檢視該段存放之全部商品明細"
+                  @click="openSegmentItemsModal(item.raw)"
+                >
+                  📦 {{ item.metric.usedCf }}
+                </button>
                 <span class="text-dim"> / {{ Number(item.raw.max_cubic_feet || 0) > 0 ? `${item.raw.max_cubic_feet}才` : '未設' }}</span>
               </td>
               <td style="white-space: nowrap;">
@@ -229,6 +236,114 @@
         />
       </div>
     </div>
+
+    <!-- Modal S: 該段存放商品明細視窗（支援上百品項分頁、搜尋、總才數排序與 Excel 匯出） -->
+    <el-dialog
+      v-model="segmentItemsModal.visible"
+      :title="`📦 儲位存放商品明細（${segmentItemsModal.title}｜共 ${segmentItemsModal.summary.itemCount} 筆）`"
+      width="92%"
+      top="4vh"
+      append-to-body
+      class="dark-dialog"
+    >
+      <div v-loading="segmentItemsModal.loading">
+        <div class="row-between" style="margin-bottom: 10px; gap: 8px;">
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <el-input
+              v-model="segmentItemsModal.keyword"
+              size="mini"
+              placeholder="搜尋商品ID、商品名稱、儲位或大區..."
+              clearable
+              style="width: 260px;"
+              @input="segmentItemsModal.page = 1"
+            />
+            <span class="seg-stat-pill">
+              品項筆數：<strong>{{ filteredSegmentItems.length }}</strong> 筆
+            </span>
+            <span class="seg-stat-pill">
+              總庫存數：<strong>{{ segmentItemsModal.summary.totalQty.toLocaleString() }}</strong> PCS
+            </span>
+            <span class="seg-stat-pill">
+              總佔用才數：<strong class="text-yellow">{{ segmentItemsModal.summary.totalCf }}</strong> 才
+            </span>
+          </div>
+          <el-button
+            size="mini"
+            type="success"
+            icon="el-icon-download"
+            :disabled="segmentItemsModal.items.length === 0"
+            @click="exportSegmentItemsExcel"
+          >
+            匯出本段商品明細 Excel
+          </el-button>
+        </div>
+
+        <div style="max-height: 60vh; overflow: auto; border: 1px solid #334155; border-radius: 6px;">
+          <table class="dark-table">
+            <thead>
+              <tr>
+                <th style="width: 48px;">#</th>
+                <th>儲位</th>
+                <th>商品ID</th>
+                <th>商品名稱</th>
+                <th>借/採</th>
+                <th>庫存數(PCS)</th>
+                <th>單品才數</th>
+                <th>總才數(排序)</th>
+                <th>大區</th>
+                <th>小區</th>
+                <th>材積判斷</th>
+                <th>月銷量</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="paginatedSegmentItems.length === 0">
+                <td colspan="12" class="empty-td">此段目前無存放任何商品資料</td>
+              </tr>
+              <tr v-for="(it, idx) in paginatedSegmentItems" :key="`${it.bin_code}-${it.sku_id}-${idx}`">
+                <td class="text-dim">{{ (segmentItemsModal.page - 1) * segmentItemsModal.pageSize + idx + 1 }}</td>
+                <td class="text-yellow font-bold">{{ it.bin_code }}</td>
+                <td class="text-blue font-bold">{{ it.sku_id }}</td>
+                <td class="text-left">{{ it.sku_name }}</td>
+                <td>
+                  <span v-if="it.trade_type === '借'" class="trade-pill pill-borrow">借</span>
+                  <span v-else-if="it.trade_type === '採'" class="trade-pill pill-buy">採</span>
+                  <span v-else class="text-dim">-</span>
+                </td>
+                <td class="font-bold">{{ it.qty.toLocaleString() }}</td>
+                <td class="text-dim">{{ it.unit_cubic_feet }}</td>
+                <td class="text-yellow font-bold">{{ it.total_cubic_feet }}</td>
+                <td>{{ it.cat_code ? `${it.cat_code}-${it.cat_name}` : (it.cat_name || '-') }}</td>
+                <td>{{ it.zone_id ? `${it.zone_id}-${it.zone_name}` : (it.zone_name || '-') }}</td>
+                <td>{{ it.volume_type || '-' }}</td>
+                <td>{{ it.monthly_sales }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="pagination-bar" style="margin-top: 8px; border-radius: 6px; border: 1px solid #334155;">
+          <span class="text-dim" style="font-size: 12px;">
+            顯示第 {{ filteredSegmentItems.length === 0 ? 0 : (segmentItemsModal.page - 1) * segmentItemsModal.pageSize + 1 }}
+            ～ {{ Math.min(segmentItemsModal.page * segmentItemsModal.pageSize, filteredSegmentItems.length) }} 筆，共 {{ filteredSegmentItems.length }} 筆
+          </span>
+          <el-pagination
+            background
+            layout="sizes, prev, pager, next"
+            :total="filteredSegmentItems.length"
+            :current-page="segmentItemsModal.page"
+            :page-size="segmentItemsModal.pageSize"
+            :page-sizes="[50, 100, 200]"
+            @current-change="val => segmentItemsModal.page = val"
+            @size-change="val => { segmentItemsModal.pageSize = val; segmentItemsModal.page = 1; }"
+          />
+        </div>
+      </div>
+
+      <template #footer>
+        <el-button size="mini" type="primary" @click="segmentItemsModal.visible = false">關閉視窗</el-button>
+      </template>
+    </el-dialog>
 
     <!-- Modal A: 點擊「+N 項」彈出依大區分類的完整明細預覽視窗 -->
     <el-dialog
@@ -780,6 +895,17 @@ export default {
       targetTypeLabelMap: { GROUP: '商品ID**區', ZONE: '區編 - 區名', CAT: '大區編 - 大區名' },
       zoneRoleLabelMap: { STORAGE: '庫區', PICK: '撿貨區', BOTH: '庫區+撿貨區', CLOSED: '關閉中' },
 
+      segmentItemsModal: {
+        visible: false,
+        loading: false,
+        title: '',
+        keyword: '',
+        page: 1,
+        pageSize: 50,
+        summary: { itemCount: 0, totalQty: 0, totalCf: 0 },
+        items: Object.freeze([])
+      },
+
       targetInspectModal: {
         visible: false,
         title: '',
@@ -840,6 +966,21 @@ export default {
     }
   },
   computed: {
+    filteredSegmentItems() {
+      const kw = (this.segmentItemsModal.keyword || '').trim().toLowerCase()
+      if (!kw) return this.segmentItemsModal.items
+      return this.segmentItemsModal.items.filter(it =>
+        it.sku_id.toLowerCase().includes(kw) ||
+        it.sku_name.toLowerCase().includes(kw) ||
+        it.bin_code.toLowerCase().includes(kw) ||
+        (it.cat_name || '').toLowerCase().includes(kw) ||
+        (it.zone_name || '').toLowerCase().includes(kw)
+      )
+    },
+    paginatedSegmentItems() {
+      const start = (this.segmentItemsModal.page - 1) * this.segmentItemsModal.pageSize
+      return this.filteredSegmentItems.slice(start, start + this.segmentItemsModal.pageSize)
+    },
     ruleFormMainUnitCf() {
       return this.lookupUnitCf(this.ruleForm.floor, this.ruleForm.area, this.ruleForm.storage_type)
     },
@@ -921,6 +1062,58 @@ export default {
     }
   },
   methods: {
+    async openSegmentItemsModal(rule) {
+      const xRangeStr = rule.x_start === rule.x_end ? rule.x_start : `${rule.x_start}~${rule.x_end}`
+      this.segmentItemsModal = {
+        visible: true,
+        loading: true,
+        title: `${rule.floor} - ${rule.zone_name} (${xRangeStr}｜${rule.y_start}~${rule.y_end}座 ${rule.layer_start}~${rule.layer_end}層)`,
+        keyword: '',
+        page: 1,
+        pageSize: 50,
+        summary: { itemCount: 0, totalQty: 0, totalCf: 0 },
+        items: Object.freeze([])
+      }
+      try {
+        const res = await axios.get('/api/storage-accuracy/segment-items', {
+          params: {
+            floor: rule.floor,
+            x_start: rule.x_start,
+            x_end: rule.x_end || rule.x_start,
+            y_start: rule.y_start || '001',
+            y_end: rule.y_end || '999',
+            layer_start: rule.layer_start || 'A',
+            layer_end: rule.layer_end || 'Z'
+          }
+        })
+        if (res.data?.success) {
+          this.segmentItemsModal.summary = res.data.summary || { itemCount: 0, totalQty: 0, totalCf: 0 }
+          this.segmentItemsModal.items = Object.freeze(res.data.items || [])
+        }
+      } catch (e) {
+        ElMessage.error('載入儲位商品明細失敗：' + (e.response?.data?.message || e.message))
+      } finally {
+        this.segmentItemsModal.loading = false
+      }
+    },
+    exportSegmentItemsExcel() {
+      const rows = [
+        ['儲位', '商品ID', '商品名稱', '借/採', '庫存數(PCS)', '單品才數', '總才數', '大區編', '大區名', '區編', '區名', '材積判斷', '月銷量', '月銷級距']
+      ]
+      this.segmentItemsModal.items.forEach(it => {
+        rows.push([
+          it.bin_code, it.sku_id, it.sku_name, it.trade_type, it.qty,
+          it.unit_cubic_feet, it.total_cubic_feet, it.cat_code, it.cat_name,
+          it.zone_id, it.zone_name, it.volume_type, it.monthly_sales, it.sales_tier_label
+        ])
+      })
+      const ws = XLSX.utils.aoa_to_sheet(rows)
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, '段位商品明細')
+      const safeTitle = this.segmentItemsModal.title.replace(/[\\/:*?"<>|]/g, '_')
+      XLSX.writeFile(wb, `儲位商品明細_${safeTitle}_${new Date().toISOString().slice(0, 10)}.xlsx`)
+      ElMessage.success('🎉 已匯出該段商品明細 Excel！')
+    },
     lookupUnitCf(floor, area, storageType) {
       const st = String(storageType || '').trim()
       const cat = this.unitCfCatalog
@@ -1429,6 +1622,30 @@ export default {
 .closed-rule-row td { background: rgba(239, 68, 68, 0.06) !important; }
 .selected-rule-row td { background: rgba(56, 189, 248, 0.12) !important; }
 .status-dot-txt { font-size: 11px; font-weight: bold; }
+
+.cf-inspect-btn {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #38bdf8;
+  font-size: 11.5px;
+  font-weight: bold;
+  padding: 1px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.cf-inspect-btn:hover {
+  background: #0284c7;
+  color: #ffffff;
+}
+
+.seg-stat-pill {
+  background: #1e293b;
+  border: 1px solid #334155;
+  color: #cbd5e1;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 5px;
+}
 
 .rack-calc-box {
   background: #1e293b;
