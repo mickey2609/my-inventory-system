@@ -226,7 +226,7 @@
                 :class="[
                   node.isRack ? 'fp-rack-node' : 'fp-landmark-node',
                   node.statusClass,
-                  node.isRack && (isNodeSelected(node) || isNodeInDragBox(node)) ? 'fp-selected' : ''
+                  node.isRack && (selectedRackUidSet.has(node.uid) || (dragSelect.isDraggingBox && isNodeInDragBox(node))) ? 'fp-selected' : ''
                 ]"
                 :style="{
                   left: `${node.left}px`,
@@ -308,7 +308,7 @@
               <div>「借」筆數：<strong class="text-yellow">{{ selectedRackStats.borrowCnt }}</strong></div>
               <div>「採」筆數：<strong class="text-blue">{{ selectedRackStats.buyCnt }}</strong></div>
 
-              <!-- 📐 存放才數與存放健康度（台灣才數公式 ÷ 27000） -->
+              <!-- 📐 存放才數與存放健康度 -->
               <div style="grid-column: span 2; background: #1e293b; border: 1px solid #334155; border-radius: 5px; padding: 6px 8px; margin: 2px 0;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
                   <span style="font-size: 11.5px; color: #cbd5e1; font-weight: bold;">📐 存放才數：</span>
@@ -829,6 +829,27 @@ export default {
     }
   },
   computed: {
+    selectedRackUidSet() {
+      return new Set(this.selectedMapRacks.map(r => r.uid))
+    },
+    hasSlotReport() {
+      return Boolean(this.report?.bySlot && Object.keys(this.report.bySlot).length > 0)
+    },
+    indexedExceptions() {
+      const list = this.report?.exceptions || []
+      return list.map(item => {
+        const binStr = String(item.bin_code || '').trim().toUpperCase()
+        const m = binStr.match(/^80([A-Z0-9]{3,5}?)(\d{2,3})([A-Z])/)
+        return {
+          raw: item,
+          floor: String(item.floor || '').trim(),
+          xCode: item.x_code || (m ? m[1] : ''),
+          subXCode: item.sub_x_code || (m ? `${m[1]}${String(parseInt(m[2], 10)).padStart(2, '0')}` : ''),
+          yCode: Number(item.y_code || (m ? parseInt(m[2], 10) : 0)),
+          layerCode: String(item.layer_code || (m ? m[3] : '')).trim().toUpperCase()
+        }
+      })
+    },
     dragBoxRect() {
       const left = Math.min(this.dragSelect.startX, this.dragSelect.currentX)
       const top = Math.min(this.dragSelect.startY, this.dragSelect.currentY)
@@ -866,6 +887,7 @@ export default {
 
       const isEastRight = floorData.orientation === 'east-right'
       const ruleFl = zoneObj.ruleFloor || this.selectedMapFloor
+      const hasSlot = this.hasSlotReport
       const floorRules = this.rules
         .filter(r => r.enabled && (r.floor === ruleFl || r.floor === this.selectedMapFloor))
         .sort((a, b) => {
@@ -924,7 +946,7 @@ export default {
 
       const decorateRack = (xCode, label, widthPx = 0) => {
         const rule = findRuleForSegment(xCode, label)
-        const xStat = this.computeSegmentStats(xCode, label)
+        const xStat = this.computeSegmentStats(xCode, label, hasSlot)
         const zRole = rule?.zone_role || zoneObj.defaultRole || 'PICK'
         const targets = rule?.allowed_targets || []
         const vols = rule?.allowed_volumes || []
@@ -1141,7 +1163,7 @@ export default {
         return { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, usedCf: 0, accuracyPct: 100, topCatsText: '-', tiers: {} }
       }
       const rk = this.selectedMapRacks[0]
-      const st = this.computeSegmentStats(rk.xCode, rk.label)
+      const st = this.computeSegmentStats(rk.xCode, rk.label, this.hasSlotReport)
       if (!st || st.total === 0) {
         return { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, usedCf: 0, accuracyPct: 100, topCatsText: '-', tiers: {} }
       }
@@ -1166,6 +1188,7 @@ export default {
     window.addEventListener('mouseup', this.onCanvasMouseUp)
   },
   beforeUnmount() {
+    if (this._dragRaf) cancelAnimationFrame(this._dragRaf)
     window.removeEventListener('mousemove', this.onCanvasMouseMove)
     window.removeEventListener('mouseup', this.onCanvasMouseUp)
   },
@@ -1202,13 +1225,20 @@ export default {
     },
     onCanvasMouseMove(event) {
       if (!this.dragSelect.active) return
-      const pt = this.getCanvasUnscaledPoint(event)
-      this.dragSelect.currentX = pt.x
-      this.dragSelect.currentY = pt.y
-      if (!this.dragSelect.isDraggingBox) {
-        const dist = Math.hypot(pt.x - this.dragSelect.startX, pt.y - this.dragSelect.startY)
-        if (dist > 6) this.dragSelect.isDraggingBox = true
-      }
+      const clientX = event.clientX
+      const clientY = event.clientY
+      if (this._dragRaf) return
+      this._dragRaf = requestAnimationFrame(() => {
+        this._dragRaf = null
+        if (!this.dragSelect.active) return
+        const pt = this.getCanvasUnscaledPoint({ clientX, clientY })
+        this.dragSelect.currentX = pt.x
+        this.dragSelect.currentY = pt.y
+        if (!this.dragSelect.isDraggingBox) {
+          const dist = Math.hypot(pt.x - this.dragSelect.startX, pt.y - this.dragSelect.startY)
+          if (dist > 6) this.dragSelect.isDraggingBox = true
+        }
+      })
     },
     onCanvasMouseUp() {
       if (!this.dragSelect.active) return
@@ -1296,30 +1326,24 @@ export default {
       const ruleFl = this.currentRuleFloorKey
       const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds(rackObj)
 
-      return (this.report.exceptions || []).filter(item => {
-        const itemFl = String(item.floor || '').trim()
-        const floorMatch = itemFl === fl || itemFl === ruleFl || (fl === '2F' && itemFl.startsWith('2F'))
-        const binStr = String(item.bin_code || '').trim().toUpperCase()
-        const m = binStr.match(/^80([A-Z0-9]{3,5}?)(\d{2,3})([A-Z])/)
-        const itemX = item.x_code || (m ? m[1] : '')
-        const itemSubX = item.sub_x_code || (m ? `${m[1]}${String(parseInt(m[2], 10)).padStart(2, '0')}` : '')
-        const itemY = Number(item.y_code || (m ? parseInt(m[2], 10) : 0))
-        const itemLayer = String(item.layer_code || (m ? m[3] : '')).trim().toUpperCase()
-
-        if (!floorMatch || (itemX !== xCode && itemSubX !== xCode)) return false
-        if (range.hasYRange && itemY > 0 && (itemY < range.yStart || itemY > range.yEnd)) return false
-        if (hasLayer && itemLayer && (itemLayer < layerStart || itemLayer > layerEnd)) return false
-        return true
-      })
+      return this.indexedExceptions
+        .filter(ex => {
+          const floorMatch = ex.floor === fl || ex.floor === ruleFl || (fl === '2F' && ex.floor.startsWith('2F'))
+          if (!floorMatch || (ex.xCode !== xCode && ex.subXCode !== xCode)) return false
+          if (range.hasYRange && ex.yCode > 0 && (ex.yCode < range.yStart || ex.yCode > range.yEnd)) return false
+          if (hasLayer && ex.layerCode && (ex.layerCode < layerStart || ex.layerCode > layerEnd)) return false
+          return true
+        })
+        .map(ex => ex.raw)
     },
-    computeSegmentStats(xCode, label) {
+    computeSegmentStats(xCode, label, hasSlot = this.hasSlotReport) {
       const fl = this.selectedMapFloor
       const ruleFl = this.currentRuleFloorKey
       const range = this.parseRackYRange(label, xCode)
       const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds({ xCode, label })
       const bySlot = this.report.bySlot || {}
 
-      if (range.hasYRange && Object.keys(bySlot).length > 0) {
+      if (range.hasYRange && hasSlot) {
         const agg = { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, usedCf: 0, cats: {}, tiers: { A: 0, B: 0, C: 0, D: 0 } }
         for (let y = range.yStart; y <= range.yEnd; y++) {
           const st = bySlot[`${fl}|${xCode}|${y}`] || bySlot[`${ruleFl}|${xCode}|${y}`]
@@ -1396,9 +1420,6 @@ export default {
     selectMapZone(zoneId) {
       this.selectedZoneId = zoneId
       this.selectedMapRacks = []
-    },
-    isNodeSelected(node) {
-      return this.selectedMapRacks.some(r => r.uid === node.uid)
     },
     clearMapSelection() {
       this.selectedMapRacks = []

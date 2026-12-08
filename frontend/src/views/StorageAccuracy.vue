@@ -109,64 +109,17 @@
       </div>
     </div>
 
-    <!-- TAB 1: 準確率儀表板與異常清單 -->
-    <StorageDashboardTab
-      v-if="activeTab === 'dashboard'"
-      :loading="loading"
-      :report="report"
-    />
-
-    <!-- TAB AI: AI 儲位健檢 -->
-    <StorageAiDiagnosisTab
-      v-if="activeTab === 'ai_diagnosis'"
-      :loading="aiLoading"
-      :ai-report="aiReport"
-      @refresh="fetchAiDiagnosis"
-    />
-
-    <!-- TAB 2: 三模式揀貨動線與模擬路線 -->
-    <StorageSimulationTab
-      v-if="activeTab === 'simulation'"
-      ref="simTab"
-      :active-mode="modeSettings.mode"
-      :sub-view="simSubView"
-      :is-sys-admin="isSysAdmin"
-      @apply-mode="applyModeFromSim"
-    />
-
-    <!-- TAB 3: 樓層儲位平面配置圖 -->
-    <StorageFloorplanTab
-      v-if="activeTab === 'floorplan'"
-      :loading="loading"
-      :is-sys-admin="isSysAdmin"
-      :rules="rules"
-      :report="report"
-      :mode-settings="modeSettings"
-      :lookup-options="lookupOptions"
-      :admin-headers="getAdminHeaders()"
-      @refresh="refreshAll"
-    />
-
-    <!-- TAB 4: 儲位規則總表 -->
-    <StorageRulesTab
-      v-if="activeTab === 'rules' && isSysAdmin"
-      :loading="loading"
-      :is-sys-admin="isSysAdmin"
-      :rules="rules"
-      :report="report"
-      :mode-settings="modeSettings"
-      :lookup-options="lookupOptions"
-      :admin-headers="getAdminHeaders()"
-      @refresh="refreshAll"
-    />
-
-    <!-- TAB 5: 參數設定 -->
-    <StorageSettingsTab
-      v-if="activeTab === 'settings' && isSysAdmin"
-      :mode-settings="modeSettings"
-      :skus="lookupOptions.skus"
-      @save="saveModeSettings"
-    />
+    <!-- 分頁內容區：使用 keep-alive 快取已開啟的分頁，避免切換時重建 DOM -->
+    <keep-alive>
+      <component
+        :is="activeTabComponent"
+        ref="activeTabRef"
+        v-bind="activeTabProps"
+        @refresh="refreshAll"
+        @apply-mode="applyModeFromSim"
+        @save="saveModeSettings"
+      />
+    </keep-alive>
   </div>
 </template>
 
@@ -215,15 +168,15 @@ export default {
         ]
       },
 
-      lookupOptions: {
+      lookupOptions: Object.freeze({
         skus: [],
         zones: [],
         categories: []
-      },
+      }),
 
-      rules: [],
+      rules: Object.freeze([]),
 
-      report: {
+      report: Object.freeze({
         hasData: false,
         summary: { total: 0, audited: 0, passed: 0, failed: 0, accuracyPct: 0 },
         byTrade: [],
@@ -234,10 +187,10 @@ export default {
         byXRow: {},
         bySlot: {},
         exceptions: []
-      },
+      }),
 
       aiLoading: false,
-      aiReport: {
+      aiReport: Object.freeze({
         hasData: false,
         engineUsed: '',
         generatedAt: '',
@@ -251,10 +204,55 @@ export default {
         bigZoneAnalysis: [],
         smallZoneAnalysis: [],
         aiReportText: ''
-      }
+      })
     }
   },
   computed: {
+    activeTabComponent() {
+      if (this.activeTab === 'dashboard') return 'StorageDashboardTab'
+      if (this.activeTab === 'ai_diagnosis') return 'StorageAiDiagnosisTab'
+      if (this.activeTab === 'simulation') return 'StorageSimulationTab'
+      if (this.activeTab === 'floorplan') return 'StorageFloorplanTab'
+      if (this.activeTab === 'rules' && this.isSysAdmin) return 'StorageRulesTab'
+      if (this.activeTab === 'settings' && this.isSysAdmin) return 'StorageSettingsTab'
+      return 'StorageDashboardTab'
+    },
+    activeTabProps() {
+      if (this.activeTab === 'ai_diagnosis') {
+        return {
+          loading: this.aiLoading,
+          aiReport: this.aiReport
+        }
+      }
+      if (this.activeTab === 'simulation') {
+        return {
+          activeMode: this.modeSettings.mode,
+          subView: this.simSubView,
+          isSysAdmin: this.isSysAdmin
+        }
+      }
+      if (this.activeTab === 'floorplan' || (this.activeTab === 'rules' && this.isSysAdmin)) {
+        return {
+          loading: this.loading,
+          isSysAdmin: this.isSysAdmin,
+          rules: this.rules,
+          report: this.report,
+          modeSettings: this.modeSettings,
+          lookupOptions: this.lookupOptions,
+          adminHeaders: this.getAdminHeaders()
+        }
+      }
+      if (this.activeTab === 'settings' && this.isSysAdmin) {
+        return {
+          modeSettings: this.modeSettings,
+          skus: this.lookupOptions.skus
+        }
+      }
+      return {
+        loading: this.loading,
+        report: this.report
+      }
+    },
     currentUserInfo() {
       let username = this.detectedAuth.username || ''
       let role = this.detectedAuth.role || ''
@@ -347,6 +345,10 @@ export default {
       }
     },
     async refreshAll() {
+      if (this.activeTab === 'ai_diagnosis') {
+        await this.fetchAiDiagnosis()
+        return
+      }
       this.loading = true
       try {
         const [modeRes, ruleRes, lookupRes] = await Promise.all([
@@ -360,23 +362,24 @@ export default {
             ...modeRes.data.settings
           }
         }
-        if (ruleRes.data?.success) this.rules = ruleRes.data.rules || []
+        if (ruleRes.data?.success) {
+          this.rules = Object.freeze(ruleRes.data.rules || [])
+        }
         if (lookupRes.data?.success) {
-          this.lookupOptions = {
+          this.lookupOptions = Object.freeze({
             skus: lookupRes.data.skus || [],
             zones: lookupRes.data.zones || [],
             categories: lookupRes.data.categories || []
-          }
+          })
         }
 
         const repRes = await axios.get(`/api/storage-accuracy/audit/report?mode=${this.modeSettings.mode}`)
-        if (repRes.data?.success) this.report = repRes.data
-
-        if (this.activeTab === 'simulation' && this.$refs.simTab) {
-          await this.$refs.simTab.fetchSimulation()
+        if (repRes.data?.success) {
+          this.report = Object.freeze(repRes.data)
         }
-        if (this.activeTab === 'ai_diagnosis') {
-          await this.fetchAiDiagnosis()
+
+        if (this.activeTab === 'simulation' && this.$refs.activeTabRef?.fetchSimulation) {
+          await this.$refs.activeTabRef.fetchSimulation()
         }
       } catch (e) {
         ElMessage.error('載入儲位準確率資料失敗：' + e.message)
@@ -395,7 +398,7 @@ export default {
       try {
         const res = await axios.get('/api/storage-accuracy/ai-diagnosis')
         if (res.data?.success) {
-          this.aiReport = {
+          this.aiReport = Object.freeze({
             hasData: Boolean(res.data.hasData),
             engineUsed: res.data.engineUsed || '地端智慧診斷引擎',
             generatedAt: res.data.generatedAt || new Date().toLocaleString('zh-TW', { hour12: false }),
@@ -409,7 +412,7 @@ export default {
             bigZoneAnalysis: res.data.bigZoneAnalysis || [],
             smallZoneAnalysis: res.data.smallZoneAnalysis || [],
             aiReportText: res.data.aiReportText || res.data.message || ''
-          }
+          })
         }
       } catch (e) {
         ElMessage.error('載入 AI 儲位健檢報告失敗：' + (e.response?.data?.message || e.message))

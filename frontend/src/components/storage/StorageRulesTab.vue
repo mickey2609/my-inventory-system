@@ -104,63 +104,63 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-if="paginatedRules.length === 0">
+            <tr v-if="paginatedRuleRows.length === 0">
               <td colspan="16" class="empty-td">查無符合篩選條件的儲位規則</td>
             </tr>
             <tr
-              v-for="r in paginatedRules"
-              :key="r.id"
-              :class="{ 'closed-rule-row': r.zone_role === 'CLOSED', 'selected-rule-row': selectedRuleIds.includes(r.id) }"
+              v-for="item in paginatedRuleRows"
+              :key="item.raw.id"
+              :class="{ 'closed-rule-row': item.raw.zone_role === 'CLOSED', 'selected-rule-row': selectedRuleIdSet.has(item.raw.id) }"
             >
               <td>
-                <input type="checkbox" :value="r.id" v-model="selectedRuleIds" />
+                <input type="checkbox" :value="item.raw.id" v-model="selectedRuleIds" />
               </td>
               <td>
-                <span class="status-dot-txt" :class="r.enabled ? 'text-green' : 'text-dim'">
-                  {{ r.enabled ? '● 啟用' : '○ 停用' }}
+                <span class="status-dot-txt" :class="item.raw.enabled ? 'text-green' : 'text-dim'">
+                  {{ item.raw.enabled ? '● 啟用' : '○ 停用' }}
                 </span>
               </td>
-              <td class="font-bold text-blue">{{ r.floor }}</td>
+              <td class="font-bold text-blue">{{ item.raw.floor }}</td>
               <td>
-                <span v-if="resolveRuleArea(r)" class="area-badge">{{ resolveRuleArea(r) }}區</span>
+                <span v-if="item.area" class="area-badge">{{ item.area }}區</span>
                 <span v-else class="text-dim">-</span>
               </td>
-              <td class="font-bold text-left">{{ r.zone_name }}</td>
+              <td class="font-bold text-left">{{ item.raw.zone_name }}</td>
               <td class="font-bold text-yellow">
-                <span v-if="r.x_start === r.x_end">{{ r.x_start }}</span>
-                <span v-else>{{ r.x_start }} ~ {{ r.x_end }}</span>
+                <span v-if="item.raw.x_start === item.raw.x_end">{{ item.raw.x_start }}</span>
+                <span v-else>{{ item.raw.x_start }} ~ {{ item.raw.x_end }}</span>
               </td>
-              <td style="font-size: 11px;">{{ r.y_start }}~{{ r.y_end }} ({{ r.layer_start }}~{{ r.layer_end }})</td>
+              <td style="font-size: 11px;">{{ item.raw.y_start }}~{{ item.raw.y_end }} ({{ item.raw.layer_start }}~{{ item.raw.layer_end }})</td>
               <td>
-                <span v-if="r.storage_type" class="stype-badge">{{ r.storage_type }}</span>
+                <span v-if="item.raw.storage_type" class="stype-badge">{{ item.raw.storage_type }}</span>
                 <span v-else class="text-dim">-</span>
               </td>
               <td>
-                <span class="role-pill" :class="`role-${r.zone_role || 'PICK'}`">
-                  {{ zoneRoleLabelMap[r.zone_role || 'PICK'] }}
+                <span class="role-pill" :class="`role-${item.raw.zone_role || 'PICK'}`">
+                  {{ zoneRoleLabelMap[item.raw.zone_role || 'PICK'] }}
                 </span>
               </td>
               <td style="white-space: nowrap; font-size: 11.5px;">
-                <span class="text-blue font-bold">{{ getRuleCubicMetric(r).usedCf }}</span>
-                <span class="text-dim"> / {{ Number(r.max_cubic_feet || 0) > 0 ? `${r.max_cubic_feet}才` : '未設' }}</span>
+                <span class="text-blue font-bold">{{ item.metric.usedCf }}</span>
+                <span class="text-dim"> / {{ Number(item.raw.max_cubic_feet || 0) > 0 ? `${item.raw.max_cubic_feet}才` : '未設' }}</span>
               </td>
               <td style="white-space: nowrap;">
-                <span class="health-pill" :class="getRuleCubicMetric(r).health.badgeClass">
-                  {{ getRuleCubicMetric(r).health.label }}
+                <span class="health-pill" :class="item.metric.health.badgeClass">
+                  {{ item.metric.health.label }}
                 </span>
               </td>
               <td>
-                <span v-if="r.allowed_trade === '借'" class="trade-pill pill-borrow">僅限借</span>
-                <span v-else-if="r.allowed_trade === '採'" class="trade-pill pill-buy">僅限採</span>
+                <span v-if="item.raw.allowed_trade === '借'" class="trade-pill pill-borrow">僅限借</span>
+                <span v-else-if="item.raw.allowed_trade === '採'" class="trade-pill pill-buy">僅限採</span>
                 <span v-else class="text-dim">皆可</span>
               </td>
 
               <!-- 方案一＋方案二：最多顯示 2 個標籤 ＋ 點擊彈出大區分類明細視窗 -->
               <td class="text-left">
-                <template v-if="r.allowed_targets && r.allowed_targets.length">
+                <template v-if="item.raw.allowed_targets && item.raw.allowed_targets.length">
                   <div class="compact-targets-wrap">
                     <span
-                      v-for="tok in r.allowed_targets.slice(0, 2)"
+                      v-for="tok in item.raw.allowed_targets.slice(0, 2)"
                       :key="tok"
                       class="cat-chip"
                       :class="getTargetChipClass(tok)"
@@ -168,13 +168,13 @@
                       {{ formatTargetToken(tok) }}
                     </span>
                     <button
-                      v-if="r.allowed_targets.length > 2"
+                      v-if="item.raw.allowed_targets.length > 2"
                       type="button"
                       class="more-targets-btn"
-                      :title="`點擊檢視全部 ${r.allowed_targets.length} 項條件（依大區分類）`"
-                      @click="openTargetInspectModal(r)"
+                      :title="`點擊檢視全部 ${item.raw.allowed_targets.length} 項條件（依大區分類）`"
+                      @click="openTargetInspectModal(item.raw)"
                     >
-                      +{{ r.allowed_targets.length - 2 }} 項（{{ summarizeTargetPrefixes(r.allowed_targets) }}）
+                      +{{ item.raw.allowed_targets.length - 2 }} 項（{{ item.prefixSummary }}）
                     </button>
                   </div>
                 </template>
@@ -182,25 +182,25 @@
               </td>
 
               <td>
-                <template v-if="r.allowed_volumes && r.allowed_volumes.length">
-                  <span v-for="vol in r.allowed_volumes" :key="vol" class="vol-pill" style="margin-right: 3px;">
+                <template v-if="item.raw.allowed_volumes && item.raw.allowed_volumes.length">
+                  <span v-for="vol in item.raw.allowed_volumes" :key="vol" class="vol-pill" style="margin-right: 3px;">
                     {{ vol }}
                   </span>
                 </template>
                 <span v-else class="text-dim">不限</span>
               </td>
               <td>
-                <template v-if="r.allowed_sales_tiers && r.allowed_sales_tiers.length">
-                  <span v-for="tr in r.allowed_sales_tiers" :key="tr" class="tier-pill" :class="`tier-${tr}`" style="margin-right: 3px;">
+                <template v-if="item.raw.allowed_sales_tiers && item.raw.allowed_sales_tiers.length">
+                  <span v-for="tr in item.raw.allowed_sales_tiers" :key="tr" class="tier-pill" :class="`tier-${tr}`" style="margin-right: 3px;">
                     {{ tr }}級
                   </span>
                 </template>
                 <span v-else class="text-dim">不限</span>
               </td>
               <td style="white-space: nowrap;">
-                <button type="button" class="expand-rule-btn" @click="openEditRuleModal(r)">編輯</button>
-                <button v-if="r.x_start !== r.x_end" type="button" class="expand-rule-btn" @click="expandSingleRangeRule(r)">展開</button>
-                <button type="button" class="del-rule-btn" @click="deleteRule(r)">刪除</button>
+                <button type="button" class="expand-rule-btn" @click="openEditRuleModal(item.raw)">編輯</button>
+                <button v-if="item.raw.x_start !== item.raw.x_end" type="button" class="expand-rule-btn" @click="expandSingleRangeRule(item.raw)">展開</button>
+                <button type="button" class="del-rule-btn" @click="deleteRule(item.raw)">刪除</button>
               </td>
             </tr>
           </tbody>
@@ -742,8 +742,25 @@ export default {
       const start = (this.rulePage - 1) * this.rulePageSize
       return this.filteredRules.slice(start, start + this.rulePageSize)
     },
+    selectedRuleIdSet() {
+      return new Set(this.selectedRuleIds)
+    },
+    hasSlotReport() {
+      return Boolean(this.report?.bySlot && Object.keys(this.report.bySlot).length > 0)
+    },
+    paginatedRuleRows() {
+      const hasSlot = this.hasSlotReport
+      return this.paginatedRules.map(r => ({
+        raw: r,
+        area: this.resolveRuleArea(r),
+        metric: this.getRuleCubicMetric(r, hasSlot),
+        prefixSummary: (r.allowed_targets && r.allowed_targets.length > 2)
+          ? this.summarizeTargetPrefixes(r.allowed_targets)
+          : ''
+      }))
+    },
     isAllPageRulesSelected() {
-      return this.paginatedRules.length > 0 && this.paginatedRules.every(r => this.selectedRuleIds.includes(r.id))
+      return this.paginatedRules.length > 0 && this.paginatedRules.every(r => this.selectedRuleIdSet.has(r.id))
     },
     groupedInspectTargets() {
       const kw = (this.targetInspectModal.keyword || '').trim().toLowerCase()
@@ -808,7 +825,7 @@ export default {
       if (pct >= 40) return { pct, label: `🟢 健康 (${pct}%)`, badgeClass: 'health-ok' }
       return { pct, label: `🟡 偏低 (${pct}%)`, badgeClass: 'health-low' }
     },
-    getRuleCubicMetric(r) {
+    getRuleCubicMetric(r, hasSlot) {
       const fl = String(r.floor || '').trim()
       const baseFl = fl.startsWith('2F') ? '2F' : fl
       const xList = this.expandXRange(r.x_start, r.x_end)
@@ -818,7 +835,7 @@ export default {
       const byXRow = this.report.byXRow || {}
 
       let usedCf = 0
-      if (y2 - y1 < 900 && Object.keys(bySlot).length > 0) {
+      if (y2 - y1 < 900 && hasSlot) {
         xList.forEach(xCode => {
           for (let y = y1; y <= y2; y++) {
             const st = bySlot[`${baseFl}|${xCode}|${y}`]
@@ -916,7 +933,10 @@ export default {
       const checked = e.target.checked
       const pageIds = this.paginatedRules.map(r => r.id)
       if (checked) this.selectedRuleIds = Array.from(new Set([...this.selectedRuleIds, ...pageIds]))
-      else this.selectedRuleIds = this.selectedRuleIds.filter(id => !pageIds.includes(id))
+      else {
+        const pageSet = new Set(pageIds)
+        this.selectedRuleIds = this.selectedRuleIds.filter(id => !pageSet.has(id))
+      }
     },
     openNewRuleModal() {
       this.ruleForm = {
@@ -1001,7 +1021,8 @@ export default {
       }
       this.batchSaving = true
       try {
-        const targets = this.rules.filter(r => this.selectedRuleIds.includes(r.id))
+        const idSet = this.selectedRuleIdSet
+        const targets = this.rules.filter(r => idSet.has(r.id))
         const payloads = targets.map(r => {
           const copy = { ...r }
           if (f.area !== 'KEEP') copy.area = f.area
