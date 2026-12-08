@@ -53,7 +53,22 @@
           </template>
         </div>
 
-        <div class="header-right" style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <div class="header-right" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+          <!-- 登入頁「現場文具領用快速入口」全域開關（預設關閉） -->
+          <div
+            v-if="canManageGA"
+            style="display: flex; align-items: center; gap: 6px; background: #0f172a; border: 1px solid #334155; padding: 3px 10px; border-radius: 6px;"
+          >
+            <span style="font-size: 12px; color: #cbd5e1; font-weight: 600;">登入頁快速入口：</span>
+            <el-switch
+              v-model="gaQuickEntryEnabled"
+              size="small"
+              active-text="開啟"
+              inactive-text="關閉"
+              @change="toggleGaQuickEntry"
+            />
+          </div>
+
           <el-button v-if="verifiedGuestEmp" size="small" @click="switchGuestEmp">
             🔄 切換員編
           </el-button>
@@ -547,7 +562,6 @@
 
             <!-- 子模式 B：庫存盤點作業（手機卡片模式 ＋ 電腦表格對帳模式） -->
             <div v-else>
-              <!-- 手機版盤點卡片清單 -->
               <div v-if="isMobile" class="mobile-cards-list" style="max-height: calc(100vh - 300px); overflow-y: auto;">
                 <div v-for="item in filteredStocktakeItems" :key="item.item_code" class="mobile-item-card">
                   <div class="mic-header">
@@ -587,7 +601,6 @@
                 </div>
               </div>
 
-              <!-- 電腦版盤點對帳表格 -->
               <el-table
                 v-else
                 :data="filteredStocktakeItems"
@@ -1051,10 +1064,39 @@ const props = defineProps({
   currentUsername: { type: String, default: '' }
 });
 
-// 手機裝置寬度偵測
 const windowWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1280);
 const isMobile = computed(() => windowWidth.value < 768);
 const handleResize = () => { windowWidth.value = window.innerWidth; };
+
+// 登入頁「現場文具領用快速入口」全域開關狀態（預設關閉）
+const gaQuickEntryEnabled = ref(false);
+
+const loadGaQuickEntrySetting = async () => {
+  try {
+    const res = await axios.get('/api/get-column-config?key=ga_quick_entry_config');
+    if (res.data?.success && res.data?.data) {
+      gaQuickEntryEnabled.value = Boolean(res.data.data.enabled);
+    } else {
+      gaQuickEntryEnabled.value = false;
+    }
+  } catch (e) {
+    gaQuickEntryEnabled.value = false;
+  }
+};
+
+const toggleGaQuickEntry = async (val) => {
+  try {
+    const res = await axios.post('/api/save-column-config', {
+      key: 'ga_quick_entry_config',
+      config: { enabled: Boolean(val) }
+    });
+    if (res.data?.success) {
+      ElMessage.success(val ? '✅ 已開啟登入頁「現場文具領用快速入口」' : '🔒 已關閉登入頁「現場文具領用快速入口」');
+    }
+  } catch (err) {
+    ElMessage.error('儲存開關設定失敗：' + err.message);
+  }
+};
 
 // 免系統帳號模式（輸入員編驗證即可）
 const isGuestSelfService = computed(() => props.isGuestMode || props.currentUsername === 'guest');
@@ -1143,7 +1185,6 @@ const loadCurrentUserGroupAndIssuer = async () => {
   } catch (e) {}
 };
 
-// 申請表單
 const todayStr = new Date().toISOString().slice(0, 10);
 const oneMonthAgoStr = (() => {
   const d = new Date();
@@ -1216,7 +1257,6 @@ const autoBindApplicantFromLoginUser = () => {
   }
 };
 
-// 庫存與盤點篩選
 const stockCategoryFilter = ref('');
 const stockKeyword = ref('');
 const onlyLowStock = ref(false);
@@ -1310,7 +1350,6 @@ const submitStocktake = async () => {
   }
 };
 
-// 每日進貨及領用管理篩選（預設往前抓一個月）
 const dailyDateRange = ref([oneMonthAgoStr, todayStr]);
 const dailyDeptFilter = ref('');
 const dailyTypeFilter = ref('');
@@ -1344,12 +1383,10 @@ const dailyStats = computed(() => {
   return { inCount, inQty, outCount, outQty, pendingCount, pendingQty, borrowQty, scrapQty };
 });
 
-// 流水篩選
 const logFilter = ref({ dept_group: '', tx_type: '', status: '', keyword: '' });
 const summaryYear = ref(String(new Date().getFullYear()));
 const monthlyRawRows = ref([]);
 
-// 領用人管理篩選與彈窗
 const empGroupFilter = ref('');
 const empShiftFilter = ref('');
 const empKeyword = ref('');
@@ -1405,12 +1442,10 @@ const deleteEmployee = async (row) => {
   } catch (e) {}
 };
 
-// 彈窗狀態
 const stockMoveDialog = ref({ visible: false, title: '', tx_type: '1-進貨', apply_date: todayStr, item_code: '', qty: 1, operator: '', remark: '' });
 const upsertDialog = ref({ visible: false, isEdit: false, item_code: '', category: 'A-文具', item_name: '', unit: '支', current_stock: 0, safety_stock: 5, max_limit: 0 });
 const batchImportDialog = ref({ visible: false, rawText: '' });
 
-// 組織與領用人重置匯入彈窗
 const orgExcelInputRef = ref(null);
 const orgImportDialog = ref({
   visible: false,
@@ -1759,6 +1794,7 @@ const refreshAll = async () => {
   loading.value = true;
   try {
     await Promise.all([
+      loadGaQuickEntrySetting(),
       loadCurrentUserGroupAndIssuer(),
       fetchMeta(),
       fetchPendingAndBorrowed(),

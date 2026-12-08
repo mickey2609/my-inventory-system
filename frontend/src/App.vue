@@ -492,15 +492,29 @@ export default {
 
     if (!hasValidSession) {
       if (initialMatchedTab && initialMatchedTab !== 'home') {
-        this.isLoggedIn = true;
-        this.isGuestMode = true;
-        this.currentUsername = 'guest';
-        this.currentUser = '訪客 (免登直達)';
-        this.currentUserRole = 'guest';
-        this.currentUserPermissions = initialMatchedTab === 'general_affairs' ? 'general_affairs' : 'all';
-        this.openedTabs = [initialMatchedTab];
-        this.switchTab(initialMatchedTab);
-        this.startHeartbeat();
+        let allowGuestEntry = true;
+        if (initialMatchedTab === 'general_affairs') {
+          try {
+            const cfgRes = await axios.get('/api/get-column-config?key=ga_quick_entry_config');
+            allowGuestEntry = Boolean(cfgRes.data?.success && cfgRes.data?.data?.enabled);
+          } catch (e) {
+            allowGuestEntry = false;
+          }
+        }
+        if (allowGuestEntry) {
+          this.isLoggedIn = true;
+          this.isGuestMode = true;
+          this.currentUsername = 'guest';
+          this.currentUser = '訪客 (免登直達)';
+          this.currentUserRole = 'guest';
+          this.currentUserPermissions = initialMatchedTab === 'general_affairs' ? 'general_affairs' : 'all';
+          this.openedTabs = [initialMatchedTab];
+          this.switchTab(initialMatchedTab);
+          this.startHeartbeat();
+        } else {
+          this.isLoggedIn = false;
+          window.location.hash = '#/';
+        }
       } else {
         this.isLoggedIn = false;
       }
@@ -556,20 +570,34 @@ export default {
       return this.getPermissionList().includes(`${tabKey}:export`);
     },
 
-    handleHashChange() {
+    async handleHashChange() {
       const hashClean = window.location.hash.replace(/^#\/?/, '').split('?')[0];
       const targetTab = PATH_TAB_MAP['/' + hashClean] || PATH_TAB_MAP[hashClean];
 
       if (!this.isLoggedIn && targetTab && targetTab !== 'home') {
-        this.isLoggedIn = true;
-        this.isGuestMode = true;
-        this.currentUsername = 'guest';
-        this.currentUser = '訪客 (免登直達)';
-        this.currentUserRole = 'guest';
-        this.currentUserPermissions = targetTab === 'general_affairs' ? 'general_affairs' : 'all';
-        this.openedTabs = [targetTab];
-        this.switchTab(targetTab);
-        this.startHeartbeat();
+        let allowGuestEntry = true;
+        if (targetTab === 'general_affairs') {
+          try {
+            const cfgRes = await axios.get('/api/get-column-config?key=ga_quick_entry_config');
+            allowGuestEntry = Boolean(cfgRes.data?.success && cfgRes.data?.data?.enabled);
+          } catch (e) {
+            allowGuestEntry = false;
+          }
+        }
+        if (allowGuestEntry) {
+          this.isLoggedIn = true;
+          this.isGuestMode = true;
+          this.currentUsername = 'guest';
+          this.currentUser = '訪客 (免登直達)';
+          this.currentUserRole = 'guest';
+          this.currentUserPermissions = targetTab === 'general_affairs' ? 'general_affairs' : 'all';
+          this.openedTabs = [targetTab];
+          this.switchTab(targetTab);
+          this.startHeartbeat();
+        } else {
+          ElMessage.warning('🔒 現場文具領用快速入口目前已關閉，請先登入系統！');
+          window.location.hash = '#/';
+        }
         return;
       }
 

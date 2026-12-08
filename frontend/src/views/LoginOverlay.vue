@@ -69,8 +69,9 @@
           {{ isServerOnline ? '🔐 登入系統' : '🚫 伺服器斷線中，無法登入' }}
         </el-button>
 
-        <!-- 免系統帳號直達總務文具申請入口 -->
+        <!-- 免系統帳號直達總務文具申請入口（受全域開關控制，預設關閉） -->
         <el-button
+          v-if="showGaQuickEntry"
           type="success"
           plain
           class="ga-quick-btn"
@@ -116,11 +117,13 @@ export default {
   data() {
     return {
       isServerOnline: true,
+      showGaQuickEntry: false,
       checkTimer: null
     }
   },
   mounted() {
     this.checkServerStatus();
+    this.fetchGaQuickEntryConfig();
     this.checkTimer = setInterval(this.checkServerStatus, 4000);
   },
   beforeUnmount() {
@@ -139,12 +142,24 @@ export default {
         this.isServerOnline = false;
       }
     },
+    async fetchGaQuickEntryConfig() {
+      try {
+        const res = await axios.get('/api/get-column-config?key=ga_quick_entry_config', { timeout: 3000 });
+        if (res.data?.success && res.data?.data) {
+          this.showGaQuickEntry = Boolean(res.data.data.enabled);
+        } else {
+          this.showGaQuickEntry = false;
+        }
+      } catch (e) {
+        this.showGaQuickEntry = false;
+      }
+    },
     onLogin() {
       if (!this.isServerOnline) return;
       this.$emit('login');
     },
     openQuickGeneralAffairs() {
-      if (!this.isServerOnline) return;
+      if (!this.isServerOnline || !this.showGaQuickEntry) return;
       window.location.hash = '#/general-affairs';
     }
   }
