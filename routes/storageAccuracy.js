@@ -57,7 +57,7 @@ module.exports = function(db) {
     { zone_name: '80R、Q-D區', floor: '8F', storage_type: '重型層架', wh: '80', area: 'D', x_start: 'R01', x_end: 'R05', y_start: '001', y_end: '026', layer_start: 'A', layer_end: 'C', rack_length_m: 16, zone_role: 'BOTH' }
   ];
 
-  // 標準 20 大區預設對照（與類別定義(含大區).xlsx 及 80庫存明細 100% 一致）
+  // 標準 20 大區預設對照
   const DEFAULT_CATEGORIES_CATALOG = [
     { cat_code: 'DA', cat_name: '日用品' },
     { cat_code: 'DB', cat_name: '食品飲料' },
@@ -259,6 +259,7 @@ module.exports = function(db) {
           allowed_volumes TEXT DEFAULT '[]',
           allowed_sales_tiers TEXT DEFAULT '[]',
           rack_length_m REAL DEFAULT 20,
+          max_cubic_feet REAL DEFAULT 0,
           zone_role TEXT DEFAULT 'PICK',
           enabled INTEGER DEFAULT 1,
           remark TEXT DEFAULT '',
@@ -269,6 +270,7 @@ module.exports = function(db) {
       db.run(`ALTER TABLE storage_placement_rules ADD COLUMN allowed_targets TEXT DEFAULT '[]'`, () => {});
       db.run(`ALTER TABLE storage_placement_rules ADD COLUMN allowed_sales_tiers TEXT DEFAULT '[]'`, () => {});
       db.run(`ALTER TABLE storage_placement_rules ADD COLUMN rack_length_m REAL DEFAULT 20`, () => {});
+      db.run(`ALTER TABLE storage_placement_rules ADD COLUMN max_cubic_feet REAL DEFAULT 0`, () => {});
       db.run(`ALTER TABLE storage_placement_rules ADD COLUMN zone_role TEXT DEFAULT 'PICK'`, () => {});
 
       db.run(`
@@ -309,8 +311,8 @@ module.exports = function(db) {
         if (!err && row && row.cnt === 0) {
           const stmt = db.prepare(`
             INSERT INTO storage_placement_rules
-            (zone_name, floor, storage_type, area, x_start, x_end, y_start, y_end, layer_start, layer_end, allowed_trade, allowed_categories, allowed_targets, allowed_volumes, allowed_sales_tiers, rack_length_m, zone_role, enabled, sort_order)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ALL', '[]', '[]', '[]', '[]', ?, ?, 1, ?)
+            (zone_name, floor, storage_type, area, x_start, x_end, y_start, y_end, layer_start, layer_end, allowed_trade, allowed_categories, allowed_targets, allowed_volumes, allowed_sales_tiers, rack_length_m, max_cubic_feet, zone_role, enabled, sort_order)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ALL', '[]', '[]', '[]', '[]', ?, 0, ?, 1, ?)
           `);
           DEFAULT_ZONE_ZONES.forEach((z, idx) => {
             stmt.run(z.zone_name, z.floor, z.storage_type, z.area, z.x_start, z.x_end, z.y_start, z.y_end, z.layer_start, z.layer_end, z.rack_length_m || 20, z.zone_role || 'PICK', idx * 100);
@@ -461,18 +463,26 @@ module.exports = function(db) {
     return targets;
   }
 
-  function formatTargetDisplay(token) {
-    const str = String(token || '');
-    if (str.startsWith('GROUP:')) return `【專區】${str.slice(6)}`;
-    if (str.startsWith('ZONE:')) {
-      const [code, name] = str.slice(5).split('|');
-      return code ? `【區】${code}-${name || ''}` : `【區】${name || ''}`;
+  // 依據台灣才數公式 (長*寬*高 / 27000) 計算單筆庫存總才數
+  function calcRecordCubicFeet(rec, exactInv) {
+    const directTotal = Number(rec.total_cubic_feet || 0);
+    if (directTotal > 0) return directTotal;
+    if (!exactInv) return 0;
+
+    const invTotal = Number(exactInv.total_cubic_feet || 0);
+    if (invTotal > 0) return invTotal;
+
+    const qty = Number(rec.qty || exactInv.qty || 0);
+    const unitCf = Number(exactInv.cubic_feet || 0);
+    if (unitCf > 0) return Number((unitCf * qty).toFixed(4));
+
+    const l = Number(exactInv.length || 0);
+    const w = Number(exactInv.width || 0);
+    const h = Number(exactInv.height || 0);
+    if (l > 0 && w > 0 && h > 0) {
+      return Number((((l * w * h) / 27000) * qty).toFixed(4));
     }
-    if (str.startsWith('CAT:')) {
-      const [code, name] = str.slice(4).split('|');
-      return code ? `【大區】${code}-${name || ''}` : `【大區】${name || ''}`;
-    }
-    return str;
+    return 0;
   }
 
   function loadAuditRecordsWithSales(cb) {
@@ -480,7 +490,7 @@ module.exports = function(db) {
       if (dErr) return cb(dErr, []);
       db.get(`SELECT imported_at FROM import_logs WHERE module_type = '80' ORDER BY id DESC LIMIT 1`, [], (lErr, latestLog) => {
         db.all(
-          `SELECT item_id, item_name, borrow_proc, location, qty, zone_id, zone_name, floor, floor_zone, loc_type, big_zone_id, big_zone, vol_type, vol_check, cubic_feet, total_cubic_feet, monthly_sales, pick_days_m, assigned_floor, remark FROM inventory`,
+          `SELECT item_id, item_name, borrow_proc, location, qty, zone_id, zone_name, floor, floor_zone, loc_type, big_zone_id, big_zone, vol_type, vol_check, length, width, height, cubic_feet, total_cubic_feet, monthly_sales, pick_days_m, assigned_floor, remark FROM inventory`,
           [],
           (iErr, invRows) => {
             const invByBinSku = new Map();
@@ -516,9 +526,7 @@ module.exports = function(db) {
               const mapped = invRows
                 .filter(iv => iv.item_id && iv.location)
                 .map((iv, idx) => {
-                  const totalCf = Number(iv.total_cubic_feet || 0) > 0
-                    ? Number(iv.total_cubic_feet)
-                    : Number((Number(iv.cubic_feet || 0) * Number(iv.qty || 0)).toFixed(2));
+                  const totalCf = calcRecordCubicFeet({ qty: iv.qty }, iv);
                   return {
                     id: idx + 1,
                     batch_id: 'main_inventory',
@@ -560,13 +568,7 @@ module.exports = function(db) {
                   pd = fallback.pd;
                 }
               }
-              const totalCf = Number(rec.total_cubic_feet || 0) > 0
-                ? Number(rec.total_cubic_feet)
-                : (exact
-                    ? (Number(exact.total_cubic_feet || 0) > 0
-                        ? Number(exact.total_cubic_feet)
-                        : Number((Number(exact.cubic_feet || 0) * Number(rec.qty || 0)).toFixed(2)))
-                    : 0);
+              const totalCf = calcRecordCubicFeet(rec, exact);
 
               return {
                 ...rec,
@@ -588,7 +590,7 @@ module.exports = function(db) {
     });
   }
 
-  // 0. 讀取 / 儲存參數設定（僅 admin 可寫入）
+  // 0. 讀取 / 儲存參數設定
   router.get('/mode-settings', (req, res) => {
     ensureTables(() => {
       getModeSettings((settings) => {
@@ -626,7 +628,7 @@ module.exports = function(db) {
     );
   });
 
-  // 0.3 讀取 / 儲存類別定義對照表（來自類別定義(含大區).xlsx：材積、樓層、區編、區名、大區編、大區名）
+  // 0.3 讀取 / 儲存類別定義對照表
   router.get('/category-definitions', (req, res) => {
     ensureTables(() => {
       getCategoryDefinitions((definitions) => {
@@ -724,7 +726,7 @@ module.exports = function(db) {
     });
   });
 
-  // 0.5 取得下拉選單選項（合併類別定義對照表 + 現有庫存）
+  // 0.5 取得下拉選單選項
   router.get('/lookup-options', (req, res) => {
     ensureTables(() => {
       getCategoryDefinitions((catDefs) => {
@@ -817,7 +819,7 @@ module.exports = function(db) {
     });
   });
 
-  // 1. 取得所有儲位擺放規則
+  // 1. 取得所有儲位擺放規則（含設定存放才數 max_cubic_feet）
   router.get('/rules', (req, res) => {
     ensureTables(() => {
       db.all(`SELECT * FROM storage_placement_rules ORDER BY floor ASC, x_start ASC, y_start ASC, id ASC`, [], (err, rows) => {
@@ -836,6 +838,7 @@ module.exports = function(db) {
             allowed_volumes: vols,
             allowed_sales_tiers: tiers,
             rack_length_m: Number(r.rack_length_m || 20),
+            max_cubic_feet: Number(r.max_cubic_feet || 0),
             zone_role: zoneRole,
             enabled: r.enabled === 1
           };
@@ -845,7 +848,7 @@ module.exports = function(db) {
     });
   });
 
-  // 2. 儲存 / 更新單條規則（僅 admin 可寫入）
+  // 2. 儲存 / 更新單條規則（含設定存放才數 max_cubic_feet）
   router.post('/rules/save', requireSysAdmin, (req, res) => {
     const rule = req.body.rule;
     if (!rule || !rule.zone_name || !rule.floor || !rule.x_start) {
@@ -863,6 +866,7 @@ module.exports = function(db) {
     const volsJson = JSON.stringify(Array.isArray(rule.allowed_volumes) ? rule.allowed_volumes : []);
     const tiersJson = JSON.stringify(Array.isArray(rule.allowed_sales_tiers) ? rule.allowed_sales_tiers : []);
     const rackLen = Math.max(0.5, Number(rule.rack_length_m || 20));
+    const maxCubicFeet = Math.max(0, Number(rule.max_cubic_feet || 0));
     const zoneRole = VALID_ZONE_ROLES.includes(rule.zone_role) ? rule.zone_role : 'PICK';
     const storageType = String(rule.storage_type || '').trim();
     const enabledInt = rule.enabled !== false ? 1 : 0;
@@ -874,7 +878,7 @@ module.exports = function(db) {
           x_start = ?, x_end = ?, y_start = ?, y_end = ?,
           layer_start = ?, layer_end = ?,
           allowed_trade = ?, allowed_categories = ?, allowed_targets = ?, allowed_volumes = ?, allowed_sales_tiers = ?,
-          rack_length_m = ?, zone_role = ?, enabled = ?, remark = ?
+          rack_length_m = ?, max_cubic_feet = ?, zone_role = ?, enabled = ?, remark = ?
         WHERE id = ?
       `, [
         rule.zone_name, rule.floor, storageType, rule.area || '',
@@ -882,7 +886,7 @@ module.exports = function(db) {
         String(rule.y_start || '001').padStart(3, '0'), String(rule.y_end || '999').padStart(3, '0'),
         String(rule.layer_start || 'A').toUpperCase(), String(rule.layer_end || 'Z').toUpperCase(),
         rule.allowed_trade || 'ALL', catsJson, targetsJson, volsJson, tiersJson,
-        rackLen, zoneRole, enabledInt, rule.remark || '', rule.id
+        rackLen, maxCubicFeet, zoneRole, enabledInt, rule.remark || '', rule.id
       ], (err) => {
         if (err) return res.status(500).json({ success: false, message: err.message });
         res.json({ success: true });
@@ -890,15 +894,15 @@ module.exports = function(db) {
     } else {
       db.run(`
         INSERT INTO storage_placement_rules
-        (zone_name, floor, storage_type, area, x_start, x_end, y_start, y_end, layer_start, layer_end, allowed_trade, allowed_categories, allowed_targets, allowed_volumes, allowed_sales_tiers, rack_length_m, zone_role, enabled, remark, sort_order)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 999)
+        (zone_name, floor, storage_type, area, x_start, x_end, y_start, y_end, layer_start, layer_end, allowed_trade, allowed_categories, allowed_targets, allowed_volumes, allowed_sales_tiers, rack_length_m, max_cubic_feet, zone_role, enabled, remark, sort_order)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 999)
       `, [
         rule.zone_name, rule.floor, storageType, rule.area || '',
         xStart, xEnd,
         String(rule.y_start || '001').padStart(3, '0'), String(rule.y_end || '999').padStart(3, '0'),
         String(rule.layer_start || 'A').toUpperCase(), String(rule.layer_end || 'Z').toUpperCase(),
         rule.allowed_trade || 'ALL', catsJson, targetsJson, volsJson, tiersJson,
-        rackLen, zoneRole, enabledInt, rule.remark || ''
+        rackLen, maxCubicFeet, zoneRole, enabledInt, rule.remark || ''
       ], (err) => {
         if (err) return res.status(500).json({ success: false, message: err.message });
         res.json({ success: true });
@@ -906,7 +910,7 @@ module.exports = function(db) {
     }
   });
 
-  // 3. 把「區間規則」展開成單條 X 軸（僅 admin 可寫入）
+  // 3. 把「區間規則」展開成單條 X 軸
   router.post('/rules/expand', requireSysAdmin, (req, res) => {
     const { ruleId } = req.body;
     const query = ruleId
@@ -931,13 +935,13 @@ module.exports = function(db) {
           xList.forEach((xCode, idx) => {
             db.run(`
               INSERT INTO storage_placement_rules
-              (zone_name, floor, storage_type, area, x_start, x_end, y_start, y_end, layer_start, layer_end, allowed_trade, allowed_categories, allowed_targets, allowed_volumes, allowed_sales_tiers, rack_length_m, zone_role, enabled, remark, sort_order)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              (zone_name, floor, storage_type, area, x_start, x_end, y_start, y_end, layer_start, layer_end, allowed_trade, allowed_categories, allowed_targets, allowed_volumes, allowed_sales_tiers, rack_length_m, max_cubic_feet, zone_role, enabled, remark, sort_order)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `, [
               `${r.zone_name}-${xCode}`, r.floor, r.storage_type, r.area,
               xCode, xCode, r.y_start, r.y_end, r.layer_start, r.layer_end,
               r.allowed_trade, r.allowed_categories, r.allowed_targets || '[]', r.allowed_volumes, r.allowed_sales_tiers || '[]',
-              Number(r.rack_length_m || 20), r.zone_role || 'PICK', r.enabled, r.remark,
+              Number(r.rack_length_m || 20), Number(r.max_cubic_feet || 0), r.zone_role || 'PICK', r.enabled, r.remark,
               (r.sort_order || 0) + idx
             ]);
             expandedCount++;
@@ -951,7 +955,7 @@ module.exports = function(db) {
     });
   });
 
-  // 4. 刪除單條規則（僅 admin 可寫入）
+  // 4. 刪除單條規則
   router.post('/rules/delete', requireSysAdmin, (req, res) => {
     const { id } = req.body;
     db.run(`DELETE FROM storage_placement_rules WHERE id = ?`, [id], (err) => {
@@ -960,7 +964,7 @@ module.exports = function(db) {
     });
   });
 
-  // 4.5 批次刪除多條規則（僅 admin 可寫入）
+  // 4.5 批次刪除多條規則
   router.post('/rules/batch-delete', requireSysAdmin, (req, res) => {
     const ids = Array.isArray(req.body.ids) ? req.body.ids.map(Number).filter(Boolean) : [];
     if (ids.length === 0) {
@@ -973,7 +977,7 @@ module.exports = function(db) {
     });
   });
 
-  // 5. 接收前端分批上傳的 80 庫 CSV 明細快照（僅 admin 可寫入）
+  // 5. 接收前端分批上傳的 80 庫 CSV 明細快照
   router.post('/audit/upload-chunk', requireSysAdmin, (req, res) => {
     const { batchId, isFirstChunk, rows } = req.body;
     if (!batchId || !Array.isArray(rows)) {
@@ -1024,7 +1028,7 @@ module.exports = function(db) {
     });
   });
 
-  // 6. 依據順位計算準確率
+  // 6. 依據順位計算準確率（同步回傳每排/每格實際存放總才數 usedCf）
   router.get('/audit/report', (req, res) => {
     ensureTables(() => {
       getModeSettings((settings) => {
@@ -1078,6 +1082,7 @@ module.exports = function(db) {
                   allowed_volumes: vols,
                   allowed_sales_tiers: tiers,
                   rack_length_m: Number(r.rack_length_m || 20),
+                  max_cubic_feet: Number(r.max_cubic_feet || 0),
                   zone_role: VALID_ZONE_ROLES.includes(r.zone_role) ? r.zone_role : 'PICK',
                   _specificity: specificity,
                   _ySpan: ySpan
@@ -1191,6 +1196,7 @@ module.exports = function(db) {
                   const zoneRole = matchedRule ? matchedRule.zone_role : 'PICK';
                   const itemGroups = skuToGroupsMap.get(String(rec.sku_id || '').trim()) || null;
                   const actualVolJudgment = String(rec.volume_type || '').trim();
+                  const recTotalCf = Number(rec.total_cubic_feet || 0);
 
                   const isClosedZone = zoneRole === 'CLOSED';
                   const ruleTargets = matchedRule ? matchedRule.allowed_targets : [];
@@ -1269,8 +1275,7 @@ module.exports = function(db) {
                   else {
                     failed++;
                     if (exceptions.length < 5000) {
-                      const totalCf = Number(rec.total_cubic_feet || 0);
-                      const idealSpec = classifyRackSpecByCubicFeet(totalCf);
+                      const idealSpec = classifyRackSpecByCubicFeet(recTotalCf);
 
                       let targetObjs = [];
                       if (itemGroups && itemGroups.size > 0) {
@@ -1317,13 +1322,13 @@ module.exports = function(db) {
                         suggestedFloor = primaryTarget.floor;
                         suggestedArea = primaryTarget.area || '依規則/動線分配';
                         if (!floorHasBaseType(suggestedFloor, idealSpec.baseType)) {
-                          finalRackType = pickBestAvailableOnFloor(suggestedFloor, totalCf, idealSpec);
+                          finalRackType = pickBestAvailableOnFloor(suggestedFloor, recTotalCf, idealSpec);
                         }
                       } else if (defFloor) {
                         suggestedFloor = defFloor;
                         suggestedArea = '依類別定義樓層分配';
                         if (!floorHasBaseType(suggestedFloor, idealSpec.baseType)) {
-                          finalRackType = pickBestAvailableOnFloor(suggestedFloor, totalCf, idealSpec);
+                          finalRackType = pickBestAvailableOnFloor(suggestedFloor, recTotalCf, idealSpec);
                         }
                       } else if (itemGroups && itemGroups.size > 0) {
                         suggestedFloor = '尚未設定專區儲位';
@@ -1340,7 +1345,7 @@ module.exports = function(db) {
                           suggestedFloor = rec.assigned_floor || (salesTier === 'A' ? '7F' : '6F');
                           suggestedArea = '開放撿貨區/庫區';
                           if (!floorHasBaseType(suggestedFloor, idealSpec.baseType)) {
-                            finalRackType = pickBestAvailableOnFloor(suggestedFloor, totalCf, idealSpec);
+                            finalRackType = pickBestAvailableOnFloor(suggestedFloor, recTotalCf, idealSpec);
                           }
                         }
                       }
@@ -1361,7 +1366,7 @@ module.exports = function(db) {
                         zone_name: rec.zone_name || (matchedRule ? matchedRule.zone_name : '未定義區段'),
                         vol_type: rec.vol_type || '',
                         volume_type: actualVolJudgment,
-                        total_cubic_feet: Number(totalCf.toFixed(2)),
+                        total_cubic_feet: Number(recTotalCf.toFixed(2)),
                         monthly_sales: rec.monthly_sales,
                         sales_tier: salesTier,
                         sales_tier_label: formatTierLabel(salesTier),
@@ -1371,6 +1376,7 @@ module.exports = function(db) {
                         x_code: parsed ? parsed.x : '',
                         sub_x_code: parsed ? parsed.subX : '',
                         y_code: parsed ? parsed.y : 0,
+                        layer_code: parsed ? parsed.layer : '',
                         qty: rec.qty,
                         zone_role: zoneRole,
                         zone_role_label: formatZoneRoleLabel(zoneRole),
@@ -1396,10 +1402,11 @@ module.exports = function(db) {
                       keys.forEach(kCode => {
                         const xKey = `${baseFloor}|${kCode}`;
                         if (!byXRow[xKey]) {
-                          byXRow[xKey] = { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, cats: {}, tiers: { A: 0, B: 0, C: 0, D: 0 } };
+                          byXRow[xKey] = { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, usedCf: 0, cats: {}, tiers: { A: 0, B: 0, C: 0, D: 0 } };
                         }
                         const xs = byXRow[xKey];
                         xs.total++;
+                        xs.usedCf = Number((xs.usedCf + recTotalCf).toFixed(2));
                         if (isOk) xs.passed++; else xs.failed++;
                         if (rec.trade_type === '借') xs.borrowCnt++;
                         if (rec.trade_type === '採') xs.buyCnt++;
@@ -1409,10 +1416,13 @@ module.exports = function(db) {
 
                       const slotKey = `${baseFloor}|${parsed.x}|${parsed.y}`;
                       if (!bySlot[slotKey]) {
-                        bySlot[slotKey] = { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, cats: {}, tiers: { A: 0, B: 0, C: 0, D: 0 } };
+                        bySlot[slotKey] = { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, usedCf: 0, layerCf: {}, cats: {}, tiers: { A: 0, B: 0, C: 0, D: 0 } };
                       }
                       const ss = bySlot[slotKey];
                       ss.total++;
+                      ss.usedCf = Number((ss.usedCf + recTotalCf).toFixed(2));
+                      const lCode = parsed.layer || 'A';
+                      ss.layerCf[lCode] = Number(((ss.layerCf[lCode] || 0) + recTotalCf).toFixed(2));
                       if (isOk) ss.passed++; else ss.failed++;
                       if (rec.trade_type === '借') ss.borrowCnt++;
                       if (rec.trade_type === '採') ss.buyCnt++;
@@ -1457,6 +1467,7 @@ module.exports = function(db) {
                 }));
 
                 const byZoneRole = ['PICK', 'BOTH', 'STORAGE', 'CLOSED'].map(k => ({
+                  role: k,
                   ...roleStats[k],
                   accuracyPct: roleStats[k].total > 0 ? Number(((roleStats[k].passed / roleStats[k].total) * 100).toFixed(2)) : 0
                 }));
@@ -1490,7 +1501,7 @@ module.exports = function(db) {
     });
   });
 
-  // ==================== 依 floor2F~8F.js 實際公尺座標建立儲位空間索引 ====================
+  // ==================== 7. 三種擺放模式實際步行公尺(m)、往返時間與找貨效益精算分析 ====================
   const FLOORPLAN_RACK_COORDS = (() => {
     const map = {};
     const reg = (fl, xCode, x, y, w, h, zoneOffsetY = 0, zoneOffsetElev = 0) => {
@@ -1568,7 +1579,6 @@ module.exports = function(db) {
     return map;
   })();
 
-  // 7. 三種擺放模式實際步行公尺(m)、往返時間與找貨效益精算分析
   router.get('/audit/simulate-modes', (req, res) => {
     ensureTables(() => {
       getModeSettings((settings) => {
@@ -1881,7 +1891,7 @@ module.exports = function(db) {
     });
   });
 
-  // 8. 一鍵自動學習（僅 admin 可寫入）
+  // 8. 一鍵自動學習
   router.post('/rules/auto-suggest', requireSysAdmin, (req, res) => {
     ensureTables(() => {
       getModeSettings((settings) => {
@@ -1941,7 +1951,7 @@ module.exports = function(db) {
     });
   });
 
-  // ==================== 9. 模擬多筆訂單購買 ＋ 跨樓層獨立分揀貨單 ＋ 7F 單向走道與 AGV 配對走道引擎 ====================
+  // 9. 模擬多筆訂單購買
   router.post('/simulate-order', (req, res) => {
     ensureTables(() => {
       getModeSettings((settings) => {
@@ -2075,7 +2085,6 @@ module.exports = function(db) {
                 return res.status(400).json({ success: false, message: '找不到符合條件的可撿貨商品' });
               }
 
-              // ==================== 規則 1：跨樓層自動分揀貨單（一樓層一張獨立揀貨單） ====================
               const floorPriority = { '7F': 1, '6F': 2, '8F': 3, '4F': 4, '3F': 5, '2F東': 6, '2F西': 7 };
               const orderQueue = [];
               rawOrderQueue.forEach((rawOrd) => {
@@ -2097,9 +2106,8 @@ module.exports = function(db) {
               });
 
               const ZONE_X_OFFSET_7F = { A: 0, B: 60, C: 120, D: 180 };
-              const SMALL_LINE_MAX_CF = Number(((30 * 21 * 39) / 28316.85).toFixed(4));
+              const SMALL_LINE_MAX_CF = Number(((30 * 21 * 39) / 27000).toFixed(4));
 
-              // ==================== 規則 2：7F-A AGV 貨架 M01 獨立、M02/M03 共用走道計算表 ====================
               const AGV_M_SVG_X = {
                 53: 77.55, 52: 75.95, 51: 75.00, 50: 73.75, 49: 72.80, 48: 71.55, 47: 70.60, 46: 69.35, 45: 68.40,
                 44: 67.60, 43: 66.65, 40: 63.55, 39: 62.60, 38: 61.45, 37: 60.50, 36: 59.35, 35: 58.40,
@@ -2135,7 +2143,6 @@ module.exports = function(db) {
 
               const AGV_H_AISLES = [36.0, 65.0, 81.5, 98.0];
 
-              // ==================== 規則 3：7F 重型層架紅線（單向縱向）＋ 黃線（橫向）走道索引 ====================
               const HEAVY_RACK_ROWS_7F = [
                 { area: 'D', code: 'N14', num: 14, ox: 180, y: 5.4, yMin: 1, yMax: 68 },
                 { area: 'D', code: 'N13', num: 13, ox: 180, y: 6.6, yMin: 1, yMax: 68 },
@@ -2338,7 +2345,6 @@ module.exports = function(db) {
                 return { floor: fl, x: idx * 60 + 28.0, y: 12.0 };
               };
 
-              // ==================== 7F 嚴格單向走道 ＋ 黃線橫向主幹道尋路演算法 ====================
               const build7FDirectedAisleWaypoints = (p1, p2) => {
                 const pts = [{ x: p1.x, y: p1.y }];
                 const pushPt = (nx, ny) => {
@@ -2706,7 +2712,7 @@ module.exports = function(db) {
     });
   });
 
-  // ==================== 10. 黃金區域最佳化配置建議 ====================
+  // 10. 黃金區域最佳化配置建議
   router.get('/golden-zone-plan', (req, res) => {
     ensureTables(() => {
       getModeSettings((settings) => {
@@ -2892,7 +2898,7 @@ module.exports = function(db) {
     });
   });
 
-  // ==================== 11. 儲位準確率內建 AI 智慧診斷分析模組（大區×材積 / 小區×材積 複合條件獨立分析） ====================
+  // 11. AI 智慧診斷分析模組
   router.get('/ai-diagnosis', (req, res) => {
     ensureTables(() => {
       getModeSettings((settings) => {
@@ -2927,7 +2933,6 @@ module.exports = function(db) {
                   return '小材積';
                 };
 
-                // 1. 先從內建 20 大區對照表 + 80庫存明細 + 類別定義，完整建立中文「大區名」與「小區名」字典
                 const catNameByCode = new Map();
                 DEFAULT_CATEGORIES_CATALOG.forEach(c => {
                   if (c.cat_code && c.cat_name) catNameByCode.set(c.cat_code, c.cat_name);
@@ -2971,7 +2976,6 @@ module.exports = function(db) {
                   }
                 });
 
-                // 2. 各樓層容量與實際存放統計
                 const floorCapMap = {};
                 (masterRows || []).forEach(m => {
                   const fl = String(m.floor || '').trim();
@@ -2981,14 +2985,12 @@ module.exports = function(db) {
                   floorCapMap[fl].planCf += Number(m.cubic_feet || 0);
                 });
 
-                // 3. 大區×材積（複合鍵） 與 小區×材積（複合鍵） 獨立統計
                 const bigZoneVolMap = {};
                 const smallZoneVolMap = {};
                 let closedZoneCount = 0;
                 let hotInStorageCount = 0;
                 let mislocatedCfTotal = 0;
 
-                // 預先建立類別定義中的所有 (大區×材積) 與 (小區×材積) 骨架
                 (catDefs || []).forEach(d => {
                   const zId = String(d.zone_id || '').trim();
                   const zName = String(d.zone_name || '').trim();
@@ -3075,7 +3077,6 @@ module.exports = function(db) {
                   }
                   if (isFloorMismatch) mislocatedCfTotal += cf;
 
-                  // 大區 × 材積 聚合
                   const bKey = `${cCode}|${vol}`;
                   if (!bigZoneVolMap[bKey]) {
                     bigZoneVolMap[bKey] = {
@@ -3099,7 +3100,6 @@ module.exports = function(db) {
                   if (isFloorMismatch) bz.mismatchedCf += cf;
                   bz.actualFloors[fl] = (bz.actualFloors[fl] || 0) + cf;
 
-                  // 小區 × 材積 聚合
                   const sKey = `${zId}|${vol}`;
                   if (!smallZoneVolMap[sKey]) {
                     smallZoneVolMap[sKey] = {

@@ -322,7 +322,7 @@
       </template>
     </div>
 
-    <!-- ==================== TAB AI: AI 儲位健檢（樓層容量＋大區/小區獨立分析） ==================== -->
+    <!-- ==================== TAB AI: AI 儲位健檢 ==================== -->
     <div v-if="activeTab === 'ai_diagnosis'" class="tab-content" v-loading="aiLoading" style="overflow-y: auto; padding-right: 4px;">
       <div class="kpi-grid">
         <div class="kpi-box highlight-kpi">
@@ -348,7 +348,6 @@
         </div>
       </div>
 
-      <!-- AI 診斷報告卡片 -->
       <div class="panel-card" style="flex-shrink: 0;">
         <div class="panel-head row-between">
           <span>🧠 AI 倉儲容量瓶頸與動線優化診斷結論</span>
@@ -361,7 +360,6 @@
         </div>
       </div>
 
-      <!-- 各樓層建立儲格/總才數 vs 實際存放 -->
       <div class="panel-card" style="flex-shrink: 0; max-height: 270px;">
         <div class="panel-head">🏢 各樓層建立總才數、儲格佔用率與實際存放總覽</div>
         <div class="table-scroll">
@@ -401,7 +399,6 @@
         </div>
       </div>
 
-      <!-- 大區×材積 與 小區×材積 完全獨立雙分頁分析 -->
       <div class="panel-card" style="min-height: 360px; flex-shrink: 0;">
         <div class="panel-head row-between">
           <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
@@ -446,7 +443,6 @@
           </div>
         </div>
 
-        <!-- 大區 × 材積 獨立分析表 -->
         <div v-if="aiZoneView === 'BIG'" class="table-scroll">
           <table class="dark-table">
             <thead>
@@ -480,7 +476,6 @@
           </table>
         </div>
 
-        <!-- 小區 × 材積 獨立分析表 -->
         <div v-else class="table-scroll">
           <table class="dark-table">
             <thead>
@@ -547,8 +542,9 @@
 
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
             <span class="text-dim" style="font-size: 12px;">🎨 著色視角：</span>
-            <el-select v-model="mapColorMode" size="mini" style="width: 165px;">
+            <el-select v-model="mapColorMode" size="mini" style="width: 185px;">
               <el-option label="預設（異常＋借採）" value="DEFAULT" />
+              <el-option label="📐 依存放健康度（才數使用率）" value="CUBIC_HEALTH" />
               <el-option label="🏷️ 依區域用途（撿/庫/關）" value="ZONE_ROLE" />
               <el-option label="🗂️ 依專區/區名/大區設定" value="CATEGORY" />
               <el-option label="📦 依材積判斷設定" value="VOLUME_TYPE" />
@@ -596,7 +592,14 @@
             </div>
           </div>
 
-          <div v-if="mapColorMode === 'ZONE_ROLE'" class="fp-legend">
+          <div v-if="mapColorMode === 'CUBIC_HEALTH'" class="fp-legend">
+            <span class="leg-item"><i class="leg-dot dot-cat"></i> 🟢 健康 (40~85%)</span>
+            <span class="leg-item"><i class="leg-dot dot-buy"></i> 🟡 偏低 (&lt;40%)</span>
+            <span class="leg-item"><i class="leg-dot dot-borrow"></i> 🟠 緊繃 (85~100%)</span>
+            <span class="leg-item"><i class="leg-dot dot-err"></i> 🔴 超載 (&gt;100%)</span>
+            <span class="leg-item"><i class="leg-dot dot-closed"></i> ⚪ 未設才數上限</span>
+          </div>
+          <div v-else-if="mapColorMode === 'ZONE_ROLE'" class="fp-legend">
             <span class="leg-item"><i class="leg-dot dot-cat"></i> 🛒 撿貨區</span>
             <span class="leg-item"><i class="leg-dot dot-buy"></i> 📦 庫區</span>
             <span class="leg-item"><i class="leg-dot dot-borrow"></i> 🔄 庫區+撿貨區</span>
@@ -795,9 +798,9 @@
             <div style="font-size: 28px; margin-bottom: 8px;">👆</div>
             <div>目前檢視：<strong>{{ selectedMapFloor }} {{ currentZoneObj?.label }}</strong></div>
             <div class="text-dim" style="font-size: 12px; margin-top: 8px; line-height: 1.6;">
-              • <strong>單段設定 / 異常查詢</strong>：點擊任一貨架，於右側調整規則或點「🚨 檢視異常」查看明細<br />
+              • <strong>單段設定 / 存放健康度</strong>：點擊任一貨架，於右側檢視該排<strong>存放才數健康度</strong>或調整規則<br />
               <template v-if="isSysAdmin">
-                • <strong>拖曳框選多排</strong>：直接在平面圖上<strong>按住滑鼠左鍵圈選</strong>多段貨架，即可一次批次套用規則！
+                • <strong>拖曳框選多排</strong>：直接在平面圖上<strong>按住滑鼠左鍵圈選</strong>多段貨架，即可一次批次設定存放才數與規則！
               </template>
             </div>
           </div>
@@ -811,9 +814,10 @@
               <div class="text-dim" style="font-size: 11px;">完整標示：{{ selectedMapRacks[0].label }}</div>
             </div>
 
+            <!-- 庫存統計 ＋ 存放才數與存放健康度卡片 -->
             <div class="insp-stat-card">
               <div class="row-between" style="margin-bottom: 6px;">
-                <div class="insp-sub-title" style="margin: 0;">📦 目前該段庫存統計</div>
+                <div class="insp-sub-title" style="margin: 0;">📦 目前該段庫存與才數健康度</div>
                 <el-button
                   v-if="selectedRackStats.failed > 0"
                   size="mini"
@@ -823,7 +827,7 @@
                   🚨 檢視異常 ({{ selectedRackStats.failed }})
                 </el-button>
               </div>
-              <div v-if="selectedRackStats.total === 0" class="text-dim" style="font-size: 12px;">
+              <div v-if="selectedRackStats.total === 0 && Number(mapEditRule.max_cubic_feet || 0) <= 0" class="text-dim" style="font-size: 12px;">
                 尚無庫存資料
               </div>
               <div v-else class="insp-stat-grid">
@@ -831,6 +835,33 @@
                 <div>準確率：<strong :class="selectedRackStats.failed > 0 ? 'text-red' : 'text-green'">{{ selectedRackStats.accuracyPct }}%</strong></div>
                 <div>「借」筆數：<strong class="text-yellow">{{ selectedRackStats.borrowCnt }}</strong></div>
                 <div>「採」筆數：<strong class="text-blue">{{ selectedRackStats.buyCnt }}</strong></div>
+
+                <!-- 📐 存放才數與存放健康度（台灣才數公式 ÷ 27000） -->
+                <div style="grid-column: span 2; background: #1e293b; border: 1px solid #334155; border-radius: 5px; padding: 6px 8px; margin: 2px 0;">
+                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                    <span style="font-size: 11.5px; color: #cbd5e1; font-weight: bold;">📐 存放才數：</span>
+                    <span style="font-size: 12px; font-weight: bold; color: #38bdf8;">
+                      {{ selectedRackStats.usedCf }} / {{ Number(mapEditRule.max_cubic_feet || 0) > 0 ? `${mapEditRule.max_cubic_feet} 才` : '未設定上限' }}
+                    </span>
+                  </div>
+                  <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <span style="font-size: 11.5px; color: #cbd5e1; font-weight: bold;">🩺 存放健康度：</span>
+                    <span
+                      class="health-pill"
+                      :class="selectedRackHealth.badgeClass"
+                    >
+                      {{ selectedRackHealth.label }}
+                    </span>
+                  </div>
+                  <div v-if="Number(mapEditRule.max_cubic_feet || 0) > 0" class="st-bar-wrap" style="margin-top: 5px; height: 6px;">
+                    <div
+                      class="st-bar"
+                      :class="selectedRackHealth.barClass"
+                      :style="{ width: `${Math.min(100, selectedRackHealth.pct)}%` }"
+                    ></div>
+                  </div>
+                </div>
+
                 <div style="grid-column: span 2; font-size: 11px; color: #cbd5e1;">
                   主要大區：{{ selectedRackStats.topCatsText }}
                 </div>
@@ -840,7 +871,7 @@
               </div>
             </div>
 
-            <!-- 系統管理員專屬：可編輯規則表單 -->
+            <!-- 系統管理員專屬：可編輯規則表單（含設定存放才數上限） -->
             <div v-if="isSysAdmin" class="insp-rule-form">
               <div class="insp-sub-title">⚙️ 設定【{{ selectedMapRacks[0].label }}】屬性與規則</div>
 
@@ -892,15 +923,32 @@
                 <el-option label="🚫 關閉中" value="CLOSED" />
               </el-select>
 
-              <label class="m-lbl">📏 該條層架長度（公尺）：</label>
-              <el-input-number
-                v-model="mapEditRule.rack_length_m"
-                :min="0.5"
-                :max="200"
-                :step="0.5"
-                size="mini"
-                style="width: 100%; margin-bottom: 8px;"
-              />
+              <!-- 📐 設定存放才數上限 ＋ 層架長度 -->
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
+                <div>
+                  <label class="m-lbl">📐 設定存放才數 (才)：</label>
+                  <el-input-number
+                    v-model="mapEditRule.max_cubic_feet"
+                    :min="0"
+                    :max="99999"
+                    :step="5"
+                    :precision="1"
+                    size="mini"
+                    style="width: 100%;"
+                  />
+                </div>
+                <div>
+                  <label class="m-lbl">📏 層架長度 (公尺)：</label>
+                  <el-input-number
+                    v-model="mapEditRule.rack_length_m"
+                    :min="0.5"
+                    :max="200"
+                    :step="0.5"
+                    size="mini"
+                    style="width: 100%;"
+                  />
+                </div>
+              </div>
 
               <label class="m-lbl">① 第一順位｜允許借 / 採：</label>
               <el-select v-model="mapEditRule.allowed_trade" size="mini" style="width: 100%; margin-bottom: 8px;">
@@ -979,6 +1027,7 @@
               <div class="insp-sub-title">🔒 目前排號規則（唯讀檢視）</div>
               <div style="font-size: 12px; color: #cbd5e1; line-height: 1.8;">
                 <div>• 儲位類型：<strong>{{ mapEditRule.storage_type || '未設定' }}</strong></div>
+                <div>• 設定存放才數：<strong>{{ Number(mapEditRule.max_cubic_feet || 0) > 0 ? `${mapEditRule.max_cubic_feet} 才` : '未設定' }}</strong></div>
                 <div>• 格號範圍：<strong>{{ mapEditRule.y_start }} ~ {{ mapEditRule.y_end }}</strong></div>
                 <div>• 層別範圍：<strong>{{ mapEditRule.layer_start }} ~ {{ mapEditRule.layer_end }}</strong></div>
                 <div>• 區域用途：<strong>{{ zoneRoleLabelMap[mapEditRule.zone_role] || '撿貨區' }}</strong></div>
@@ -1002,7 +1051,7 @@
             </div>
           </div>
 
-          <!-- 多段批次設定（僅 sys_admin 可達） -->
+          <!-- 多段批次設定（含批次設定存放才數上限） -->
           <div v-else-if="isSysAdmin" class="fp-inspector-body">
             <div class="insp-title-box">
               <div class="text-yellow font-bold" style="font-size: 14px;">
@@ -1038,6 +1087,22 @@
                 <el-option label="🔄 庫區+撿貨區" value="BOTH" />
                 <el-option label="🚫 關閉中" value="CLOSED" />
               </el-select>
+
+              <!-- 📐 批次設定存放才數上限 -->
+              <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
+                <label class="m-lbl" style="margin: 0;">📐 存放才數上限（才）：</label>
+                <el-checkbox v-model="mapBatchForm.applyMaxCubicFeet" size="mini">套用此才數</el-checkbox>
+              </div>
+              <el-input-number
+                v-model="mapBatchForm.max_cubic_feet"
+                :disabled="!mapBatchForm.applyMaxCubicFeet"
+                :min="0"
+                :max="99999"
+                :step="5"
+                :precision="1"
+                size="mini"
+                style="width: 100%; margin-bottom: 8px;"
+              />
 
               <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
                 <label class="m-lbl" style="margin: 0;">📏 層架長度（公尺）：</label>
@@ -1139,7 +1204,7 @@
       </div>
     </div>
 
-    <!-- ==================== TAB 4: 儲位規則總表（僅 sys_admin 可見） ==================== -->
+    <!-- ==================== TAB 4: 儲位規則總表（含存放才數與存放健康度欄位） ==================== -->
     <div v-if="activeTab === 'rules' && isSysAdmin" class="tab-content" v-loading="loading || batchSaving">
       <div class="panel-card rules-toolbar-card">
         <div class="row-between">
@@ -1226,6 +1291,8 @@
                 <th style="width: 88px;">Y軸 / 層</th>
                 <th style="width: 105px;">🗄️ 儲位類型</th>
                 <th style="width: 102px;">🏷️ 區域用途</th>
+                <th style="width: 115px;">📐 已用/設定才數</th>
+                <th style="width: 115px;">🩺 存放健康度</th>
                 <th style="width: 78px;">① 借/採</th>
                 <th>② 商品ID專區 / 區名 / 大區名</th>
                 <th style="width: 120px;">③ 材積判斷</th>
@@ -1235,7 +1302,7 @@
             </thead>
             <tbody>
               <tr v-if="paginatedRules.length === 0">
-                <td colspan="14" class="empty-td">查無符合篩選條件的儲位規則</td>
+                <td colspan="16" class="empty-td">查無符合篩選條件的儲位規則</td>
               </tr>
               <tr
                 v-for="r in paginatedRules"
@@ -1268,6 +1335,15 @@
                 <td>
                   <span class="role-pill" :class="`role-${r.zone_role || 'PICK'}`">
                     {{ zoneRoleLabelMap[r.zone_role || 'PICK'] }}
+                  </span>
+                </td>
+                <td style="white-space: nowrap; font-size: 11.5px;">
+                  <span class="text-blue font-bold">{{ getRuleCubicMetric(r).usedCf }}</span>
+                  <span class="text-dim"> / {{ Number(r.max_cubic_feet || 0) > 0 ? `${r.max_cubic_feet}才` : '未設' }}</span>
+                </td>
+                <td style="white-space: nowrap;">
+                  <span class="health-pill" :class="getRuleCubicMetric(r).health.badgeClass">
+                    {{ getRuleCubicMetric(r).health.label }}
                   </span>
                 </td>
                 <td>
@@ -1350,7 +1426,7 @@
       </div>
     </div>
 
-    <!-- ==================== TAB 5: 參數設定（僅 sys_admin 可見） ==================== -->
+    <!-- ==================== TAB 5: 參數設定 ==================== -->
     <StorageSettingsTab
       v-if="activeTab === 'settings' && isSysAdmin"
       :mode-settings="modeSettings"
@@ -1358,7 +1434,7 @@
       @save="saveModeSettings"
     />
 
-    <!-- Modal 1: 新增 / 編輯單條規則 -->
+    <!-- Modal 1: 新增 / 編輯單條規則（含設定存放才數） -->
     <el-dialog
       v-model="showRuleModal"
       :title="ruleForm.id ? `✏️ 編輯儲位規則（${ruleForm.floor} - ${ruleForm.x_start}）` : '➕ 新增儲位擺放規則'"
@@ -1434,6 +1510,29 @@
           </el-select>
         </div>
         <div>
+          <label class="m-lbl">📐 設定存放才數上限 (才)</label>
+          <el-input-number
+            v-model="ruleForm.max_cubic_feet"
+            :min="0"
+            :max="99999"
+            :step="5"
+            :precision="1"
+            size="mini"
+            style="width: 100%;"
+          />
+        </div>
+        <div>
+          <label class="m-lbl">📏 層架長度 (公尺)</label>
+          <el-input-number
+            v-model="ruleForm.rack_length_m"
+            :min="0.5"
+            :max="200"
+            :step="0.5"
+            size="mini"
+            style="width: 100%;"
+          />
+        </div>
+        <div>
           <label class="m-lbl">① 第一順位｜允許借 / 採</label>
           <el-select v-model="ruleForm.allowed_trade" size="mini" style="width: 100%;">
             <el-option label="借採皆可" value="ALL" />
@@ -1497,7 +1596,7 @@
       </template>
     </el-dialog>
 
-    <!-- Modal 2: 規則總表勾選批次編輯 -->
+    <!-- Modal 2: 規則總表勾選批次編輯（含批次設定存放才數） -->
     <el-dialog
       v-model="showTableBatchModal"
       :title="`⚡ 批次修改已勾選的 ${selectedRuleIds.length} 條規則`"
@@ -1540,6 +1639,22 @@
             <el-option label="🔄 庫區+撿貨區" value="BOTH" />
             <el-option label="🚫 關閉中" value="CLOSED" />
           </el-select>
+        </div>
+        <div>
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <label class="m-lbl">📐 設定存放才數上限（才）：</label>
+            <el-checkbox v-model="tableBatchForm.applyMaxCubicFeet" size="mini">套用此才數</el-checkbox>
+          </div>
+          <el-input-number
+            v-model="tableBatchForm.max_cubic_feet"
+            :disabled="!tableBatchForm.applyMaxCubicFeet"
+            :min="0"
+            :max="99999"
+            :step="5"
+            :precision="1"
+            size="mini"
+            style="width: 100%;"
+          />
         </div>
         <div>
           <label class="m-lbl">① 第一順位｜允許借 / 採：</label>
@@ -1614,7 +1729,7 @@
       </template>
     </el-dialog>
 
-    <!-- Modal 4: 點擊右側「🚨 檢視異常」按鈕彈出的「異常儲位與層架類型建議視窗」 -->
+    <!-- Modal 4: 點擊右側「🚨 檢視異常」按鈕彈出的視窗 -->
     <el-dialog
       v-model="showRackExceptionModal"
       :title="`🚨 儲位異常明細與層架配置建議（${rackExceptionTitle}｜共 ${rackExceptionList.length} 筆）`"
@@ -1789,7 +1904,6 @@ export default {
       selectedMapRacks: [],
       showInspector: true,
 
-      // 滑鼠左鍵拖曳框選狀態
       dragSelect: {
         active: false,
         isDraggingBox: false,
@@ -1818,6 +1932,7 @@ export default {
         layer_end: 'Z',
         zone_role: 'PICK',
         rack_length_m: 20,
+        max_cubic_feet: 0,
         allowed_trade: 'ALL',
         target_type: 'NONE',
         allowed_targets: [],
@@ -1828,6 +1943,8 @@ export default {
       mapBatchForm: {
         storage_type: 'KEEP',
         zone_role: 'KEEP',
+        applyMaxCubicFeet: false,
+        max_cubic_feet: 60,
         applyLength: false,
         rack_length_m: 20,
         allowed_trade: 'KEEP',
@@ -1875,6 +1992,7 @@ export default {
         layer_end: 'Z',
         zone_role: 'PICK',
         rack_length_m: 20,
+        max_cubic_feet: 0,
         allowed_trade: 'ALL',
         target_type: 'NONE',
         allowed_targets: [],
@@ -1887,6 +2005,8 @@ export default {
         area: 'KEEP',
         storage_type: 'KEEP',
         zone_role: 'KEEP',
+        applyMaxCubicFeet: false,
+        max_cubic_feet: 60,
         allowed_trade: 'KEEP',
         target_type: 'KEEP',
         allowed_targets: [],
@@ -1896,7 +2016,6 @@ export default {
         allowed_sales_tiers: []
       },
 
-      // ✅ 新增：AI 儲位健檢報告狀態
       aiLoading: false,
       aiZoneView: 'BIG',
       aiVolFilter: 'ALL',
@@ -2109,9 +2228,14 @@ export default {
         const zRole = rule?.zone_role || zoneObj.defaultRole || 'PICK'
         const targets = rule?.allowed_targets || []
         const vols = rule?.allowed_volumes || []
+        const maxCf = Number(rule?.max_cubic_feet || 0)
+        const usedCf = Number(xStat?.usedCf || 0)
+        const health = this.evaluateCubicHealth(usedCf, maxCf)
 
         let statusClass = 'fp-status-unset'
-        if (this.mapColorMode === 'ZONE_ROLE') {
+        if (this.mapColorMode === 'CUBIC_HEALTH') {
+          statusClass = health.mapClass
+        } else if (this.mapColorMode === 'ZONE_ROLE') {
           if (zRole === 'CLOSED') statusClass = 'fp-status-closed'
           else if (zRole === 'STORAGE') statusClass = 'fp-status-buy'
           else if (zRole === 'BOTH') statusClass = 'fp-status-borrow'
@@ -2140,10 +2264,11 @@ export default {
         const layerText = rule ? `（${rule.layer_start || 'A'}~${rule.layer_end || 'Z'}層）` : ''
         const targetText = targets.length ? `｜限定：${targets.map(this.formatTargetToken).join('、')}` : ''
         const volText = vols.length ? `｜材積：${vols.join('/')}` : ''
+        const cfText = `\n存放才數：${usedCf} / ${maxCf > 0 ? maxCf + ' 才' : '未設定'}（${health.label}）`
         const ruleText = rule
           ? `用途：【${roleLabel}】${layerText}${stTypeText}｜借採：${rule.allowed_trade === 'ALL' ? '皆可' : '僅限' + rule.allowed_trade}${targetText}${volText}${rule.allowed_sales_tiers?.length ? '｜月銷：' + rule.allowed_sales_tiers.join('/') + '級' : ''}`
           : `預設用途：【${roleLabel}】（尚未建立獨立規則）`
-        const statText = xStat ? `\n現況：共 ${xStat.total} 筆（合格 ${xStat.passed} / 異常 ${xStat.failed}）` : ''
+        const statText = xStat ? `\n現況：共 ${xStat.total} 筆（合格 ${xStat.passed} / 異常 ${xStat.failed}）${cfText}` : cfText
         const m = String(label).match(/80([A-Z0-9]{2,4}\d{2,3})/)
         return {
           statusClass,
@@ -2313,11 +2438,13 @@ export default {
     },
     selectedRackStats() {
       if (this.selectedMapRacks.length !== 1) {
-        return { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, accuracyPct: 100, topCatsText: '-', tiers: {} }
+        return { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, usedCf: 0, accuracyPct: 100, topCatsText: '-', tiers: {} }
       }
       const rk = this.selectedMapRacks[0]
       const st = this.computeSegmentStats(rk.xCode, rk.label)
-      if (!st || st.total === 0) return { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, accuracyPct: 100, topCatsText: '-', tiers: {} }
+      if (!st || st.total === 0) {
+        return { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, usedCf: 0, accuracyPct: 100, topCatsText: '-', tiers: {} }
+      }
       const topCats = Object.entries(st.cats || {})
         .sort((a, b) => b[1] - a[1])
         .slice(0, 3)
@@ -2325,12 +2452,18 @@ export default {
         .join('、') || '-'
       return {
         ...st,
+        usedCf: Number((st.usedCf || 0).toFixed(2)),
         accuracyPct: st.total > 0 ? Number(((st.passed / st.total) * 100).toFixed(1)) : 100,
         topCatsText: topCats
       }
     },
+    selectedRackHealth() {
+      return this.evaluateCubicHealth(
+        this.selectedRackStats.usedCf,
+        this.mapEditRule.max_cubic_feet
+      )
+    },
 
-    // ✅ 新增：AI 健檢「大區獨立分析」搜尋過濾
     filteredBigZones() {
       const kw = (this.aiZoneKeyword || '').trim().toLowerCase()
       return (this.aiReport.bigZoneAnalysis || []).filter(b => {
@@ -2377,6 +2510,86 @@ export default {
     }
   },
   methods: {
+    // 存放健康度計算（才數使用率 = 已佔用才數 / 設定存放才數 × 100%）
+    evaluateCubicHealth(usedCf, maxCf) {
+      const used = Number(usedCf || 0)
+      const cap = Number(maxCf || 0)
+      if (cap <= 0) {
+        return {
+          pct: 0,
+          label: '⚪ 未設定才數上限',
+          badgeClass: 'health-unset',
+          barClass: 'bg-amber',
+          mapClass: 'fp-status-unset'
+        }
+      }
+      const pct = Number(((used / cap) * 100).toFixed(1))
+      if (pct > 100) {
+        return {
+          pct,
+          label: `🔴 超載 (${pct}%)`,
+          badgeClass: 'health-overload',
+          barClass: 'bg-red',
+          mapClass: 'fp-status-err'
+        }
+      }
+      if (pct >= 85) {
+        return {
+          pct,
+          label: `🟠 緊繃 (${pct}%)`,
+          badgeClass: 'health-tight',
+          barClass: 'bg-amber',
+          mapClass: 'fp-status-borrow'
+        }
+      }
+      if (pct >= 40) {
+        return {
+          pct,
+          label: `🟢 健康 (${pct}%)`,
+          badgeClass: 'health-ok',
+          barClass: 'bg-green',
+          mapClass: 'fp-status-cat'
+        }
+      }
+      return {
+        pct,
+        label: `🟡 偏低 (${pct}%)`,
+        badgeClass: 'health-low',
+        barClass: 'bg-amber',
+        mapClass: 'fp-status-buy'
+      }
+    },
+
+    getRuleCubicMetric(r) {
+      const fl = String(r.floor || '').trim()
+      const baseFl = fl.startsWith('2F') ? '2F' : fl
+      const xList = expandXRange(r.x_start, r.x_end)
+      const y1 = Math.min(parseInt(r.y_start || '0', 10), parseInt(r.y_end || '999', 10))
+      const y2 = Math.max(parseInt(r.y_start || '0', 10), parseInt(r.y_end || '999', 10))
+      const bySlot = this.report.bySlot || {}
+      const byXRow = this.report.byXRow || {}
+
+      let usedCf = 0
+      if (y2 - y1 < 900 && Object.keys(bySlot).length > 0) {
+        xList.forEach(xCode => {
+          for (let y = y1; y <= y2; y++) {
+            const st = bySlot[`${baseFl}|${xCode}|${y}`]
+            if (st) usedCf += Number(st.usedCf || 0)
+          }
+        })
+      } else {
+        xList.forEach(xCode => {
+          const st = byXRow[`${baseFl}|${xCode}`]
+          if (st) usedCf += Number(st.usedCf || 0)
+        })
+      }
+      usedCf = Number(usedCf.toFixed(2))
+      return {
+        usedCf,
+        health: this.evaluateCubicHealth(usedCf, r.max_cubic_feet)
+      }
+    },
+
     syncAuthFromDomAndStorage() {
       const headerText = document.body ? document.body.innerText || '' : ''
       if (headerText.includes('系統管理員，歡迎登入')) {
@@ -2394,7 +2607,6 @@ export default {
       }
     },
 
-    // ==================== 滑鼠左鍵拖曳框選（Lasso Box Selection） ====================
     getCanvasUnscaledPoint(event) {
       const el = this.$refs.fpScaleInner
       if (!el) return { x: 0, y: 0 }
@@ -2476,14 +2688,12 @@ export default {
       return node.left <= box.right && nRight >= box.left && node.top <= box.bottom && nBottom >= box.top
     },
 
-    // 支援 80E08001A~039E（層別夾在中間）與 80N53052~075C~E（層別在最後）兩種標籤格式
     parseRackYRange(label, xCode) {
       const str = String(label || '').trim().toUpperCase()
       const mRange = str.match(/80([A-Z0-9]{2,5}?)(\d{2,3})([A-Z])?~(\d{2,3})(?:([A-Z])(?:~([A-Z]))?)?/)
       if (mRange) {
         const n1 = parseInt(mRange[2], 10)
         const n2 = parseInt(mRange[4], 10)
-        // 若同時有前層(mRange[3])與後層(mRange[5])且沒有 ~L2(mRange[6])，代表範圍為 前層~後層（例如 001A~039E -> A~E）
         const l1 = mRange[3] && mRange[5] && !mRange[6]
           ? mRange[3]
           : (mRange[5] || mRange[3] || '')
@@ -2499,7 +2709,6 @@ export default {
           layerEnd: l1 && l2 ? (l1 <= l2 ? l2 : l1) : ''
         }
       }
-      // 僅標示層別範圍（例如 80C2A41A~I）
       const mLayerOnly = str.match(/80([A-Z0-9]{2,5})([A-Z])~([A-Z])/)
       if (mLayerOnly) {
         const l1 = mLayerOnly[2]
@@ -2535,7 +2744,6 @@ export default {
       const ruleFl = this.currentRuleFloorKey
       const defaultRole = this.currentZoneObj?.defaultRole
 
-      // 若目前分頁明確區分 PICK(撿貨區 A~B) 與 STORAGE(庫區 C~E)，以分頁角色層別為準
       if (defaultRole === 'PICK') {
         return { hasLayer: true, layerStart: 'A', layerEnd: 'B' }
       }
@@ -2575,11 +2783,11 @@ export default {
       const fl = this.selectedMapFloor
       const ruleFl = this.currentRuleFloorKey
       const range = this.parseRackYRange(label, xCode)
-      const { hasLayer } = this.getEffectiveLayerBounds({ xCode, label })
+      const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds({ xCode, label })
       const bySlot = this.report.bySlot || {}
 
       if (range.hasYRange && Object.keys(bySlot).length > 0) {
-        const agg = { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, cats: {}, tiers: { A: 0, B: 0, C: 0, D: 0 } }
+        const agg = { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, usedCf: 0, cats: {}, tiers: { A: 0, B: 0, C: 0, D: 0 } }
         for (let y = range.yStart; y <= range.yEnd; y++) {
           const st = bySlot[`${fl}|${xCode}|${y}`] || bySlot[`${ruleFl}|${xCode}|${y}`]
           if (!st) continue
@@ -2588,6 +2796,17 @@ export default {
           agg.failed += st.failed
           agg.borrowCnt += st.borrowCnt
           agg.buyCnt += st.buyCnt
+
+          if (hasLayer && st.layerCf) {
+            Object.entries(st.layerCf).forEach(([lc, lcf]) => {
+              if (lc >= layerStart && lc <= layerEnd) {
+                agg.usedCf += Number(lcf || 0)
+              }
+            })
+          } else {
+            agg.usedCf += Number(st.usedCf || 0)
+          }
+
           Object.entries(st.cats || {}).forEach(([k, v]) => {
             agg.cats[k] = (agg.cats[k] || 0) + v
           })
@@ -2595,6 +2814,7 @@ export default {
             agg.tiers[t] += st.tiers?.[t] || 0
           })
         }
+        agg.usedCf = Number(agg.usedCf.toFixed(2))
         if (hasLayer) {
           const layerFailed = this.filterRackExceptions({ xCode, label }).length
           agg.failed = layerFailed
@@ -2772,6 +2992,8 @@ export default {
       this.mapBatchForm = {
         storage_type: 'KEEP',
         zone_role: 'KEEP',
+        applyMaxCubicFeet: false,
+        max_cubic_feet: 60,
         applyLength: false,
         rack_length_m: 20,
         allowed_trade: 'KEEP',
@@ -2816,6 +3038,7 @@ export default {
           storage_type: exactRule.storage_type || '',
           zone_role: exactRule.zone_role || defaultRole,
           rack_length_m: Number(exactRule.rack_length_m || 20),
+          max_cubic_feet: Number(exactRule.max_cubic_feet || 0),
           target_type: this.detectTargetType(targets),
           allowed_targets: targets,
           allowed_volumes: [...(exactRule.allowed_volumes || [])],
@@ -2859,6 +3082,7 @@ export default {
         layer_end: defaultLayerEnd,
         zone_role: defaultRole,
         rack_length_m: rangeRule ? Number(rangeRule.rack_length_m || 20) : 20,
+        max_cubic_feet: rangeRule ? Number(rangeRule.max_cubic_feet || 0) : 0,
         allowed_trade: rangeRule ? rangeRule.allowed_trade : 'ALL',
         target_type: this.detectTargetType(rangeTargets),
         allowed_targets: rangeTargets,
@@ -2894,7 +3118,7 @@ export default {
     async saveMapBatchRules() {
       if (!this.isSysAdmin) return ElMessage.warning('僅限系統管理員可修改儲位規則')
       const f = this.mapBatchForm
-      if (f.storage_type === 'KEEP' && f.zone_role === 'KEEP' && !f.applyLength && f.allowed_trade === 'KEEP' && f.target_type === 'KEEP' && !f.applyVolumes && !f.applyTiers) {
+      if (f.storage_type === 'KEEP' && f.zone_role === 'KEEP' && !f.applyMaxCubicFeet && !f.applyLength && f.allowed_trade === 'KEEP' && f.target_type === 'KEEP' && !f.applyVolumes && !f.applyTiers) {
         return ElMessage.warning('請至少選擇一項要批次套用的屬性！')
       }
       this.batchSaving = true
@@ -2903,6 +3127,7 @@ export default {
           const base = this.buildRulePayloadForX(rk)
           if (f.storage_type !== 'KEEP') base.storage_type = f.storage_type
           if (f.zone_role !== 'KEEP') base.zone_role = f.zone_role
+          if (f.applyMaxCubicFeet) base.max_cubic_feet = f.max_cubic_feet
           if (f.applyLength) base.rack_length_m = f.rack_length_m
           if (f.allowed_trade !== 'KEEP') base.allowed_trade = f.allowed_trade
           if (f.target_type === 'NONE') {
@@ -2985,7 +3210,6 @@ export default {
       }
     },
 
-    // ✅ 新增：切換至 AI 儲位健檢分頁並自動載入報告
     openAiDiagnosisTab() {
       this.activeTab = 'ai_diagnosis'
       if (!this.aiReport.hasData) {
@@ -2993,7 +3217,6 @@ export default {
       }
     },
 
-    // ✅ 新增：呼叫後端 AI 儲位健檢 API（各樓層總才數 + 大區/小區獨立分析 + Gemini/地端雙引擎診斷）
     async fetchAiDiagnosis() {
       this.aiLoading = true
       try {
@@ -3067,6 +3290,7 @@ export default {
         layer_end: 'Z',
         zone_role: 'PICK',
         rack_length_m: 20,
+        max_cubic_feet: 0,
         allowed_trade: 'ALL',
         target_type: 'NONE',
         allowed_targets: [],
@@ -3084,6 +3308,7 @@ export default {
         storage_type: r.storage_type || '',
         zone_role: r.zone_role || 'PICK',
         rack_length_m: Number(r.rack_length_m || 20),
+        max_cubic_feet: Number(r.max_cubic_feet || 0),
         target_type: this.detectTargetType(targets),
         allowed_targets: targets,
         allowed_volumes: [...(r.allowed_volumes || [])],
@@ -3115,6 +3340,8 @@ export default {
         area: 'KEEP',
         storage_type: 'KEEP',
         zone_role: 'KEEP',
+        applyMaxCubicFeet: false,
+        max_cubic_feet: 60,
         allowed_trade: 'KEEP',
         target_type: 'KEEP',
         allowed_targets: [],
@@ -3128,7 +3355,7 @@ export default {
     async submitTableBatchEdit() {
       if (!this.isSysAdmin) return ElMessage.warning('僅限系統管理員可修改儲位規則')
       const f = this.tableBatchForm
-      if (f.area === 'KEEP' && f.storage_type === 'KEEP' && f.zone_role === 'KEEP' && f.allowed_trade === 'KEEP' && f.target_type === 'KEEP' && !f.applyVolumes && !f.applyTiers) {
+      if (f.area === 'KEEP' && f.storage_type === 'KEEP' && f.zone_role === 'KEEP' && !f.applyMaxCubicFeet && f.allowed_trade === 'KEEP' && f.target_type === 'KEEP' && !f.applyVolumes && !f.applyTiers) {
         return ElMessage.warning('請至少選擇一項要修改的屬性！')
       }
       this.batchSaving = true
@@ -3139,6 +3366,7 @@ export default {
           if (f.area !== 'KEEP') copy.area = f.area
           if (f.storage_type !== 'KEEP') copy.storage_type = f.storage_type
           if (f.zone_role !== 'KEEP') copy.zone_role = f.zone_role
+          if (f.applyMaxCubicFeet) copy.max_cubic_feet = f.max_cubic_feet
           if (f.allowed_trade !== 'KEEP') copy.allowed_trade = f.allowed_trade
           if (f.target_type === 'NONE') {
             copy.allowed_targets = []
@@ -3261,7 +3489,7 @@ export default {
 
     exportRulesExcel() {
       const rows = [
-        ['規則ID(勿改)', '啟用(1/0)', '樓層', '區(A~D)', '區域名稱', 'X軸起點', 'X軸終點', 'Y軸起點', 'Y軸終點', '層別起點', '層別終點', '儲位類型', '區域用途(PICK/STORAGE/BOTH/CLOSED)', '層架長度(m)', '允許借採(ALL/借/採)', '第二順位專區/區名/大區代碼', '第三順位材積判斷(逗號分隔)', '第四順位月銷級距(逗號分隔)']
+        ['規則ID(勿改)', '啟用(1/0)', '樓層', '區(A~D)', '區域名稱', 'X軸起點', 'X軸終點', 'Y軸起點', 'Y軸終點', '層別起點', '層別終點', '儲位類型', '區域用途(PICK/STORAGE/BOTH/CLOSED)', '設定存放才數(才)', '層架長度(m)', '允許借採(ALL/借/採)', '第二順位專區/區名/大區代碼', '第三順位材積判斷(逗號分隔)', '第四順位月銷級距(逗號分隔)']
       ]
       this.filteredRules.forEach(r => {
         rows.push([
@@ -3278,6 +3506,7 @@ export default {
           r.layer_end || 'Z',
           r.storage_type || '',
           r.zone_role || 'PICK',
+          Number(r.max_cubic_feet || 0),
           r.rack_length_m || 20,
           r.allowed_trade || 'ALL',
           (r.allowed_targets || []).join(','),
@@ -3331,6 +3560,7 @@ export default {
               layer_end: String(row['層別終點'] || 'Z').trim(),
               storage_type: String(row['儲位類型'] || '').trim(),
               zone_role: String(row['區域用途(PICK/STORAGE/BOTH/CLOSED)'] || 'PICK').trim(),
+              max_cubic_feet: Number(row['設定存放才數(才)'] || 0),
               rack_length_m: Number(row['層架長度(m)'] || 20),
               allowed_trade: String(row['允許借採(ALL/借/採)'] || 'ALL').trim(),
               allowed_targets: targetsRaw ? targetsRaw.split(/[,，]/).map(s => s.trim()).filter(Boolean) : [],
@@ -3405,6 +3635,9 @@ export default {
         const idxZoneName = headers.indexOf('區名')
         const idxVolType = headers.indexOf('材積別')
         const idxVol = headers.indexOf('材積判斷')
+        const idxLen = headers.indexOf('長(cm)')
+        const idxWid = headers.indexOf('寬(cm)')
+        const idxHei = headers.indexOf('高(cm)')
         const idxCubicFeet = headers.indexOf('才數')
         const idxTotalCubicFeet = headers.indexOf('總才數')
         const idxMonthlySales = headers.indexOf('(近)月銷量')
@@ -3425,7 +3658,11 @@ export default {
           const qtyVal = idxQty !== -1 ? Number(cols[idxQty] || 0) : 0
           const unitCf = idxCubicFeet !== -1 ? Number(String(cols[idxCubicFeet] || 0).replace(/,/g, '')) : 0
           const rawTotalCf = idxTotalCubicFeet !== -1 ? Number(String(cols[idxTotalCubicFeet] || 0).replace(/,/g, '')) : 0
-          const totalCf = rawTotalCf > 0 ? rawTotalCf : Number((unitCf * qtyVal).toFixed(2))
+          const lVal = idxLen !== -1 ? Number(String(cols[idxLen] || 0).replace(/,/g, '')) : 0
+          const wVal = idxWid !== -1 ? Number(String(cols[idxWid] || 0).replace(/,/g, '')) : 0
+          const hVal = idxHei !== -1 ? Number(String(cols[idxHei] || 0).replace(/,/g, '')) : 0
+          const dimCf = lVal > 0 && wVal > 0 && hVal > 0 ? Number((((lVal * wVal * hVal) / 27000) * qtyVal).toFixed(4)) : 0
+          const totalCf = rawTotalCf > 0 ? rawTotalCf : (unitCf > 0 ? Number((unitCf * qtyVal).toFixed(4)) : dimCf)
 
           parsedRows.push({
             sku_id: sku,
@@ -3483,7 +3720,7 @@ export default {
           item.cat_code || '',
           item.cat_name,
           item.zone_id || '',
-          item.zone_name || '',
+          item.zone_name,
           item.volume_type || item.vol_type || '',
           item.total_cubic_feet ?? 0,
           item.monthly_sales,
@@ -3592,6 +3829,13 @@ export default {
 .st-bar-wrap { height: 7px; background: #334155; border-radius: 4px; overflow: hidden; }
 .st-bar { height: 100%; }
 .st-pct { font-weight: bold; text-align: right; }
+
+.health-pill { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: bold; white-space: nowrap; }
+.health-ok { background: rgba(74, 222, 128, 0.16); color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.4); }
+.health-low { background: rgba(56, 189, 248, 0.16); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4); }
+.health-tight { background: rgba(250, 204, 21, 0.18); color: #facc15; border: 1px solid rgba(250, 204, 21, 0.45); }
+.health-overload { background: rgba(239, 68, 68, 0.22); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.5); }
+.health-unset { background: rgba(148, 163, 184, 0.14); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.3); }
 
 .role-pill { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: bold; white-space: nowrap; }
 .role-PICK { background: rgba(74, 222, 128, 0.16); color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.35); }
@@ -3731,7 +3975,7 @@ export default {
 .dot-err { background: #dc2626; border: 1px solid #f87171; }
 .fp-zoom-controls { display: flex; align-items: center; gap: 6px; }
 
-.fp-workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 330px; gap: 10px; }
+.fp-workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 335px; gap: 10px; }
 .fp-workspace.inspector-hidden { grid-template-columns: 1fr; }
 
 .hide-inspector-btn {
