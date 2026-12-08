@@ -37,7 +37,7 @@ const dbAll = (sql, params = []) =>
 
 const DEFAULT_DEPT_GROUPS = [
   '進貨組', '上架組', '撿出組', '庫存組', '還貨組', '驗退組',
-  '行政組(管理)', '總務', '工務', 'HR_人事', '職安', '職護',
+  '行政組(管理)', '行政-總務', '工務', 'HR_人事', '職安', '職護',
   '物流技術', '現場維運科', '自動化維運處', '網路管理科',
   '3PL服務1組', '3PL服務2組', '駐點單位', '清潔', '警衛'
 ];
@@ -55,7 +55,6 @@ const UNITS = [
   '捲', '卡', '塊', '瓶', '箱', '桶', '組', '雙', '對', '袋'
 ];
 
-// 確保資料表與種子主檔完整存在
 async function ensureTablesAndSeed() {
   await dbRun('PRAGMA journal_mode = WAL');
   await dbRun('PRAGMA synchronous = NORMAL');
@@ -126,10 +125,8 @@ async function ensureTablesAndSeed() {
     )
   `);
 
-  // 清除過去版本可能遺留的假帳號 ADMIN-總務管理員
   await dbRun(`DELETE FROM ga_employees WHERE emp_id = 'ADMIN'`);
 
-  // 補齊 200 項品項主檔
   const itemRow = await dbGet(`SELECT COUNT(*) AS cnt FROM ga_items`);
   const expectedItems = (seedData && Array.isArray(seedData.ITEMS)) ? seedData.ITEMS : [];
   if ((!itemRow || itemRow.cnt < expectedItems.length) && expectedItems.length > 0) {
@@ -148,7 +145,6 @@ async function ensureTablesAndSeed() {
     }
   }
 
-  // 若組別/班別表完全為空（首次啟動），才寫入預設清單
   const orgFlag = await dbGet(`SELECT flag_val FROM ga_meta_flags WHERE flag_key = 'org_seeded'`);
   const orgRow = await dbGet(`SELECT COUNT(*) AS cnt FROM ga_org_options`);
   if (!orgFlag && (!orgRow || orgRow.cnt === 0)) {
@@ -167,7 +163,6 @@ async function ensureTablesAndSeed() {
     }
   }
 
-  // 僅在第一次初始化且尚未執行過重置時，寫入初始種子員工
   const empFlag = await dbGet(`SELECT flag_val FROM ga_meta_flags WHERE flag_key = 'emp_seeded'`);
   const empRow = await dbGet(`SELECT COUNT(*) AS cnt FROM ga_employees`);
   const expectedEmps = (seedData && Array.isArray(seedData.EMPLOYEES)) ? seedData.EMPLOYEES : [];
@@ -191,7 +186,7 @@ async function ensureTablesAndSeed() {
 
 ensureTablesAndSeed().catch(err => console.error('❌ [總務模組] 啟動初始化錯誤:', err.message));
 
-// 1. 取得品項主檔、即時庫存、組別、班別、領用人清單
+// 1. 取得品項主檔（含待發放預扣量與可用庫存）、組別、班別、領用人清單
 router.get('/meta', async (req, res) => {
   try {
     await ensureTablesAndSeed();
@@ -207,6 +202,11 @@ router.get('/meta', async (req, res) => {
       ORDER BY i.category ASC, i.item_code ASC
     `);
 
+    const formattedItems = items.map(it => ({
+      ...it,
+      available_stock: Math.max(0, Number(it.current_stock || 0) - Number(it.pending_qty || 0))
+    }));
+
     const employees = await dbAll(`SELECT * FROM ga_employees ORDER BY emp_id ASC`);
     const groupRows = await dbAll(`SELECT opt_value FROM ga_org_options WHERE opt_type = 'GROUP' ORDER BY sort_order ASC, id ASC`);
     const shiftRows = await dbAll(`SELECT opt_value FROM ga_org_options WHERE opt_type = 'SHIFT' ORDER BY sort_order ASC, id ASC`);
@@ -214,7 +214,7 @@ router.get('/meta', async (req, res) => {
 
     res.json({
       success: true,
-      items,
+      items: formattedItems,
       employees,
       pendingCount: pendingRow ? pendingRow.cnt : 0,
       deptGroups: groupRows.map(r => r.opt_value),
@@ -226,7 +226,31 @@ router.get('/meta', async (req, res) => {
   }
 });
 
-// 1.1 🌟 一鍵清空舊的「領用組別、班別、領用人」並重新匯入新名單
+// 1.0 免系統帳號快速登入驗證（只要輸入員編，比對領用人名單存在即可進入申請文具）
+router.post('/verify-applicant', async (req, res) => {
+  const empId = String(req.body.emp_id || '').trim();
+  if (!empId) {
+    return res.status(400).json({ success: false, message: '請輸入員工編號！' });
+  }
+  try {
+    await ensureTablesAndSeed();
+    const emp = await dbGet(`SELECT * FROM ga_employees WHERE emp_id = ?`, [empId]);
+    if (!emp) {
+      return res.status(404).json({
+        success: false,
+        message: `查無員編「${empId}」，請確認輸入是否正確，或請總務人員於「領用人管理」新增名單！`
+      });
+    }
+    res.json({
+      success: true,
+      employee: emp
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// 1.1 一鍵清空舊的「領用組別、班別、領用人」並重新匯入新名單
 router.post('/org-reset-import', async (req, res) => {
   const { clearGroups, groups, clearShifts, shifts, clearEmployees, employees } = req.body;
 
@@ -297,7 +321,49 @@ router.post('/org-reset-import', async (req, res) => {
   }
 });
 
-// 2. 現場幹部填單申請（PENDING，尚未扣庫存；嚴格驗證領用人必須存在於清單中）
+// 1.2 領用人管理：單筆新增或修改
+router.post('/employees/upsert', async (req, res) => {
+  const empId = String(req.body.emp_id || '').trim();
+  const empName = String(req.body.emp_name || '').trim();
+  const deptGroup = String(req.body.dept_group || '').trim();
+  const shift = String(req.body.shift || '').trim();
+
+  if (!empId || !empName) {
+    return res.status(400).json({ success: false, message: '員編與姓名為必填欄位！' });
+  }
+
+  const fullLabel = empId !== empName ? `${empId}-${empName}` : empName;
+
+  try {
+    await dbRun(`INSERT OR REPLACE INTO ga_meta_flags (flag_key, flag_val) VALUES ('emp_seeded', '1')`);
+    await dbRun(
+      `INSERT INTO ga_employees (emp_id, emp_name, full_label, dept_group, shift)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(emp_id) DO UPDATE SET
+         emp_name = excluded.emp_name,
+         full_label = excluded.full_label,
+         dept_group = excluded.dept_group,
+         shift = excluded.shift`,
+      [empId, empName, fullLabel, deptGroup, shift]
+    );
+    res.json({ success: true, message: `領用人【${fullLabel}】已儲存！` });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// 1.3 領用人管理：刪除單筆人員
+router.delete('/employees/:empId', async (req, res) => {
+  const empId = String(req.params.empId || '').trim();
+  try {
+    await dbRun(`DELETE FROM ga_employees WHERE emp_id = ?`, [empId]);
+    res.json({ success: true, message: `已刪除員編 ${empId}` });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// 2. 現場幹部填單申請（嚴格驗證可用庫存：現有庫存 - 待發放預扣量 >= 申請數量）
 router.post('/apply', async (req, res) => {
   const { apply_date, dept_group, shift, applicant, remark, items } = req.body;
   if (!dept_group || !shift || !applicant || !Array.isArray(items) || items.length === 0) {
@@ -308,6 +374,43 @@ router.post('/apply', async (req, res) => {
     const validEmp = await dbGet(`SELECT * FROM ga_employees WHERE full_label = ?`, [applicant]);
     if (!validEmp) {
       return res.status(400).json({ success: false, message: `領用人「${applicant}」不在有效人員清單中，請從清單內選取！` });
+    }
+
+    // 合併同品項申請數量進行可用庫存檢查
+    const reqQtyByCode = new Map();
+    for (const row of items) {
+      const q = Number(row.qty || 0);
+      if (!row.item_code || q <= 0) {
+        return res.status(400).json({ success: false, message: '申請品項與數量必須大於 0' });
+      }
+      reqQtyByCode.set(row.item_code, (reqQtyByCode.get(row.item_code) || 0) + q);
+    }
+
+    for (const [code, totalReq] of reqQtyByCode.entries()) {
+      const itemRow = await dbGet(`SELECT * FROM ga_items WHERE item_code = ?`, [code]);
+      if (!itemRow) {
+        return res.status(400).json({ success: false, message: `找不到品項：${code}` });
+      }
+      const pendRow = await dbGet(
+        `SELECT COALESCE(SUM(qty), 0) AS p_qty FROM ga_transactions
+         WHERE item_code = ? AND status = 'PENDING' AND tx_type IN ('2-領用', '3-借用')`,
+        [code]
+      );
+      const pendingQty = pendRow ? Number(pendRow.p_qty || 0) : 0;
+      const available = Math.max(0, Number(itemRow.current_stock || 0) - pendingQty);
+
+      if (available <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: `【${itemRow.item_name}】目前無可用庫存（現有 ${itemRow.current_stock}、已預扣 ${pendingQty}），無法申請！`
+        });
+      }
+      if (totalReq > available) {
+        return res.status(400).json({
+          success: false,
+          message: `【${itemRow.item_name}】可用庫存僅剩 ${available} ${itemRow.unit}（現有 ${itemRow.current_stock}、待發放預扣 ${pendingQty}），無法申請 ${totalReq} ${itemRow.unit}！`
+        });
+      }
     }
 
     const batchNo = 'GA-' + Date.now();
@@ -339,7 +442,7 @@ router.post('/apply', async (req, res) => {
       );
     }
     await dbRun('COMMIT');
-    res.json({ success: true, batch_no: batchNo, message: '申請單已送出，待總務發放後扣帳！' });
+    res.json({ success: true, batch_no: batchNo, message: '申請單已送出並預扣庫存，待總務發放！' });
   } catch (err) {
     await dbRun('ROLLBACK').catch(() => {});
     res.status(500).json({ success: false, message: err.message });
@@ -363,7 +466,7 @@ router.post('/issue', async (req, res) => {
       const item = await dbGet(`SELECT * FROM ga_items WHERE item_code = ?`, [record.item_code]);
       if (!item) throw new Error(`找不到品項主檔: ${record.item_code}`);
       if (item.current_stock < record.qty) {
-        throw new Error(`【${record.item_name}】現有庫存僅 ${item.current_stock} ${record.unit}，不足發放數量 ${record.qty}！請先登記進貨或調整期初庫存。`);
+        throw new Error(`【${record.item_name}】現有庫存僅 ${item.current_stock} ${record.unit}，不足發放數量 ${record.qty}！`);
       }
 
       await dbRun(
@@ -405,7 +508,7 @@ router.post('/reject/:id', async (req, res) => {
     );
 
     if (info.changes === 0) return res.status(400).json({ success: false, message: '單據不存在或已處理' });
-    res.json({ success: true, message: '已駁回該筆申請單' });
+    res.json({ success: true, message: '已駁回該筆申請單（預扣庫存已自動釋放）' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -462,7 +565,69 @@ router.post('/stock-move', async (req, res) => {
   }
 });
 
-// 6. 設備借用歸還（3-借用 -> RETURNED，庫存加回）
+// 5.1 庫存盤點過帳調整（5-盤點調整，自動計算盤盈虧並寫入流水）
+router.post('/stocktake', async (req, res) => {
+  const { apply_date, operator, entries } = req.body;
+  if (!Array.isArray(entries) || entries.length === 0) {
+    return res.status(400).json({ success: false, message: '沒有需要盤點更新的品項' });
+  }
+
+  const batchNo = 'GA-ST-' + Date.now();
+  const dateStr = apply_date || new Date().toISOString().slice(0, 10);
+  let adjustedCount = 0;
+
+  try {
+    await dbRun('BEGIN TRANSACTION');
+    for (const row of entries) {
+      const code = String(row.item_code || '').trim();
+      const actualQty = Number(row.actual_stock);
+      if (!code || isNaN(actualQty) || actualQty < 0) continue;
+
+      const item = await dbGet(`SELECT * FROM ga_items WHERE item_code = ?`, [code]);
+      if (!item) continue;
+
+      const systemQty = Number(item.current_stock || 0);
+      const diff = actualQty - systemQty;
+      if (diff === 0) continue;
+
+      await dbRun(
+        `UPDATE ga_items SET current_stock = ?, updated_at = datetime('now', 'localtime') WHERE item_code = ?`,
+        [actualQty, code]
+      );
+
+      const diffLabel = diff > 0 ? `盤盈 +${diff}` : `盤虧 ${diff}`;
+      const note = row.remark ? `${diffLabel} (${row.remark})` : `${diffLabel}（帳面 ${systemQty} ➔ 實盤 ${actualQty}）`;
+
+      await dbRun(
+        `INSERT INTO ga_transactions (
+          batch_no, apply_date, dept_group, shift, category, tx_type,
+          item_code, item_name, qty, unit, applicant, remark, status, issuer, issued_at
+        ) VALUES (
+          ?, ?, '行政-總務', '日班 8:00-17:00', ?, '5-盤點調整',
+          ?, ?, ?, ?, ?, ?, 'COMPLETED', ?, datetime('now', 'localtime')
+        )`,
+        [
+          batchNo, dateStr, item.category,
+          item.item_code, item.item_name, Math.abs(diff), item.unit,
+          operator || '行政-總務', note, operator || '行政-總務'
+        ]
+      );
+      adjustedCount++;
+    }
+    await dbRun('COMMIT');
+    res.json({
+      success: true,
+      message: adjustedCount > 0
+        ? `盤點過帳完成！共調整 ${adjustedCount} 項有差異品項並寫入盤點流水。`
+        : '所有盤點品項帳實相符，無需調整庫存！'
+    });
+  } catch (err) {
+    await dbRun('ROLLBACK').catch(() => {});
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// 6. 設備借用歸還
 router.post('/return/:id', async (req, res) => {
   const { id } = req.params;
   try {

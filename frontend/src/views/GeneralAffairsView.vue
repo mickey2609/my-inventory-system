@@ -1,529 +1,845 @@
 <!-- frontend/src/views/GeneralAffairsView.vue -->
 <template>
   <div class="ga-page dark-bg">
-    <!-- 頂部標題與狀態列 -->
-    <div class="ga-header">
-      <div class="header-left">
-        <span class="header-title">📎 總務文具與耗材設備管理</span>
-        <el-tag v-if="pendingList.length > 0" type="danger" effect="dark" round>
-          待發放申請：{{ pendingList.length }} 筆
-        </el-tag>
-        <el-tag v-else type="success" effect="dark" round>
-          ✓ 目前無待發放申請
-        </el-tag>
-        <el-tag v-if="lowStockCount > 0" type="warning" effect="dark" round>
-          ⚠️ 低庫存警戒：{{ lowStockCount }} 項
-        </el-tag>
-        <el-tag v-if="canManageGA" type="primary" effect="dark" round>
-          🛡️ 總務管理權限已啟用（{{ issuerName }}）
-        </el-tag>
-        <el-tag v-else type="info" effect="plain" round>
-          👤 現場申請模式（僅可填單申請）
-        </el-tag>
-      </div>
+    <!-- ==================== 訪客/現場人員「輸入員編驗證」快速通道 ==================== -->
+    <div v-if="isGuestSelfService && !verifiedGuestEmp" class="guest-verify-overlay">
+      <div class="guest-verify-card">
+        <div class="gv-icon">📎</div>
+        <h2>現場文具與耗材領用申請</h2>
+        <p class="gv-desc">無需系統帳號密碼，請直接輸入您的「員工編號」驗證身分後即可申請領用文具。</p>
 
-      <div class="header-right" style="display: flex; gap: 8px;">
-        <el-button v-if="canManageGA" type="warning" size="small" @click="openOrgImportDialog">
-          ⚙️ Excel 重置/匯入組別・班別・領用人
-        </el-button>
-        <el-button type="primary" size="small" @click="refreshAll" :loading="loading">
-          🔄 重新整理資料
+        <el-input
+          v-model="guestEmpIdInput"
+          placeholder="請輸入員工編號（例如：801854）"
+          size="large"
+          clearable
+          style="margin-bottom: 14px;"
+          @keyup.enter="verifyGuestEmpId"
+        />
+
+        <el-button
+          type="primary"
+          size="large"
+          style="width: 100%; font-weight: bold;"
+          :loading="verifyingGuest"
+          @click="verifyGuestEmpId"
+        >
+          進入文具領用申請
         </el-button>
       </div>
     </div>
 
-    <!-- 主分頁容器 -->
-    <div class="ga-main-card">
-      <el-tabs v-model="activeTab" type="border-card" class="dark-tabs">
-        <!-- ==================== 分頁 1：現場幹部填單申請 ==================== -->
-        <el-tab-pane label="📝 現場領用 / 借用申請" name="apply">
-          <div class="dark-notice-bar">
-            <span class="notice-icon">ℹ️</span>
-            <span>現場幹部填單送出後，系統會先建立「待發放」申請單（<strong>暫不扣庫存</strong>）；待 <strong>行政-總務</strong> 人員實際點交發放並按下「確認已發放」後才正式扣減庫存。</span>
-          </div>
-
-          <el-form :model="applyForm" label-position="top" class="dark-form">
-            <el-row :gutter="16">
-              <el-col :xs="24" :sm="6" :md="5">
-                <el-form-item label="申請日期" required>
-                  <el-date-picker
-                    v-model="applyForm.apply_date"
-                    type="date"
-                    value-format="YYYY-MM-DD"
-                    style="width: 100%;"
-                  />
-                </el-form-item>
-              </el-col>
-              <el-col :xs="24" :sm="6" :md="5">
-                <el-form-item label="領用組別" required>
-                  <el-select
-                    v-model="applyForm.dept_group"
-                    filterable
-                    placeholder="請先選擇組別"
-                    style="width: 100%;"
-                    @change="onGroupOrShiftChange"
-                  >
-                    <el-option v-for="g in meta.deptGroups" :key="g" :label="g" :value="g" />
-                  </el-select>
-                </el-form-item>
-              </el-col>
-              <el-col :xs="24" :sm="6" :md="5">
-                <el-form-item label="班別" required>
-                  <el-select
-                    v-model="applyForm.shift"
-                    filterable
-                    placeholder="請選擇班別"
-                    style="width: 100%;"
-                    @change="onGroupOrShiftChange"
-                  >
-                    <el-option v-for="s in meta.shifts" :key="s" :label="s" :value="s" />
-                  </el-select>
-                </el-form-item>
-              </el-col>
-              <el-col :xs="24" :sm="6" :md="9">
-                <el-form-item label="領用人（選完組別與班別後，從清單選取）" required>
-                  <el-select
-                    v-model="applyForm.applicant"
-                    filterable
-                    :disabled="!applyForm.dept_group || !applyForm.shift"
-                    :placeholder="applicantPlaceholder"
-                    no-data-text="此組別與班別尚無建檔人員"
-                    style="width: 100%;"
-                  >
-                    <el-option
-                      v-for="emp in filteredEmployeesByGroupAndShift"
-                      :key="emp.emp_id"
-                      :label="emp.full_label"
-                      :value="emp.full_label"
-                    />
-                  </el-select>
-                </el-form-item>
-              </el-col>
-            </el-row>
-
-            <el-row :gutter="16">
-              <el-col :span="24">
-                <el-form-item label="整單備註">
-                  <el-input v-model="applyForm.remark" placeholder="選填（例如：現場作業補充、活動支援、設備臨時借用說明）" />
-                </el-form-item>
-              </el-col>
-            </el-row>
-
-            <!-- 多筆品項清單 -->
-            <div class="section-toolbar">
-              <span class="section-title">📋 申請物品明細（請先選擇「類別篩選」，再選取該類別品項）</span>
-              <el-button type="success" size="small" @click="addApplyRow">➕ 新增一列品項</el-button>
-            </div>
-
-            <el-table :data="applyForm.items" border size="default" style="width: 100%; margin-bottom: 18px;">
-              <el-table-column label="類別篩選" width="160">
-                <template #default="{ row }">
-                  <el-select
-                    v-model="row.categoryFilter"
-                    clearable
-                    placeholder="請先選類別"
-                    style="width: 100%;"
-                    @change="onCategoryFilterChange(row)"
-                  >
-                    <el-option label="A-文具" value="A-文具" />
-                    <el-option label="B-雜項" value="B-雜項" />
-                    <el-option label="C-設備" value="C-設備" />
-                    <el-option label="D-清潔用品" value="D-清潔用品" />
-                    <el-option label="E-耗材" value="E-耗材" />
-                  </el-select>
-                </template>
-              </el-table-column>
-
-              <el-table-column label="品項（輸入編號或品名關鍵字搜尋）" min-width="340">
-                <template #default="{ row }">
-                  <el-select
-                    v-model="row.item_code"
-                    filterable
-                    :disabled="!row.categoryFilter"
-                    :placeholder="row.categoryFilter ? `請選擇 ${row.categoryFilter} 品項（共 ${filteredItems(row.categoryFilter).length} 項）...` : '請先在左側選擇類別'"
-                    no-data-text="此類別目前無品項"
-                    style="width: 100%;"
-                    @change="(val) => onSelectApplyItem(row, val)"
-                  >
-                    <el-option
-                      v-for="it in filteredItems(row.categoryFilter)"
-                      :key="it.item_code"
-                      :label="`${it.item_name}（現有庫存: ${it.current_stock} ${it.unit}）`"
-                      :value="it.item_code"
-                    />
-                  </el-select>
-                </template>
-              </el-table-column>
-
-              <el-table-column label="現有庫存" width="120" align="center">
-                <template #default="{ row }">
-                  <template v-if="row.item_code">
-                    <el-tag :type="getItemStock(row.item_code) >= row.qty ? 'success' : 'danger'" effect="dark">
-                      {{ getItemStock(row.item_code) }} {{ row.unit }}
-                    </el-tag>
-                  </template>
-                  <span v-else class="text-muted">-</span>
-                </template>
-              </el-table-column>
-
-              <el-table-column label="申請類型" width="135">
-                <template #default="{ row }">
-                  <el-select v-model="row.tx_type" style="width: 100%;">
-                    <el-option label="2-領用" value="2-領用" />
-                    <el-option label="3-借用" value="3-借用" />
-                  </el-select>
-                </template>
-              </el-table-column>
-
-              <el-table-column label="申請數量" width="150" align="center">
-                <template #default="{ row }">
-                  <el-input-number v-model="row.qty" :min="1" :max="9999" style="width: 100%;" />
-                </template>
-              </el-table-column>
-
-              <el-table-column label="單位" width="105">
-                <template #default="{ row }">
-                  <el-select v-model="row.unit" style="width: 100%;">
-                    <el-option v-for="u in meta.units" :key="u" :label="u" :value="u" />
-                  </el-select>
-                </template>
-              </el-table-column>
-
-              <el-table-column label="操作" width="80" align="center">
-                <template #default="{ $index }">
-                  <el-button
-                    type="danger"
-                    link
-                    :disabled="applyForm.items.length === 1"
-                    @click="applyForm.items.splice($index, 1)"
-                  >
-                    刪除
-                  </el-button>
-                </template>
-              </el-table-column>
-            </el-table>
-
-            <div class="submit-bar">
-              <el-button type="primary" size="large" @click="submitApply" :loading="submitting" style="padding: 12px 28px; font-weight: bold;">
-                📤 送出領用申請單（共 {{ validApplyCount }} 項）
-              </el-button>
-            </div>
-          </el-form>
-        </el-tab-pane>
-
-        <!-- ==================== 分頁 2：總務待發放審核 & 確認扣庫存 ==================== -->
-        <el-tab-pane name="issue">
-          <template #label>
-            <span>
-              ✅ 總務確認發放作業
-              <el-badge v-if="pendingList.length > 0" :value="pendingList.length" style="margin-left: 6px;" />
-            </span>
+    <template v-else>
+      <!-- 頂部標題與狀態列 -->
+      <div class="ga-header">
+        <div class="header-left">
+          <span class="header-title">📎 總務文具與耗材設備管理</span>
+          <el-tag v-if="verifiedGuestEmp" type="success" effect="dark" round>
+            👤 現場領用人：{{ verifiedGuestEmp.full_label }}（{{ verifiedGuestEmp.dept_group || '未設組別' }}）
+          </el-tag>
+          <template v-else>
+            <el-tag v-if="pendingList.length > 0" type="danger" effect="dark" round>
+              待發放申請：{{ pendingList.length }} 筆
+            </el-tag>
+            <el-tag v-else type="success" effect="dark" round>
+              ✓ 目前無待發放申請
+            </el-tag>
+            <el-tag v-if="lowStockCount > 0" type="warning" effect="dark" round>
+              ⚠️ 低庫存警戒：{{ lowStockCount }} 項
+            </el-tag>
+            <el-tag v-if="canManageGA" type="primary" effect="dark" round>
+              🛡️ 總務管理權限（{{ issuerName }}）
+            </el-tag>
           </template>
+        </div>
 
-          <div v-if="!canManageGA" class="dark-warn-bar">
-            <span>🔒 您目前的帳號所屬組別非「<strong>行政-總務</strong>」，僅可檢視待發放進度；確認發放與扣庫存作業限「行政-總務」人員登入執行。</span>
-          </div>
+        <div class="header-right" style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <el-button v-if="verifiedGuestEmp" size="small" @click="switchGuestEmp">
+            🔄 切換員編
+          </el-button>
+          <el-button v-if="canManageGA" type="warning" size="small" @click="openOrgImportDialog">
+            ⚙️ Excel 匯入組別・班別・領用人
+          </el-button>
+          <el-button type="primary" size="small" @click="refreshAll" :loading="loading">
+            🔄 重新整理
+          </el-button>
+        </div>
+      </div>
 
-          <div class="toolbar-row">
-            <div class="toolbar-group">
-              <span class="field-label">發放人（行政-總務）：</span>
-              <el-input
-                v-model="issuerName"
-                disabled
-                placeholder="限行政-總務帳號登入自動帶入"
-                style="width: 240px;"
-              />
+      <!-- 主分頁容器 -->
+      <div class="ga-main-card">
+        <el-tabs v-model="activeTab" type="border-card" class="dark-tabs">
+          <!-- ==================== 分頁 1：現場幹部填單申請（支援電腦表格＋手機卡片） ==================== -->
+          <el-tab-pane label="📝 現場領用 / 借用申請" name="apply">
+            <div class="dark-notice-bar">
+              <span class="notice-icon">ℹ️</span>
+              <span>送出申請後系統會先<strong>預扣可用庫存</strong>並建立「待發放」申請單（無可用庫存品項無法申請）；待 <strong>行政-總務</strong> 點交發放後正式扣帳。</span>
             </div>
 
-            <el-button
-              type="success"
-              :disabled="!canManageGA || selectedPendingIds.length === 0"
-              @click="confirmIssueBatch"
-              :loading="submitting"
-            >
-              ✔️ 批次確認已發放並扣庫存（已勾選 {{ selectedPendingIds.length }} 筆）
-            </el-button>
-          </div>
+            <el-form :model="applyForm" label-position="top" class="dark-form">
+              <el-row :gutter="16">
+                <el-col :xs="24" :sm="6" :md="5">
+                  <el-form-item label="申請日期" required>
+                    <el-date-picker
+                      v-model="applyForm.apply_date"
+                      type="date"
+                      value-format="YYYY-MM-DD"
+                      style="width: 100%;"
+                    />
+                  </el-form-item>
+                </el-col>
+                <el-col :xs="24" :sm="6" :md="5">
+                  <el-form-item label="領用組別" required>
+                    <el-select
+                      v-model="applyForm.dept_group"
+                      filterable
+                      placeholder="請先選擇組別"
+                      style="width: 100%;"
+                      @change="onGroupOrShiftChange"
+                    >
+                      <el-option v-for="g in meta.deptGroups" :key="g" :label="g" :value="g" />
+                    </el-select>
+                  </el-form-item>
+                </el-col>
+                <el-col :xs="24" :sm="6" :md="5">
+                  <el-form-item label="班別" required>
+                    <el-select
+                      v-model="applyForm.shift"
+                      filterable
+                      placeholder="請選擇班別"
+                      style="width: 100%;"
+                      @change="onGroupOrShiftChange"
+                    >
+                      <el-option v-for="s in meta.shifts" :key="s" :label="s" :value="s" />
+                    </el-select>
+                  </el-form-item>
+                </el-col>
+                <el-col :xs="24" :sm="6" :md="9">
+                  <el-form-item label="領用人（選完組別與班別後，從清單選取）" required>
+                    <el-select
+                      v-model="applyForm.applicant"
+                      filterable
+                      :disabled="!applyForm.dept_group || !applyForm.shift"
+                      :placeholder="applicantPlaceholder"
+                      no-data-text="此組別與班別尚無建檔人員"
+                      style="width: 100%;"
+                    >
+                      <el-option
+                        v-for="emp in filteredEmployeesByGroupAndShift"
+                        :key="emp.emp_id"
+                        :label="emp.full_label"
+                        :value="emp.full_label"
+                      />
+                    </el-select>
+                  </el-form-item>
+                </el-col>
+              </el-row>
 
-          <el-table
-            :data="pendingList"
-            border
-            stripe
-            size="default"
-            max-height="360"
-            @selection-change="(rows) => selectedPendingIds = rows.map(r => r.id)"
-          >
-            <el-table-column type="selection" width="48" align="center" :selectable="() => canManageGA" />
-            <el-table-column prop="apply_date" label="申請日期" width="115" />
-            <el-table-column prop="dept_group" label="申請組別" width="130" />
-            <el-table-column prop="shift" label="班別" width="150" />
-            <el-table-column prop="applicant" label="領用人" width="150" />
-            <el-table-column prop="tx_type" label="項目" width="95" align="center">
-              <template #default="{ row }">
-                <el-tag :type="row.tx_type === '3-借用' ? 'warning' : 'primary'" effect="dark" size="small">
-                  {{ row.tx_type }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column prop="item_name" label="品名" min-width="230" />
-            <el-table-column label="申請數量" width="110" align="right">
-              <template #default="{ row }">
-                <strong style="font-size: 14px; color: #38bdf8;">{{ row.qty }} {{ row.unit }}</strong>
-              </template>
-            </el-table-column>
-            <el-table-column label="現有庫存" width="115" align="right">
-              <template #default="{ row }">
-                <el-tag :type="getItemStock(row.item_code) >= row.qty ? 'success' : 'danger'" effect="dark" size="small">
-                  {{ getItemStock(row.item_code) }} {{ row.unit }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column prop="remark" label="備註" min-width="150" />
-            <el-table-column label="發放確認" width="175" fixed="right" align="center">
-              <template #default="{ row }">
-                <template v-if="canManageGA">
-                  <el-button type="success" size="small" @click="confirmIssueSingle(row)">確認已發放</el-button>
-                  <el-button type="danger" link size="small" @click="rejectSingle(row)">駁回</el-button>
-                </template>
-                <span v-else class="text-muted">限總務操作</span>
-              </template>
-            </el-table-column>
-          </el-table>
+              <el-row :gutter="16">
+                <el-col :span="24">
+                  <el-form-item label="整單備註">
+                    <el-input v-model="applyForm.remark" placeholder="選填（例如：現場作業補充、活動支援、設備臨時借用說明）" />
+                  </el-form-item>
+                </el-col>
+              </el-row>
 
-          <!-- 外借中未歸還設備清單 -->
-          <div style="margin-top: 22px;">
-            <div class="section-title" style="margin-bottom: 10px;">🔄 外借中設備追蹤（歸還後自動加回庫存）</div>
-            <el-table :data="borrowedList" border size="default" max-height="240">
-              <el-table-column prop="apply_date" label="借用日期" width="120" />
-              <el-table-column prop="dept_group" label="借用組別" width="135" />
-              <el-table-column prop="applicant" label="借用人" width="150" />
-              <el-table-column prop="item_name" label="設備名稱" min-width="240" />
-              <el-table-column label="借出數量" width="110" align="right">
-                <template #default="{ row }">{{ row.qty }} {{ row.unit }}</template>
-              </el-table-column>
-              <el-table-column prop="issuer" label="發放人" width="140" />
-              <el-table-column label="歸還操作" width="130" align="center">
-                <template #default="{ row }">
-                  <el-button v-if="canManageGA" type="warning" size="small" @click="returnBorrowed(row)">確認歸還</el-button>
-                  <span v-else class="text-muted">限總務操作</span>
-                </template>
-              </el-table-column>
-            </el-table>
-          </div>
-        </el-tab-pane>
+              <!-- 圖 2 工具列：新增「列印申請物品明細 (A5)」按鈕 -->
+              <div class="section-toolbar">
+                <span class="section-title">📋 申請物品明細（請先選擇「類別篩選」，再選取該類別品項）</span>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                  <el-button type="info" size="small" @click="printApplySlipA5">
+                    🖨️ 列印申請物品明細 (A5)
+                  </el-button>
+                  <el-button type="success" size="small" @click="addApplyRow">
+                    ➕ 新增一列品項
+                  </el-button>
+                </div>
+              </div>
 
-        <!-- ==================== 分頁 3：庫存總覽、進貨登記與期初盤點匯入 ==================== -->
-        <el-tab-pane label="📦 庫存總覽 / 進貨與期初匯入" name="stock">
-          <div class="toolbar-row">
-            <div class="toolbar-group">
-              <el-select v-model="stockCategoryFilter" clearable placeholder="全部類別（共 200 項）" style="width: 190px;">
-                <el-option label="A-文具 (82項)" value="A-文具" />
-                <el-option label="B-雜項 (80項)" value="B-雜項" />
-                <el-option label="C-設備 (21項)" value="C-設備" />
-                <el-option label="D-清潔用品 (17項)" value="D-清潔用品" />
-                <el-option label="E-耗材" value="E-耗材" />
-              </el-select>
-              <el-input v-model="stockKeyword" clearable placeholder="搜尋編號或品名..." style="width: 240px;" />
-              <el-checkbox v-model="onlyLowStock" style="color: #e2e8f0;">僅顯示低於安全存量</el-checkbox>
-              <el-tag type="info" effect="plain">顯示 {{ filteredStockItems.length }} 筆</el-tag>
+              <!-- 電腦版：完整明細表格 -->
+              <el-table
+                v-if="!isMobile"
+                :data="applyForm.items"
+                border
+                size="default"
+                style="width: 100%; margin-bottom: 18px;"
+              >
+                <el-table-column label="類別篩選" width="160">
+                  <template #default="{ row }">
+                    <el-select
+                      v-model="row.categoryFilter"
+                      clearable
+                      placeholder="請先選類別"
+                      style="width: 100%;"
+                      @change="onCategoryFilterChange(row)"
+                    >
+                      <el-option label="A-文具" value="A-文具" />
+                      <el-option label="B-雜項" value="B-雜項" />
+                      <el-option label="C-設備" value="C-設備" />
+                      <el-option label="D-清潔用品" value="D-清潔用品" />
+                      <el-option label="E-耗材" value="E-耗材" />
+                    </el-select>
+                  </template>
+                </el-table-column>
+
+                <el-table-column label="品項（無可用庫存品項無法申請）" min-width="350">
+                  <template #default="{ row }">
+                    <el-select
+                      v-model="row.item_code"
+                      filterable
+                      :disabled="!row.categoryFilter"
+                      :placeholder="row.categoryFilter ? `請選擇 ${row.categoryFilter} 品項...` : '請先在左側選擇類別'"
+                      no-data-text="此類別目前無品項"
+                      style="width: 100%;"
+                      @change="(val) => onSelectApplyItem(row, val)"
+                    >
+                      <el-option
+                        v-for="it in filteredItems(row.categoryFilter)"
+                        :key="it.item_code"
+                        :disabled="getAvailableStock(it.item_code) <= 0"
+                        :label="getAvailableStock(it.item_code) > 0
+                          ? `${it.item_name}（可用庫存: ${getAvailableStock(it.item_code)} ${it.unit}）`
+                          : `${it.item_name}（⛔ 無可用庫存，無法申請）`"
+                        :value="it.item_code"
+                      />
+                    </el-select>
+                  </template>
+                </el-table-column>
+
+                <el-table-column label="可用庫存" width="125" align="center">
+                  <template #default="{ row }">
+                    <template v-if="row.item_code">
+                      <el-tag :type="getAvailableStock(row.item_code) >= row.qty && getAvailableStock(row.item_code) > 0 ? 'success' : 'danger'" effect="dark">
+                        {{ getAvailableStock(row.item_code) }} {{ row.unit }}
+                      </el-tag>
+                    </template>
+                    <span v-else class="text-muted">-</span>
+                  </template>
+                </el-table-column>
+
+                <el-table-column label="申請類型" width="135">
+                  <template #default="{ row }">
+                    <el-select v-model="row.tx_type" style="width: 100%;">
+                      <el-option label="2-領用" value="2-領用" />
+                      <el-option label="3-借用" value="3-借用" />
+                    </el-select>
+                  </template>
+                </el-table-column>
+
+                <el-table-column label="申請數量" width="150" align="center">
+                  <template #default="{ row }">
+                    <el-input-number
+                      v-model="row.qty"
+                      :min="1"
+                      :max="Math.max(1, getAvailableStock(row.item_code))"
+                      :disabled="!row.item_code || getAvailableStock(row.item_code) <= 0"
+                      style="width: 100%;"
+                    />
+                  </template>
+                </el-table-column>
+
+                <el-table-column label="單位" width="100">
+                  <template #default="{ row }">
+                    <el-select v-model="row.unit" style="width: 100%;">
+                      <el-option v-for="u in meta.units" :key="u" :label="u" :value="u" />
+                    </el-select>
+                  </template>
+                </el-table-column>
+
+                <el-table-column label="操作" width="75" align="center">
+                  <template #default="{ $index }">
+                    <el-button
+                      type="danger"
+                      link
+                      :disabled="applyForm.items.length === 1"
+                      @click="applyForm.items.splice($index, 1)"
+                    >
+                      刪除
+                    </el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+
+              <!-- 手機版：卡片式單手填單介面 -->
+              <div v-else class="mobile-cards-list">
+                <div v-for="(row, idx) in applyForm.items" :key="idx" class="mobile-item-card">
+                  <div class="mic-header">
+                    <span class="mic-index">第 {{ idx + 1 }} 項物品</span>
+                    <el-button
+                      type="danger"
+                      link
+                      size="small"
+                      :disabled="applyForm.items.length === 1"
+                      @click="applyForm.items.splice(idx, 1)"
+                    >
+                      🗑️ 刪除此項
+                    </el-button>
+                  </div>
+
+                  <div class="mic-row">
+                    <label>1. 類別篩選</label>
+                    <el-select
+                      v-model="row.categoryFilter"
+                      clearable
+                      placeholder="請先選類別"
+                      style="width: 100%;"
+                      @change="onCategoryFilterChange(row)"
+                    >
+                      <el-option label="A-文具" value="A-文具" />
+                      <el-option label="B-雜項" value="B-雜項" />
+                      <el-option label="C-設備" value="C-設備" />
+                      <el-option label="D-清潔用品" value="D-清潔用品" />
+                      <el-option label="E-耗材" value="E-耗材" />
+                    </el-select>
+                  </div>
+
+                  <div class="mic-row">
+                    <label>2. 選擇品項</label>
+                    <el-select
+                      v-model="row.item_code"
+                      filterable
+                      :disabled="!row.categoryFilter"
+                      :placeholder="row.categoryFilter ? '點選或搜尋品項...' : '請先選擇上方類別'"
+                      style="width: 100%;"
+                      @change="(val) => onSelectApplyItem(row, val)"
+                    >
+                      <el-option
+                        v-for="it in filteredItems(row.categoryFilter)"
+                        :key="it.item_code"
+                        :disabled="getAvailableStock(it.item_code) <= 0"
+                        :label="getAvailableStock(it.item_code) > 0
+                          ? `${it.item_name}（可用: ${getAvailableStock(it.item_code)} ${it.unit}）`
+                          : `${it.item_name}（⛔ 無庫存）`"
+                        :value="it.item_code"
+                      />
+                    </el-select>
+                  </div>
+
+                  <div class="mic-grid-2">
+                    <div>
+                      <label>3. 申請類型</label>
+                      <el-select v-model="row.tx_type" style="width: 100%;">
+                        <el-option label="2-領用" value="2-領用" />
+                        <el-option label="3-借用" value="3-借用" />
+                      </el-select>
+                    </div>
+                    <div>
+                      <label>4. 數量（可用: {{ row.item_code ? getAvailableStock(row.item_code) : 0 }} {{ row.unit }}）</label>
+                      <el-input-number
+                        v-model="row.qty"
+                        :min="1"
+                        :max="Math.max(1, getAvailableStock(row.item_code))"
+                        :disabled="!row.item_code || getAvailableStock(row.item_code) <= 0"
+                        style="width: 100%;"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="submit-bar">
+                <el-button
+                  type="primary"
+                  size="large"
+                  @click="submitApply"
+                  :loading="submitting"
+                  :style="isMobile ? 'width: 100%; font-weight: bold;' : 'padding: 12px 28px; font-weight: bold;'"
+                >
+                  📤 送出領用申請單（共 {{ validApplyCount }} 項）
+                </el-button>
+              </div>
+            </el-form>
+          </el-tab-pane>
+
+          <!-- ==================== 分頁 2：總務待發放審核 & 確認扣庫存（限非訪客模式） ==================== -->
+          <el-tab-pane v-if="!isGuestSelfService" name="issue">
+            <template #label>
+              <span>
+                ✅ 總務確認發放作業
+                <el-badge v-if="pendingList.length > 0" :value="pendingList.length" style="margin-left: 6px;" />
+              </span>
+            </template>
+
+            <div v-if="!canManageGA" class="dark-warn-bar">
+              <span>🔒 您目前的帳號所屬組別非「<strong>行政-總務</strong>」，僅可檢視待發放進度；確認發放與扣庫存作業限「行政-總務」人員登入執行。</span>
             </div>
 
-            <div class="toolbar-group" v-if="canManageGA">
-              <el-button type="primary" @click="openStockMoveDialog('1-進貨')">➕ 登記進貨 / 入庫</el-button>
-              <el-button type="danger" plain @click="openStockMoveDialog('4-報廢')">🗑️ 登記報廢</el-button>
-              <el-button type="success" plain @click="openBatchImportDialog">📥 批次匯入期初庫存</el-button>
-              <el-button @click="openUpsertItemDialog(null)">🆕 新增品項</el-button>
-            </div>
-          </div>
-
-          <el-table :data="filteredStockItems" border stripe size="default" height="calc(100vh - 280px)">
-            <el-table-column prop="item_code" label="編號" width="100" sortable align="center" />
-            <el-table-column prop="category" label="類別" width="125" sortable align="center" />
-            <el-table-column prop="item_name" label="品名" min-width="260" />
-            <el-table-column prop="unit" label="單位" width="85" align="center" />
-            <el-table-column label="現有庫存" width="125" align="right" sortable prop="current_stock">
-              <template #default="{ row }">
-                <el-tag :type="row.current_stock <= row.safety_stock ? 'danger' : 'success'" effect="dark">
-                  {{ row.current_stock }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column prop="pending_qty" label="待發放預扣" width="120" align="right">
-              <template #default="{ row }">
-                <span v-if="row.pending_qty > 0" style="color: #facc15; font-weight: 700;">{{ row.pending_qty }}</span>
-                <span v-else class="text-muted">0</span>
-              </template>
-            </el-table-column>
-            <el-table-column prop="safety_stock" label="安全警戒線" width="115" align="right" />
-            <el-table-column v-if="canManageGA" label="管理操作" width="150" align="center" fixed="right">
-              <template #default="{ row }">
-                <el-button type="primary" link @click="openUpsertItemDialog(row)">修改庫存/警戒線</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-        </el-tab-pane>
-
-        <!-- ==================== 分頁 4：進銷存明細、每日進貨及領用管理、月度總表 ==================== -->
-        <el-tab-pane label="📊 進銷存明細與月度總表" name="report">
-          <div class="toolbar-row">
-            <el-radio-group v-model="reportSubMode">
-              <el-radio-button label="daily">📅 每日進貨及領用管理</el-radio-button>
-              <el-radio-button label="logs">📋 進銷存流水明細</el-radio-button>
-              <el-radio-button label="monthly">📈 年度各組月度領用總表（匯出 Excel）</el-radio-button>
-            </el-radio-group>
-          </div>
-
-          <!-- 子模式 0：每日進貨及領用管理 -->
-          <div v-if="reportSubMode === 'daily'">
             <div class="toolbar-row">
               <div class="toolbar-group">
-                <span class="field-label">查詢日期：</span>
-                <el-date-picker
-                  v-model="dailyDateRange"
-                  type="daterange"
-                  range-separator="至"
-                  start-placeholder="開始日期"
-                  end-placeholder="結束日期"
-                  value-format="YYYY-MM-DD"
-                  style="width: 260px;"
+                <span class="field-label">發放人（行政-總務）：</span>
+                <el-input
+                  v-model="issuerName"
+                  disabled
+                  placeholder="限行政-總務帳號登入自動帶入"
+                  style="width: 240px;"
                 />
-                <el-select v-model="dailyDeptFilter" clearable placeholder="全部組別" style="width: 145px;">
-                  <el-option v-for="g in meta.deptGroups" :key="g" :label="g" :value="g" />
-                </el-select>
-                <el-select v-model="dailyTypeFilter" clearable placeholder="進貨 / 領用" style="width: 135px;">
-                  <el-option label="1-進貨" value="1-進貨" />
-                  <el-option label="2-領用" value="2-領用" />
-                  <el-option label="3-借用" value="3-借用" />
-                  <el-option label="4-報廢" value="4-報廢" />
-                </el-select>
-                <el-button type="primary" @click="fetchDailyLogs">🔍 查詢每日明細</el-button>
-                <el-button type="success" @click="exportDailyCsv">📥 匯出每日報表</el-button>
               </div>
+
+              <el-button
+                type="success"
+                :disabled="!canManageGA || selectedPendingIds.length === 0"
+                @click="confirmIssueBatch"
+                :loading="submitting"
+              >
+                ✔️ 批次確認已發放並扣庫存（已勾選 {{ selectedPendingIds.length }} 筆）
+              </el-button>
             </div>
 
-            <!-- 每日統計摘要卡片 -->
-            <div class="daily-kpi-grid">
-              <div class="daily-kpi-card">
-                <span class="kpi-label">📥 區間進貨總筆數 / 總件數</span>
-                <span class="kpi-val text-green">{{ dailyStats.inCount }} 筆 ／ {{ dailyStats.inQty }} 件</span>
-              </div>
-              <div class="daily-kpi-card">
-                <span class="kpi-label">📤 已發放領用總筆數 / 總件數</span>
-                <span class="kpi-val text-blue">{{ dailyStats.outCount }} 筆 ／ {{ dailyStats.outQty }} 件</span>
-              </div>
-              <div class="daily-kpi-card">
-                <span class="kpi-label">⏳ 尚待發放申請筆數 / 件數</span>
-                <span class="kpi-val text-yellow">{{ dailyStats.pendingCount }} 筆 ／ {{ dailyStats.pendingQty }} 件</span>
-              </div>
-              <div class="daily-kpi-card">
-                <span class="kpi-label">🔄 設備借用 / 報廢件數</span>
-                <span class="kpi-val text-purple">借用 {{ dailyStats.borrowQty }} 件 ／ 報廢 {{ dailyStats.scrapQty }} 件</span>
-              </div>
-            </div>
-
-            <el-table :data="dailyLogs" border stripe size="default" height="calc(100vh - 415px)">
-              <el-table-column prop="apply_date" label="日期" width="110" />
-              <el-table-column prop="status" label="發放狀態" width="105" align="center">
-                <template #default="{ row }">
-                  <el-tag v-if="row.status === 'COMPLETED'" type="success" effect="dark" size="small">已入庫/已發放</el-tag>
-                  <el-tag v-else-if="row.status === 'PENDING'" type="warning" effect="dark" size="small">待發放</el-tag>
-                  <el-tag v-else type="info" effect="dark" size="small">已駁回</el-tag>
-                </template>
-              </el-table-column>
+            <el-table
+              :data="pendingList"
+              border
+              stripe
+              size="default"
+              max-height="360"
+              @selection-change="(rows) => selectedPendingIds = rows.map(r => r.id)"
+            >
+              <el-table-column type="selection" width="48" align="center" :selectable="() => canManageGA" />
+              <el-table-column prop="apply_date" label="申請日期" width="115" />
+              <el-table-column prop="dept_group" label="申請組別" width="130" />
+              <el-table-column prop="shift" label="班別" width="150" />
+              <el-table-column prop="applicant" label="領用人" width="150" />
               <el-table-column prop="tx_type" label="項目" width="95" align="center">
                 <template #default="{ row }">
-                  <el-tag :type="row.tx_type === '1-進貨' ? 'success' : (row.tx_type === '2-領用' ? 'primary' : 'warning')" size="small">
+                  <el-tag :type="row.tx_type === '3-借用' ? 'warning' : 'primary'" effect="dark" size="small">
                     {{ row.tx_type }}
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column prop="dept_group" label="組別" width="125" />
-              <el-table-column prop="item_code" label="編號" width="85" align="center" />
-              <el-table-column prop="item_name" label="品名" min-width="220" />
-              <el-table-column label="數量" width="105" align="right">
+              <el-table-column prop="item_name" label="品名" min-width="230" />
+              <el-table-column label="申請數量" width="110" align="right">
                 <template #default="{ row }">
-                  <strong>{{ row.qty }} {{ row.unit }}</strong>
+                  <strong style="font-size: 14px; color: #38bdf8;">{{ row.qty }} {{ row.unit }}</strong>
                 </template>
               </el-table-column>
-              <el-table-column prop="applicant" label="領用/經辦人" width="145" />
-              <el-table-column prop="issuer" label="發放人(總務)" width="135" />
-              <el-table-column prop="issued_at" label="確認時間" width="160" />
-              <el-table-column prop="remark" label="備註" min-width="140" />
+              <el-table-column label="現有庫存" width="115" align="right">
+                <template #default="{ row }">
+                  <el-tag :type="getItemStock(row.item_code) >= row.qty ? 'success' : 'danger'" effect="dark" size="small">
+                    {{ getItemStock(row.item_code) }} {{ row.unit }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="remark" label="備註" min-width="150" />
+              <el-table-column label="發放確認" width="215" fixed="right" align="center">
+                <template #default="{ row }">
+                  <template v-if="canManageGA">
+                    <el-button type="info" link size="small" @click="printSingleRecordA5(row)">🖨️ A5</el-button>
+                    <el-button type="success" size="small" @click="confirmIssueSingle(row)">確認已發放</el-button>
+                    <el-button type="danger" link size="small" @click="rejectSingle(row)">駁回</el-button>
+                  </template>
+                  <span v-else class="text-muted">限總務操作</span>
+                </template>
+              </el-table-column>
             </el-table>
-          </div>
 
-          <!-- 子模式 A：流水明細 -->
-          <div v-else-if="reportSubMode === 'logs'">
+            <!-- 外借中未歸還設備清單 -->
+            <div style="margin-top: 22px;">
+              <div class="section-title" style="margin-bottom: 10px;">🔄 外借中設備追蹤（歸還後自動加回庫存）</div>
+              <el-table :data="borrowedList" border size="default" max-height="240">
+                <el-table-column prop="apply_date" label="借用日期" width="120" />
+                <el-table-column prop="dept_group" label="借用組別" width="135" />
+                <el-table-column prop="applicant" label="借用人" width="150" />
+                <el-table-column prop="item_name" label="設備名稱" min-width="240" />
+                <el-table-column label="借出數量" width="110" align="right">
+                  <template #default="{ row }">{{ row.qty }} {{ row.unit }}</template>
+                </el-table-column>
+                <el-table-column prop="issuer" label="發放人" width="140" />
+                <el-table-column label="歸還操作" width="130" align="center">
+                  <template #default="{ row }">
+                    <el-button v-if="canManageGA" type="warning" size="small" @click="returnBorrowed(row)">確認歸還</el-button>
+                    <span v-else class="text-muted">限總務操作</span>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </div>
+          </el-tab-pane>
+
+          <!-- ==================== 分頁 3：庫存總覽、盤點作業（手機+電腦）與期初匯入 ==================== -->
+          <el-tab-pane v-if="!isGuestSelfService" label="📦 庫存總覽 / 盤點與匯入" name="stock">
             <div class="toolbar-row">
               <div class="toolbar-group">
-                <el-select v-model="logFilter.dept_group" clearable placeholder="篩選組別" style="width: 150px;">
+                <el-radio-group v-model="stockSubMode" size="small">
+                  <el-radio-button label="overview">📊 庫存總覽</el-radio-button>
+                  <el-radio-button label="stocktake">📋 庫存盤點作業（電腦／手機）</el-radio-button>
+                </el-radio-group>
+
+                <el-select v-model="stockCategoryFilter" clearable placeholder="全部類別（共 200 項）" style="width: 185px;">
+                  <el-option label="A-文具 (82項)" value="A-文具" />
+                  <el-option label="B-雜項 (80項)" value="B-雜項" />
+                  <el-option label="C-設備 (21項)" value="C-設備" />
+                  <el-option label="D-清潔用品 (17項)" value="D-清潔用品" />
+                  <el-option label="E-耗材" value="E-耗材" />
+                </el-select>
+                <el-input v-model="stockKeyword" clearable placeholder="搜尋編號或品名..." style="width: 210px;" />
+                <el-checkbox v-if="stockSubMode === 'overview'" v-model="onlyLowStock" style="color: #e2e8f0;">僅顯示低於安全存量</el-checkbox>
+                <el-checkbox v-else v-model="onlyStocktakeDiff" style="color: #facc15;">僅顯示有盤點差異</el-checkbox>
+              </div>
+
+              <div class="toolbar-group" v-if="canManageGA">
+                <template v-if="stockSubMode === 'overview'">
+                  <el-button type="primary" @click="openStockMoveDialog('1-進貨')">➕ 登記進貨 / 入庫</el-button>
+                  <el-button type="danger" plain @click="openStockMoveDialog('4-報廢')">🗑️ 登記報廢</el-button>
+                  <el-button type="success" plain @click="openBatchImportDialog">📥 批次匯入期初庫存</el-button>
+                  <el-button @click="openUpsertItemDialog(null)">🆕 新增品項</el-button>
+                </template>
+                <template v-else>
+                  <el-button @click="resetStocktakeInputs">🔄 重設實盤數為帳面數</el-button>
+                  <el-button type="success" :loading="submitting" @click="submitStocktake">
+                    ✅ 確認盤點並更新庫存（差異 {{ stocktakeDiffCount }} 項）
+                  </el-button>
+                </template>
+              </div>
+            </div>
+
+            <!-- 子模式 A：庫存總覽表格 -->
+            <el-table
+              v-if="stockSubMode === 'overview'"
+              :data="filteredStockItems"
+              border
+              stripe
+              size="default"
+              height="calc(100vh - 280px)"
+            >
+              <el-table-column prop="item_code" label="編號" width="95" sortable align="center" />
+              <el-table-column prop="category" label="類別" width="120" sortable align="center" />
+              <el-table-column prop="item_name" label="品名" min-width="250" />
+              <el-table-column prop="unit" label="單位" width="80" align="center" />
+              <el-table-column label="現有庫存" width="115" align="right" sortable prop="current_stock">
+                <template #default="{ row }">
+                  <el-tag :type="row.current_stock <= row.safety_stock ? 'danger' : 'success'" effect="dark">
+                    {{ row.current_stock }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="pending_qty" label="待發放預扣" width="115" align="right">
+                <template #default="{ row }">
+                  <span v-if="row.pending_qty > 0" style="color: #facc15; font-weight: 700;">{{ row.pending_qty }}</span>
+                  <span v-else class="text-muted">0</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="可用庫存" width="115" align="right">
+                <template #default="{ row }">
+                  <strong :style="{ color: row.available_stock > 0 ? '#4ade80' : '#f87171' }">
+                    {{ row.available_stock }}
+                  </strong>
+                </template>
+              </el-table-column>
+              <el-table-column prop="safety_stock" label="安全警戒線" width="110" align="right" />
+              <el-table-column v-if="canManageGA" label="管理操作" width="145" align="center" fixed="right">
+                <template #default="{ row }">
+                  <el-button type="primary" link @click="openUpsertItemDialog(row)">修改庫存/警戒線</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+
+            <!-- 子模式 B：庫存盤點作業（手機卡片模式 ＋ 電腦表格對帳模式） -->
+            <div v-else>
+              <!-- 手機版盤點卡片清單 -->
+              <div v-if="isMobile" class="mobile-cards-list" style="max-height: calc(100vh - 300px); overflow-y: auto;">
+                <div v-for="item in filteredStocktakeItems" :key="item.item_code" class="mobile-item-card">
+                  <div class="mic-header">
+                    <span class="mic-index">{{ item.item_name }}</span>
+                    <el-tag
+                      v-if="getStocktakeDiff(item) !== 0"
+                      :type="getStocktakeDiff(item) > 0 ? 'success' : 'danger'"
+                      effect="dark"
+                      size="small"
+                    >
+                      差異 {{ getStocktakeDiff(item) > 0 ? `+${getStocktakeDiff(item)}` : getStocktakeDiff(item) }}
+                    </el-tag>
+                  </div>
+                  <div style="font-size: 12px; color: #94a3b8; margin-bottom: 8px;">
+                    類別：{{ item.category }} ｜ 系統帳面庫存：<strong style="color: #38bdf8;">{{ item.current_stock }} {{ item.unit }}</strong>
+                  </div>
+                  <div class="mic-grid-2">
+                    <div>
+                      <label>實盤數量（{{ item.unit }}）</label>
+                      <el-input-number
+                        v-model="stocktakeMap[item.item_code].actual_stock"
+                        :min="0"
+                        :max="999999"
+                        :disabled="!canManageGA"
+                        style="width: 100%;"
+                      />
+                    </div>
+                    <div>
+                      <label>盤點備註</label>
+                      <el-input
+                        v-model="stocktakeMap[item.item_code].remark"
+                        :disabled="!canManageGA"
+                        placeholder="選填差異原因"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 電腦版盤點對帳表格 -->
+              <el-table
+                v-else
+                :data="filteredStocktakeItems"
+                border
+                stripe
+                size="default"
+                height="calc(100vh - 280px)"
+              >
+                <el-table-column prop="item_code" label="編號" width="95" align="center" />
+                <el-table-column prop="category" label="類別" width="120" align="center" />
+                <el-table-column prop="item_name" label="品名" min-width="250" />
+                <el-table-column prop="unit" label="單位" width="80" align="center" />
+                <el-table-column prop="current_stock" label="系統帳面庫存" width="130" align="right">
+                  <template #default="{ row }">
+                    <span style="color: #38bdf8; font-weight: 700;">{{ row.current_stock }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="實盤數量" width="170" align="center">
+                  <template #default="{ row }">
+                    <el-input-number
+                      v-model="stocktakeMap[row.item_code].actual_stock"
+                      :min="0"
+                      :max="999999"
+                      :disabled="!canManageGA"
+                      style="width: 100%;"
+                    />
+                  </template>
+                </el-table-column>
+                <el-table-column label="盤盈虧差異" width="120" align="center">
+                  <template #default="{ row }">
+                    <el-tag
+                      v-if="getStocktakeDiff(row) !== 0"
+                      :type="getStocktakeDiff(row) > 0 ? 'success' : 'danger'"
+                      effect="dark"
+                    >
+                      {{ getStocktakeDiff(row) > 0 ? `+${getStocktakeDiff(row)}` : getStocktakeDiff(row) }}
+                    </el-tag>
+                    <span v-else class="text-muted">0 (相符)</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="盤點差異備註" min-width="200">
+                  <template #default="{ row }">
+                    <el-input
+                      v-model="stocktakeMap[row.item_code].remark"
+                      :disabled="!canManageGA"
+                      placeholder="若有差異可填寫原因"
+                    />
+                  </template>
+                </el-table-column>
+              </el-table>
+            </div>
+          </el-tab-pane>
+
+          <!-- ==================== 分頁 4：進銷存明細、每日進貨及領用管理、月度總表 ==================== -->
+          <el-tab-pane v-if="!isGuestSelfService" label="📊 進銷存明細與月度總表" name="report">
+            <div class="toolbar-row">
+              <el-radio-group v-model="reportSubMode">
+                <el-radio-button label="daily">📅 每日進貨及領用管理</el-radio-button>
+                <el-radio-button label="logs">📋 進銷存流水明細</el-radio-button>
+                <el-radio-button label="monthly">📈 年度各組月度領用總表（匯出 Excel）</el-radio-button>
+              </el-radio-group>
+            </div>
+
+            <!-- 子模式 0：每日進貨及領用管理（預設日期往前抓一個月） -->
+            <div v-if="reportSubMode === 'daily'">
+              <div class="toolbar-row">
+                <div class="toolbar-group">
+                  <span class="field-label">查詢日期（預設近 1 個月）：</span>
+                  <el-date-picker
+                    v-model="dailyDateRange"
+                    type="daterange"
+                    range-separator="至"
+                    start-placeholder="開始日期"
+                    end-placeholder="結束日期"
+                    value-format="YYYY-MM-DD"
+                    style="width: 260px;"
+                  />
+                  <el-select v-model="dailyDeptFilter" clearable placeholder="全部組別" style="width: 145px;">
+                    <el-option v-for="g in meta.deptGroups" :key="g" :label="g" :value="g" />
+                  </el-select>
+                  <el-select v-model="dailyTypeFilter" clearable placeholder="異動項目" style="width: 140px;">
+                    <el-option label="1-進貨" value="1-進貨" />
+                    <el-option label="2-領用" value="2-領用" />
+                    <el-option label="3-借用" value="3-借用" />
+                    <el-option label="4-報廢" value="4-報廢" />
+                    <el-option label="5-盤點調整" value="5-盤點調整" />
+                  </el-select>
+                  <el-button type="primary" @click="fetchDailyLogs">🔍 查詢明細</el-button>
+                  <el-button type="success" @click="exportDailyCsv">📥 匯出報表</el-button>
+                </div>
+              </div>
+
+              <div class="daily-kpi-grid">
+                <div class="daily-kpi-card">
+                  <span class="kpi-label">📥 區間進貨總筆數 / 總件數</span>
+                  <span class="kpi-val text-green">{{ dailyStats.inCount }} 筆 ／ {{ dailyStats.inQty }} 件</span>
+                </div>
+                <div class="daily-kpi-card">
+                  <span class="kpi-label">📤 已發放領用總筆數 / 總件數</span>
+                  <span class="kpi-val text-blue">{{ dailyStats.outCount }} 筆 ／ {{ dailyStats.outQty }} 件</span>
+                </div>
+                <div class="daily-kpi-card">
+                  <span class="kpi-label">⏳ 尚待發放申請筆數 / 件數</span>
+                  <span class="kpi-val text-yellow">{{ dailyStats.pendingCount }} 筆 ／ {{ dailyStats.pendingQty }} 件</span>
+                </div>
+                <div class="daily-kpi-card">
+                  <span class="kpi-label">🔄 設備借用 / 報廢件數</span>
+                  <span class="kpi-val text-purple">借用 {{ dailyStats.borrowQty }} 件 ／ 報廢 {{ dailyStats.scrapQty }} 件</span>
+                </div>
+              </div>
+
+              <el-table :data="dailyLogs" border stripe size="default" height="calc(100vh - 415px)">
+                <el-table-column prop="apply_date" label="日期" width="110" />
+                <el-table-column prop="status" label="發放狀態" width="105" align="center">
+                  <template #default="{ row }">
+                    <el-tag v-if="row.status === 'COMPLETED'" type="success" effect="dark" size="small">已完成</el-tag>
+                    <el-tag v-else-if="row.status === 'PENDING'" type="warning" effect="dark" size="small">待發放</el-tag>
+                    <el-tag v-else type="info" effect="dark" size="small">已駁回</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="tx_type" label="項目" width="105" align="center">
+                  <template #default="{ row }">
+                    <el-tag :type="row.tx_type === '1-進貨' ? 'success' : (row.tx_type === '2-領用' ? 'primary' : 'warning')" size="small">
+                      {{ row.tx_type }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="dept_group" label="組別" width="125" />
+                <el-table-column prop="item_code" label="編號" width="85" align="center" />
+                <el-table-column prop="item_name" label="品名" min-width="220" />
+                <el-table-column label="數量" width="105" align="right">
+                  <template #default="{ row }">
+                    <strong>{{ row.qty }} {{ row.unit }}</strong>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="applicant" label="領用/經辦人" width="145" />
+                <el-table-column prop="issuer" label="發放人(總務)" width="135" />
+                <el-table-column prop="issued_at" label="確認時間" width="160" />
+                <el-table-column prop="remark" label="備註" min-width="140" />
+              </el-table>
+            </div>
+
+            <!-- 子模式 A：流水明細 -->
+            <div v-else-if="reportSubMode === 'logs'">
+              <div class="toolbar-row">
+                <div class="toolbar-group">
+                  <el-select v-model="logFilter.dept_group" clearable placeholder="篩選組別" style="width: 150px;">
+                    <el-option v-for="g in meta.deptGroups" :key="g" :label="g" :value="g" />
+                  </el-select>
+                  <el-select v-model="logFilter.tx_type" clearable placeholder="異動類型" style="width: 135px;">
+                    <el-option label="1-進貨" value="1-進貨" />
+                    <el-option label="2-領用" value="2-領用" />
+                    <el-option label="3-借用" value="3-借用" />
+                    <el-option label="4-報廢" value="4-報廢" />
+                    <el-option label="5-盤點調整" value="5-盤點調整" />
+                  </el-select>
+                  <el-select v-model="logFilter.status" clearable placeholder="單據狀態" style="width: 130px;">
+                    <el-option label="已發放/完成" value="COMPLETED" />
+                    <el-option label="待發放" value="PENDING" />
+                    <el-option label="已駁回" value="REJECTED" />
+                  </el-select>
+                  <el-input v-model="logFilter.keyword" clearable placeholder="搜尋品名/領用人..." style="width: 220px;" />
+                  <el-button type="primary" @click="fetchLogs">🔍 查詢</el-button>
+                </div>
+              </div>
+
+              <el-table :data="logList" border stripe size="default" height="calc(100vh - 335px)">
+                <el-table-column prop="apply_date" label="日期" width="115" />
+                <el-table-column prop="status" label="狀態" width="100" align="center">
+                  <template #default="{ row }">
+                    <el-tag v-if="row.status === 'COMPLETED'" type="success" effect="dark" size="small">已完成</el-tag>
+                    <el-tag v-else-if="row.status === 'PENDING'" type="warning" effect="dark" size="small">待發放</el-tag>
+                    <el-tag v-else type="info" effect="dark" size="small">已駁回</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="tx_type" label="項目" width="105" align="center" />
+                <el-table-column prop="dept_group" label="組別" width="125" />
+                <el-table-column prop="item_name" label="品名" min-width="220" />
+                <el-table-column label="數量" width="100" align="right">
+                  <template #default="{ row }">{{ row.qty }} {{ row.unit }}</template>
+                </el-table-column>
+                <el-table-column prop="applicant" label="領用/經辦人" width="145" />
+                <el-table-column prop="issuer" label="發放人" width="135" />
+                <el-table-column prop="issued_at" label="發放/異動時間" width="165" />
+                <el-table-column prop="remark" label="備註" min-width="150" />
+              </el-table>
+            </div>
+
+            <!-- 子模式 B：年度月度總明細 -->
+            <div v-else>
+              <div class="toolbar-row">
+                <div class="toolbar-group">
+                  <span class="field-label">統計年份：</span>
+                  <el-date-picker v-model="summaryYear" type="year" value-format="YYYY" style="width: 130px;" />
+                  <el-button type="primary" @click="fetchMonthlySummary">產生報表</el-button>
+                  <el-button type="success" @click="exportMonthlyCsv">📥 匯出 CSV / Excel 報表</el-button>
+                </div>
+              </div>
+
+              <el-table :data="monthlyPivotRows" border stripe size="default" height="calc(100vh - 335px)">
+                <el-table-column prop="dept_group" label="組別" width="130" fixed />
+                <el-table-column prop="item_name" label="品項" min-width="210" fixed />
+                <el-table-column v-for="m in 12" :key="m" :label="`${m}月`" align="center">
+                  <el-table-column label="進貨" width="68" align="right">
+                    <template #default="{ row }">{{ row[`m${m}_in`] || '' }}</template>
+                  </el-table-column>
+                  <el-table-column label="領用" width="68" align="right">
+                    <template #default="{ row }">{{ row[`m${m}_out`] || '' }}</template>
+                  </el-table-column>
+                </el-table-column>
+              </el-table>
+            </div>
+          </el-tab-pane>
+
+          <!-- ==================== 分頁 5：👥 領用人管理（免系統帳號也可由此建立名單登入申請） ==================== -->
+          <el-tab-pane v-if="!isGuestSelfService" label="👥 領用人管理" name="employees">
+            <div class="dark-notice-bar">
+              <span class="notice-icon">💡</span>
+              <span>建立於此名單中的人員，<strong>無需在系統控制選單建立系統帳號</strong>，即可直接透過首頁「現場文具領用快速入口」或手機輸入<strong>員編</strong>登入申請文具。</span>
+            </div>
+
+            <div class="toolbar-row">
+              <div class="toolbar-group">
+                <el-select v-model="empGroupFilter" clearable placeholder="篩選組別" style="width: 160px;">
                   <el-option v-for="g in meta.deptGroups" :key="g" :label="g" :value="g" />
                 </el-select>
-                <el-select v-model="logFilter.tx_type" clearable placeholder="異動類型" style="width: 130px;">
-                  <el-option label="1-進貨" value="1-進貨" />
-                  <el-option label="2-領用" value="2-領用" />
-                  <el-option label="3-借用" value="3-借用" />
-                  <el-option label="4-報廢" value="4-報廢" />
+                <el-select v-model="empShiftFilter" clearable placeholder="篩選班別" style="width: 160px;">
+                  <el-option v-for="s in meta.shifts" :key="s" :label="s" :value="s" />
                 </el-select>
-                <el-select v-model="logFilter.status" clearable placeholder="單據狀態" style="width: 130px;">
-                  <el-option label="已發放/完成" value="COMPLETED" />
-                  <el-option label="待發放" value="PENDING" />
-                  <el-option label="已駁回" value="REJECTED" />
-                </el-select>
-                <el-input v-model="logFilter.keyword" clearable placeholder="搜尋品名/領用人..." style="width: 220px;" />
-                <el-button type="primary" @click="fetchLogs">🔍 查詢</el-button>
+                <el-input v-model="empKeyword" clearable placeholder="搜尋員編或姓名..." style="width: 220px;" />
+                <el-tag type="info" effect="plain">共 {{ filteredEmployeesList.length }} 人</el-tag>
+              </div>
+
+              <div class="toolbar-group" v-if="canManageGA">
+                <el-button type="primary" @click="openEmpDialog(null)">➕ 新增領用人</el-button>
+                <el-button type="warning" @click="openOrgImportDialog">📥 Excel 批次匯入名單</el-button>
               </div>
             </div>
 
-            <el-table :data="logList" border stripe size="default" height="calc(100vh - 335px)">
-              <el-table-column prop="apply_date" label="日期" width="115" />
-              <el-table-column prop="status" label="狀態" width="100" align="center">
+            <el-table :data="filteredEmployeesList" border stripe size="default" height="calc(100vh - 335px)">
+              <el-table-column prop="emp_id" label="員工編號" width="130" sortable align="center" />
+              <el-table-column prop="emp_name" label="姓名" width="150" sortable />
+              <el-table-column prop="dept_group" label="所屬領用組別" width="180" sortable>
                 <template #default="{ row }">
-                  <el-tag v-if="row.status === 'COMPLETED'" type="success" effect="dark" size="small">已完成</el-tag>
-                  <el-tag v-else-if="row.status === 'PENDING'" type="warning" effect="dark" size="small">待發放</el-tag>
-                  <el-tag v-else type="info" effect="dark" size="small">已駁回</el-tag>
+                  <el-tag v-if="row.dept_group" type="primary" effect="plain">{{ row.dept_group }}</el-tag>
+                  <span v-else class="text-muted">未設定</span>
                 </template>
               </el-table-column>
-              <el-table-column prop="tx_type" label="項目" width="95" align="center" />
-              <el-table-column prop="dept_group" label="組別" width="125" />
-              <el-table-column prop="item_name" label="品名" min-width="220" />
-              <el-table-column label="數量" width="100" align="right">
-                <template #default="{ row }">{{ row.qty }} {{ row.unit }}</template>
+              <el-table-column prop="shift" label="班別" width="180" sortable>
+                <template #default="{ row }">
+                  <el-tag v-if="row.shift" type="success" effect="plain">{{ row.shift }}</el-tag>
+                  <span v-else class="text-muted">未設定</span>
+                </template>
               </el-table-column>
-              <el-table-column prop="applicant" label="領用/經辦人" width="145" />
-              <el-table-column prop="issuer" label="發放人" width="135" />
-              <el-table-column prop="issued_at" label="發放/異動時間" width="165" />
-              <el-table-column prop="remark" label="備註" min-width="150" />
-            </el-table>
-          </div>
-
-          <!-- 子模式 B：年度月度總明細 -->
-          <div v-else>
-            <div class="toolbar-row">
-              <div class="toolbar-group">
-                <span class="field-label">統計年份：</span>
-                <el-date-picker v-model="summaryYear" type="year" value-format="YYYY" style="width: 130px;" />
-                <el-button type="primary" @click="fetchMonthlySummary">產生報表</el-button>
-                <el-button type="success" @click="exportMonthlyCsv">📥 匯出 CSV / Excel 報表</el-button>
-              </div>
-            </div>
-
-            <el-table :data="monthlyPivotRows" border stripe size="default" height="calc(100vh - 335px)">
-              <el-table-column prop="dept_group" label="組別" width="130" fixed />
-              <el-table-column prop="item_name" label="品項" min-width="210" fixed />
-              <el-table-column v-for="m in 12" :key="m" :label="`${m}月`" align="center">
-                <el-table-column label="進貨" width="68" align="right">
-                  <template #default="{ row }">{{ row[`m${m}_in`] || '' }}</template>
-                </el-table-column>
-                <el-table-column label="領用" width="68" align="right">
-                  <template #default="{ row }">{{ row[`m${m}_out`] || '' }}</template>
-                </el-table-column>
+              <el-table-column prop="full_label" label="申請選單顯示名稱" min-width="200" />
+              <el-table-column v-if="canManageGA" label="管理操作" width="170" align="center" fixed="right">
+                <template #default="{ row }">
+                  <el-button type="primary" link @click="openEmpDialog(row)">編輯</el-button>
+                  <el-button type="danger" link @click="deleteEmployee(row)">刪除</el-button>
+                </template>
               </el-table-column>
             </el-table>
-          </div>
-        </el-tab-pane>
-      </el-tabs>
-    </div>
+          </el-tab-pane>
+        </el-tabs>
+      </div>
+    </template>
 
     <!-- 彈窗 1：進貨 / 報廢登記 -->
     <el-dialog v-model="stockMoveDialog.visible" :title="stockMoveDialog.title" width="480px">
@@ -620,7 +936,6 @@
         </el-button>
       </div>
 
-      <!-- Excel 檔案上傳區塊 -->
       <div style="background: #0f172a; border: 1px dashed #38bdf8; border-radius: 8px; padding: 14px; margin-bottom: 14px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
         <div>
           <div style="font-weight: bold; color: #38bdf8; margin-bottom: 4px;">📂 方式一：直接上傳 Excel 檔案（支援 .xlsx / .xls / .csv）</div>
@@ -640,43 +955,25 @@
         </div>
       </div>
 
-      <div style="font-size: 12px; color: #94a3b8; margin-bottom: 8px;">
-        📝 方式二：也可在下方直接檢視或微調解析後的清單內容（預覽確認筆數）：
-      </div>
-
       <el-row :gutter="16">
-        <!-- 1. 領用組別 -->
         <el-col :xs="24" :sm="12">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+          <div style="margin-bottom: 6px;">
             <el-checkbox v-model="orgImportDialog.clearGroups" style="color: #38bdf8; font-weight: bold;">
               覆蓋【領用組別】({{ parsedPreviewCounts.groups }} 筆)
             </el-checkbox>
           </div>
-          <el-input
-            v-model="orgImportDialog.groupsText"
-            type="textarea"
-            :rows="6"
-            placeholder="上傳 Excel 後自動帶入，或手動每行輸入一個組別"
-          />
+          <el-input v-model="orgImportDialog.groupsText" type="textarea" :rows="6" />
         </el-col>
-
-        <!-- 2. 班別 -->
         <el-col :xs="24" :sm="12">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+          <div style="margin-bottom: 6px;">
             <el-checkbox v-model="orgImportDialog.clearShifts" style="color: #38bdf8; font-weight: bold;">
               覆蓋【班別】({{ parsedPreviewCounts.shifts }} 筆)
             </el-checkbox>
           </div>
-          <el-input
-            v-model="orgImportDialog.shiftsText"
-            type="textarea"
-            :rows="6"
-            placeholder="上傳 Excel 後自動帶入，或手動每行輸入一個班別"
-          />
+          <el-input v-model="orgImportDialog.shiftsText" type="textarea" :rows="6" />
         </el-col>
       </el-row>
 
-      <!-- 3. 領用人 -->
       <div style="margin-top: 14px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
           <el-checkbox v-model="orgImportDialog.clearEmployees" style="color: #4ade80; font-weight: bold;">
@@ -684,12 +981,7 @@
           </el-checkbox>
           <span class="text-muted">欄位順序：員編 ｜ 姓名 ｜ 組別 ｜ 班別</span>
         </div>
-        <el-input
-          v-model="orgImportDialog.employeesText"
-          type="textarea"
-          :rows="7"
-          placeholder="上傳 Excel 後會自動顯示解析出的領用人資料（格式：員編 [Tab] 姓名 [Tab] 組別 [Tab] 班別）"
-        />
+        <el-input v-model="orgImportDialog.employeesText" type="textarea" :rows="7" />
       </div>
 
       <template #footer>
@@ -699,25 +991,94 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- 彈窗 5：單筆新增/編輯領用人 -->
+    <el-dialog v-model="empDialog.visible" :title="empDialog.isEdit ? '編輯領用人資料' : '新增領用人'" width="440px">
+      <el-form :model="empDialog" label-width="95px">
+        <el-form-item label="員工編號" required>
+          <el-input v-model="empDialog.emp_id" :disabled="empDialog.isEdit" placeholder="例如：801854" />
+        </el-form-item>
+        <el-form-item label="姓名" required>
+          <el-input v-model="empDialog.emp_name" placeholder="例如：黃勝鴻" />
+        </el-form-item>
+        <el-form-item label="所屬組別" required>
+          <el-select v-model="empDialog.dept_group" filterable allow-create placeholder="選擇或輸入組別" style="width: 100%;">
+            <el-option v-for="g in meta.deptGroups" :key="g" :label="g" :value="g" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="班別" required>
+          <el-select v-model="empDialog.shift" filterable allow-create placeholder="選擇或輸入班別" style="width: 100%;">
+            <el-option v-for="s in meta.shifts" :key="s" :label="s" :value="s" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="empDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="submitting" @click="submitEmpUpsert">儲存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import axios from 'axios';
 import { ElMessage, ElMessageBox } from 'element-plus';
 
 const props = defineProps({
   isAdmin: Boolean,
   isSysAdmin: Boolean,
+  isGuestMode: Boolean,
   currentUser: { type: String, default: '' },
   currentUsername: { type: String, default: '' }
 });
+
+// 手機裝置寬度偵測
+const windowWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1280);
+const isMobile = computed(() => windowWidth.value < 768);
+const handleResize = () => { windowWidth.value = window.innerWidth; };
+
+// 免系統帳號模式（訪客直達 /general-affairs 時，只需輸入員編驗證即可申請文具）
+const isGuestSelfService = computed(() => props.isGuestMode || props.currentUsername === 'guest');
+const guestEmpIdInput = ref('');
+const verifiedGuestEmp = ref(null);
+const verifyingGuest = ref(false);
+
+const verifyGuestEmpId = async () => {
+  const empId = guestEmpIdInput.value.trim();
+  if (!empId) return ElMessage.warning('請輸入員工編號！');
+  verifyingGuest.value = true;
+  try {
+    const res = await axios.post('/api/ga/verify-applicant', { emp_id: empId });
+    if (res.data?.success && res.data.employee) {
+      verifiedGuestEmp.value = res.data.employee;
+      localStorage.setItem('ga_guest_emp_id', empId);
+      applyForm.value.dept_group = res.data.employee.dept_group || '';
+      applyForm.value.shift = res.data.employee.shift || '';
+      applyForm.value.applicant = res.data.employee.full_label || '';
+      ElMessage.success(`歡迎，${res.data.employee.full_label}！`);
+    }
+  } catch (err) {
+    ElMessage.error(err.response?.data?.message || '員編驗證失敗');
+  } finally {
+    verifyingGuest.value = false;
+  }
+};
+
+const switchGuestEmp = () => {
+  verifiedGuestEmp.value = null;
+  guestEmpIdInput.value = '';
+  localStorage.removeItem('ga_guest_emp_id');
+  applyForm.value.dept_group = '';
+  applyForm.value.shift = '';
+  applyForm.value.applicant = '';
+};
 
 const loading = ref(false);
 const submitting = ref(false);
 const activeTab = ref('apply');
 const reportSubMode = ref('daily');
+const stockSubMode = ref('overview');
 
 const meta = ref({
   items: [],
@@ -736,11 +1097,13 @@ const currentUserStaffGroup = ref('');
 const issuerName = ref('');
 
 const canManageGA = computed(() => {
+  if (isGuestSelfService.value) return false;
   if (props.isSysAdmin) return true;
   return currentUserStaffGroup.value === '行政-總務';
 });
 
 const loadCurrentUserGroupAndIssuer = async () => {
+  if (isGuestSelfService.value) return;
   try {
     const res = await axios.get('/api/get-users');
     if (res.data?.success && Array.isArray(res.data.users)) {
@@ -764,6 +1127,12 @@ const loadCurrentUserGroupAndIssuer = async () => {
 
 // 申請表單
 const todayStr = new Date().toISOString().slice(0, 10);
+const oneMonthAgoStr = (() => {
+  const d = new Date();
+  d.setMonth(d.getMonth() - 1);
+  return d.toISOString().slice(0, 10);
+})();
+
 const applyForm = ref({
   apply_date: todayStr,
   dept_group: '',
@@ -775,7 +1144,7 @@ const applyForm = ref({
   ]
 });
 
-// 依「組別 × 班別」精準篩選領用人員名單（支援班別前綴彈性比對）
+// 依「組別 × 班別」精準篩選領用人員名單
 const filteredEmployeesByGroupAndShift = computed(() => {
   const grp = (applyForm.value.dept_group || '').trim();
   const sh = (applyForm.value.shift || '').trim();
@@ -798,7 +1167,6 @@ const applicantPlaceholder = computed(() => {
     : '此組別與班別尚無建檔人員';
 });
 
-// 切換組別或班別時，若已選領用人不屬於新組合則自動清空
 const onGroupOrShiftChange = () => {
   if (!applyForm.value.applicant) return;
   const stillValid = filteredEmployeesByGroupAndShift.value.some(
@@ -809,9 +1177,14 @@ const onGroupOrShiftChange = () => {
   }
 };
 
-// 若目前登入帳號有建檔在領用人清單內，自動帶入組別、班別與領用人
 const autoBindApplicantFromLoginUser = () => {
   if (applyForm.value.applicant) return;
+  if (verifiedGuestEmp.value) {
+    if (verifiedGuestEmp.value.dept_group) applyForm.value.dept_group = verifiedGuestEmp.value.dept_group;
+    if (verifiedGuestEmp.value.shift) applyForm.value.shift = verifiedGuestEmp.value.shift;
+    applyForm.value.applicant = verifiedGuestEmp.value.full_label;
+    return;
+  }
   const uId = String(props.currentUsername || '').trim();
   const uName = String(props.currentUser || '').trim();
   if (!uId && !uName) return;
@@ -826,13 +1199,102 @@ const autoBindApplicantFromLoginUser = () => {
   }
 };
 
-// 庫存篩選
+// 庫存與盤點篩選
 const stockCategoryFilter = ref('');
 const stockKeyword = ref('');
 const onlyLowStock = ref(false);
+const onlyStocktakeDiff = ref(false);
+const stocktakeMap = ref({});
 
-// 每日進貨及領用管理篩選
-const dailyDateRange = ref([todayStr, todayStr]);
+const initStocktakeMap = (items) => {
+  const next = { ...stocktakeMap.value };
+  for (const it of items) {
+    if (!next[it.item_code]) {
+      next[it.item_code] = { actual_stock: Number(it.current_stock || 0), remark: '' };
+    }
+  }
+  stocktakeMap.value = next;
+};
+
+const resetStocktakeInputs = () => {
+  const next = {};
+  for (const it of meta.value.items) {
+    next[it.item_code] = { actual_stock: Number(it.current_stock || 0), remark: '' };
+  }
+  stocktakeMap.value = next;
+  ElMessage.info('已將所有實盤數量重設為目前帳面庫存數');
+};
+
+const getStocktakeDiff = (item) => {
+  const entry = stocktakeMap.value[item.item_code];
+  if (!entry) return 0;
+  return Number(entry.actual_stock || 0) - Number(item.current_stock || 0);
+};
+
+const stocktakeDiffCount = computed(() => {
+  return meta.value.items.filter(it => getStocktakeDiff(it) !== 0).length;
+});
+
+const filteredStocktakeItems = computed(() => {
+  return meta.value.items.filter(item => {
+    if (stockCategoryFilter.value) {
+      const prefix = stockCategoryFilter.value.charAt(0).toUpperCase();
+      const matchCat = item.category === stockCategoryFilter.value || String(item.item_code || '').toUpperCase().startsWith(prefix);
+      if (!matchCat) return false;
+    }
+    if (onlyStocktakeDiff.value && getStocktakeDiff(item) === 0) return false;
+    if (stockKeyword.value) {
+      const kw = stockKeyword.value.toLowerCase();
+      if (!item.item_name.toLowerCase().includes(kw) && !item.item_code.toLowerCase().includes(kw)) return false;
+    }
+    return true;
+  });
+});
+
+const submitStocktake = async () => {
+  const entries = meta.value.items
+    .filter(it => getStocktakeDiff(it) !== 0)
+    .map(it => ({
+      item_code: it.item_code,
+      actual_stock: stocktakeMap.value[it.item_code]?.actual_stock,
+      remark: stocktakeMap.value[it.item_code]?.remark || ''
+    }));
+
+  if (entries.length === 0) {
+    return ElMessage.info('目前沒有任何盤點差異數量需要更新！');
+  }
+
+  try {
+    await ElMessageBox.confirm(
+      `共 ${entries.length} 項品項實盤與帳面有差異，確認要依實盤數量更新庫存並寫入盤點流水嗎？`,
+      '確認盤點過帳',
+      { type: 'warning' }
+    );
+  } catch (e) {
+    return;
+  }
+
+  submitting.value = true;
+  try {
+    const res = await axios.post('/api/ga/stocktake', {
+      apply_date: todayStr,
+      operator: issuerName.value || '行政-總務',
+      entries
+    });
+    if (res.data?.success) {
+      ElMessage.success(res.data.message);
+      stocktakeMap.value = {};
+      await refreshAll();
+    }
+  } catch (err) {
+    ElMessage.error(err.response?.data?.message || '盤點更新失敗');
+  } finally {
+    submitting.value = false;
+  }
+};
+
+// 每日進貨及領用管理篩選（預設往前抓一個月）
+const dailyDateRange = ref([oneMonthAgoStr, todayStr]);
 const dailyDeptFilter = ref('');
 const dailyTypeFilter = ref('');
 const dailyLogs = ref([]);
@@ -870,6 +1332,62 @@ const logFilter = ref({ dept_group: '', tx_type: '', status: '', keyword: '' });
 const summaryYear = ref(String(new Date().getFullYear()));
 const monthlyRawRows = ref([]);
 
+// 領用人管理篩選與彈窗
+const empGroupFilter = ref('');
+const empShiftFilter = ref('');
+const empKeyword = ref('');
+const empDialog = ref({ visible: false, isEdit: false, emp_id: '', emp_name: '', dept_group: '', shift: '' });
+
+const filteredEmployeesList = computed(() => {
+  return (meta.value.employees || []).filter(emp => {
+    if (empGroupFilter.value && emp.dept_group !== empGroupFilter.value) return false;
+    if (empShiftFilter.value && emp.shift !== empShiftFilter.value) return false;
+    if (empKeyword.value) {
+      const kw = empKeyword.value.toLowerCase();
+      if (!String(emp.emp_id).toLowerCase().includes(kw) && !String(emp.emp_name).toLowerCase().includes(kw)) return false;
+    }
+    return true;
+  });
+});
+
+const openEmpDialog = (row) => {
+  if (row) {
+    empDialog.value = { visible: true, isEdit: true, ...row };
+  } else {
+    empDialog.value = { visible: true, isEdit: false, emp_id: '', emp_name: '', dept_group: '', shift: '' };
+  }
+};
+
+const submitEmpUpsert = async () => {
+  if (!empDialog.value.emp_id || !empDialog.value.emp_name) {
+    return ElMessage.warning('請輸入員編與姓名！');
+  }
+  submitting.value = true;
+  try {
+    const res = await axios.post('/api/ga/employees/upsert', empDialog.value);
+    if (res.data?.success) {
+      ElMessage.success(res.data.message);
+      empDialog.value.visible = false;
+      await refreshAll();
+    }
+  } catch (err) {
+    ElMessage.error(err.response?.data?.message || '儲存失敗');
+  } finally {
+    submitting.value = false;
+  }
+};
+
+const deleteEmployee = async (row) => {
+  try {
+    await ElMessageBox.confirm(`確定要刪除領用人【${row.full_label}】嗎？`, '刪除確認', { type: 'warning' });
+    const res = await axios.delete(`/api/ga/employees/${encodeURIComponent(row.emp_id)}`);
+    if (res.data?.success) {
+      ElMessage.success(res.data.message);
+      await refreshAll();
+    }
+  } catch (e) {}
+};
+
 // 彈窗狀態
 const stockMoveDialog = ref({ visible: false, title: '', tx_type: '1-進貨', apply_date: todayStr, item_code: '', qty: 1, operator: '', remark: '' });
 const upsertDialog = ref({ visible: false, isEdit: false, item_code: '', category: 'A-文具', item_name: '', unit: '支', current_stock: 0, safety_stock: 5 });
@@ -899,7 +1417,7 @@ const parsedPreviewCounts = computed(() => {
   return { groups: groups.length, shifts: shifts.length, employees: empCnt };
 });
 
-const validApplyCount = computed(() => applyForm.value.items.filter(i => i.item_code && i.qty > 0).length);
+const validApplyCount = computed(() => applyForm.value.items.filter(i => i.item_code && i.qty > 0 && getAvailableStock(i.item_code) > 0).length);
 const lowStockCount = computed(() => meta.value.items.filter(i => i.current_stock <= i.safety_stock).length);
 
 const filteredItems = (cat) => {
@@ -928,7 +1446,13 @@ const filteredStockItems = computed(() => {
 
 const getItemStock = (code) => {
   const found = meta.value.items.find(i => i.item_code === code);
-  return found ? found.current_stock : 0;
+  return found ? Number(found.current_stock || 0) : 0;
+};
+
+const getAvailableStock = (code) => {
+  const found = meta.value.items.find(i => i.item_code === code);
+  if (!found) return 0;
+  return Math.max(0, Number(found.current_stock || 0) - Number(found.pending_qty || 0));
 };
 
 const addApplyRow = () => {
@@ -946,21 +1470,133 @@ const onCategoryFilterChange = (row) => {
 const onSelectApplyItem = (row, code) => {
   const found = meta.value.items.find(i => i.item_code === code);
   if (found) {
+    const avail = getAvailableStock(code);
+    if (avail <= 0) {
+      ElMessage.warning(`【${found.item_name}】目前無可用庫存，無法申請！`);
+      row.item_code = '';
+      return;
+    }
     row.item_name = found.item_name;
     row.category = found.category;
     row.unit = found.unit;
+    if (row.qty > avail) row.qty = avail;
   }
+};
+
+// 🖨️ 列印申請物品明細 (A5 紙張規格)
+const executeA5PrintWindow = ({ applyDate, deptGroup, shift, applicant, remark, items }) => {
+  const rowsHtml = items.map((it, idx) => `
+    <tr>
+      <td style="text-align:center;">${idx + 1}</td>
+      <td style="text-align:center;">${it.tx_type || '2-領用'}</td>
+      <td>${it.item_name}</td>
+      <td style="text-align:right; font-weight:bold;">${it.qty}</td>
+      <td style="text-align:center;">${it.unit}</td>
+      <td></td>
+    </tr>
+  `).join('');
+
+  const printWin = window.open('', '_blank', 'width=820,height=620');
+  if (!printWin) return ElMessage.warning('瀏覽器封鎖了彈出視窗，請允許彈出視窗以進行 A5 列印！');
+
+  printWin.document.write(`
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="utf-8" />
+      <title>文具耗材領用/借用申請明細單 (A5)</title>
+      <style>
+        @page { size: A5 landscape; margin: 8mm; }
+        body { font-family: "Microsoft JhengHei", sans-serif; color: #000; margin: 0; padding: 6px; font-size: 12px; }
+        h2 { text-align: center; margin: 0 0 8px 0; font-size: 16px; letter-spacing: 2px; border-bottom: 2px solid #000; padding-bottom: 4px; }
+        .meta-table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+        .meta-table td { padding: 3px 6px; font-size: 12px; }
+        .items-table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+        .items-table th, .items-table td { border: 1px solid #000; padding: 5px 6px; font-size: 12px; }
+        .items-table th { background-color: #f0f0f0; }
+        .sign-box { display: flex; justify-content: space-between; margin-top: 14px; font-size: 12px; }
+        .sign-item { width: 30%; border-bottom: 1px solid #000; padding-bottom: 18px; }
+      </style>
+    </head>
+    <body>
+      <h2>總務文具與耗材設備領用／借用申請明細單</h2>
+      <table class="meta-table">
+        <tr>
+          <td><strong>申請日期：</strong>${applyDate || '-'}</td>
+          <td><strong>領用組別：</strong>${deptGroup || '-'}</td>
+          <td><strong>班別：</strong>${shift || '-'}</td>
+        </tr>
+        <tr>
+          <td><strong>領用人：</strong>${applicant || '-'}</td>
+          <td colspan="2"><strong>整單備註：</strong>${remark || '無'}</td>
+        </tr>
+      </table>
+      <table class="items-table">
+        <thead>
+          <tr>
+            <th style="width: 36px;">項次</th>
+            <th style="width: 68px;">申請類型</th>
+            <th>品項編號與名稱</th>
+            <th style="width: 55px;">數量</th>
+            <th style="width: 45px;">單位</th>
+            <th style="width: 90px;">實發確認</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+        </tbody>
+      </table>
+      <div class="sign-box">
+        <div class="sign-item">申請人簽名：</div>
+        <div class="sign-item">單位主管核簽：</div>
+        <div class="sign-item">總務發放簽收：</div>
+      </div>
+      <script>
+        window.onload = function() { window.print(); };
+      <\/script>
+    </body>
+    </html>
+  `);
+  printWin.document.close();
+};
+
+const printApplySlipA5 = () => {
+  const validItems = applyForm.value.items.filter(i => i.item_code && i.qty > 0);
+  if (validItems.length === 0) {
+    return ElMessage.warning('請至少選擇一項申請物品後再列印 A5 明細單！');
+  }
+  executeA5PrintWindow({
+    applyDate: applyForm.value.apply_date,
+    deptGroup: applyForm.value.dept_group,
+    shift: applyForm.value.shift,
+    applicant: applyForm.value.applicant,
+    remark: applyForm.value.remark,
+    items: validItems
+  });
+};
+
+const printSingleRecordA5 = (row) => {
+  executeA5PrintWindow({
+    applyDate: row.apply_date,
+    deptGroup: row.dept_group,
+    shift: row.shift,
+    applicant: row.applicant,
+    remark: row.remark,
+    items: [row]
+  });
 };
 
 const fetchMeta = async () => {
   const res = await axios.get('/api/ga/meta');
   if (res.data.success) {
     meta.value = res.data;
+    initStocktakeMap(res.data.items || []);
     autoBindApplicantFromLoginUser();
   }
 };
 
 const fetchPendingAndBorrowed = async () => {
+  if (isGuestSelfService.value) return;
   const [pRes, bRes] = await Promise.all([
     axios.get('/api/ga/transactions', { params: { status: 'PENDING' } }),
     axios.get('/api/ga/transactions', { params: { borrow_status: 'BORROWED' } })
@@ -970,6 +1606,7 @@ const fetchPendingAndBorrowed = async () => {
 };
 
 const fetchDailyLogs = async () => {
+  if (isGuestSelfService.value) return;
   const [start_date, end_date] = Array.isArray(dailyDateRange.value) ? dailyDateRange.value : ['', ''];
   const res = await axios.get('/api/ga/transactions', {
     params: {
@@ -983,11 +1620,13 @@ const fetchDailyLogs = async () => {
 };
 
 const fetchLogs = async () => {
+  if (isGuestSelfService.value) return;
   const res = await axios.get('/api/ga/transactions', { params: logFilter.value });
   if (res.data.success) logList.value = res.data.rows;
 };
 
 const fetchMonthlySummary = async () => {
+  if (isGuestSelfService.value) return;
   const res = await axios.get('/api/ga/monthly-summary', { params: { year: summaryYear.value } });
   if (res.data.success) monthlyRawRows.value = res.data.rows;
 };
@@ -1035,7 +1674,6 @@ const openOrgImportDialog = () => {
   };
 };
 
-// 下載標準 Excel 範本檔
 const downloadOrgExcelTemplate = async () => {
   const XLSX = (await import('xlsx')).default || await import('xlsx');
   const wb = XLSX.utils.book_new();
@@ -1065,7 +1703,6 @@ const downloadOrgExcelTemplate = async () => {
   XLSX.writeFile(wb, '總務領用組別班別人員匯入範本.xlsx');
 };
 
-// 讀取使用者上傳的 Excel 檔案
 const handleOrgExcelFileChange = async (event) => {
   const file = event.target.files ? event.target.files[0] : null;
   if (!file) return;
@@ -1101,7 +1738,7 @@ const handleOrgExcelFileChange = async (event) => {
     if (shiftSet.size > 0) orgImportDialog.value.shiftsText = Array.from(shiftSet).join('\n');
     if (empLines.length > 0) orgImportDialog.value.employeesText = empLines.join('\n');
 
-    ElMessage.success(`✅ 成功讀取 Excel！共解析組別 ${groupSet.size} 筆、班別 ${shiftSet.size} 筆、領用人 ${empLines.length} 筆，請確認無誤後按下方紅色按鈕寫入。`);
+    ElMessage.success(`✅ 成功讀取 Excel！共解析組別 ${groupSet.size} 筆、班別 ${shiftSet.size} 筆、領用人 ${empLines.length} 筆。`);
   } catch (err) {
     ElMessage.error('讀取 Excel 檔案失敗：' + err.message);
   } finally {
@@ -1110,20 +1747,9 @@ const handleOrgExcelFileChange = async (event) => {
 };
 
 const submitOrgResetImport = async () => {
-  const groups = orgImportDialog.value.groupsText
-    .split(/\r?\n/)
-    .map(s => s.trim())
-    .filter(Boolean);
-
-  const shifts = orgImportDialog.value.shiftsText
-    .split(/\r?\n/)
-    .map(s => s.trim())
-    .filter(Boolean);
-
-  const empLines = orgImportDialog.value.employeesText
-    .split(/\r?\n/)
-    .map(s => s.trim())
-    .filter(Boolean);
+  const groups = orgImportDialog.value.groupsText.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const shifts = orgImportDialog.value.shiftsText.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const empLines = orgImportDialog.value.employeesText.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
 
   const employees = [];
   for (const line of empLines) {
@@ -1187,7 +1813,7 @@ const submitOrgResetImport = async () => {
 const submitApply = async () => {
   const validItems = applyForm.value.items.filter(i => i.item_code && i.qty > 0);
   if (!applyForm.value.dept_group || !applyForm.value.shift || !applyForm.value.applicant || validItems.length === 0) {
-    return ElMessage.warning('請完整選擇領用組別、班別、領用人並至少選擇一項物品');
+    return ElMessage.warning('請完整選擇領用組別、班別、領用人並至少選擇一項有庫存的物品');
   }
   const inList = filteredEmployeesByGroupAndShift.value.some(
     emp => emp.full_label === applyForm.value.applicant
@@ -1195,6 +1821,13 @@ const submitApply = async () => {
   if (!inList) {
     return ElMessage.warning('領用人必須從清單中選取！');
   }
+  for (const row of validItems) {
+    const avail = getAvailableStock(row.item_code);
+    if (avail <= 0 || row.qty > avail) {
+      return ElMessage.warning(`【${row.item_name}】可用庫存僅剩 ${avail} ${row.unit}，無法申請 ${row.qty} ${row.unit}！`);
+    }
+  }
+
   submitting.value = true;
   try {
     const res = await axios.post('/api/ga/apply', {
@@ -1392,8 +2025,20 @@ const exportMonthlyCsv = () => {
   link.click();
 };
 
-onMounted(() => {
-  refreshAll();
+onMounted(async () => {
+  window.addEventListener('resize', handleResize);
+  if (isGuestSelfService.value) {
+    const savedId = localStorage.getItem('ga_guest_emp_id');
+    if (savedId) {
+      guestEmpIdInput.value = savedId;
+      await verifyGuestEmpId();
+    }
+  }
+  await refreshAll();
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', handleResize);
 });
 </script>
 
@@ -1405,6 +2050,89 @@ onMounted(() => {
   overflow-y: auto;
   background-color: #0f172a;
   color: #f8fafc;
+}
+
+/* 訪客/現場人員輸入員編驗證卡片 */
+.guest-verify-overlay {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: calc(100vh - 100px);
+}
+
+.guest-verify-card {
+  width: 100%;
+  max-width: 400px;
+  background-color: #1e293b;
+  border: 1px solid #38bdf8;
+  border-radius: 14px;
+  padding: 28px 24px;
+  text-align: center;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.gv-icon {
+  font-size: 42px;
+  margin-bottom: 10px;
+}
+
+.guest-verify-card h2 {
+  margin: 0 0 8px 0;
+  color: #38bdf8;
+  font-size: 19px;
+}
+
+.gv-desc {
+  font-size: 13px;
+  color: #94a3b8;
+  line-height: 1.5;
+  margin-bottom: 18px;
+}
+
+/* 手機版卡片式清單 */
+.mobile-cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.mobile-item-card {
+  background-color: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.mic-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.mic-index {
+  font-weight: 700;
+  color: #38bdf8;
+  font-size: 14px;
+}
+
+.mic-row {
+  margin-bottom: 10px;
+}
+
+.mic-row label,
+.mic-grid-2 label {
+  display: block;
+  font-size: 12px;
+  color: #94a3b8;
+  margin-bottom: 4px;
+}
+
+.mic-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
 }
 
 .ga-header {
@@ -1510,6 +2238,8 @@ onMounted(() => {
   justify-content: space-between;
   align-items: center;
   margin: 10px 0 10px;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .section-title {

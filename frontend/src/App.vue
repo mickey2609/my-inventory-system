@@ -152,6 +152,7 @@
             v-else-if="currentTab === 'general_affairs'" key="general_affairs"
             :is-admin="isAdmin"
             :is-sys-admin="isSysAdmin"
+            :is-guest-mode="isGuestMode"
             :current-user="currentUser"
             :current-username="currentUsername"
           />
@@ -496,7 +497,7 @@ export default {
         this.currentUsername = 'guest';
         this.currentUser = '訪客 (免登直達)';
         this.currentUserRole = 'guest';
-        this.currentUserPermissions = 'all';
+        this.currentUserPermissions = initialMatchedTab === 'general_affairs' ? 'general_affairs' : 'all';
         this.openedTabs = [initialMatchedTab];
         this.switchTab(initialMatchedTab);
         this.startHeartbeat();
@@ -529,7 +530,12 @@ export default {
       return [];
     },
     hasModulePermission(tabKey) {
-      if (this.isGuestMode) return true;
+      if (this.isGuestMode) {
+        if (this.currentTab === 'general_affairs' || this.currentUserPermissions === 'general_affairs') {
+          return tabKey === 'general_affairs';
+        }
+        return true;
+      }
       if (this.isSysAdmin || tabKey === 'home' || tabKey === 'settings_perm' || tabKey === 'settings_log' || tabKey === 'item_sales_history') return true;
       const perms = this.currentUserPermissions;
       if (!perms || perms === 'all' || perms === 'all,') return true;
@@ -560,7 +566,7 @@ export default {
         this.currentUsername = 'guest';
         this.currentUser = '訪客 (免登直達)';
         this.currentUserRole = 'guest';
-        this.currentUserPermissions = 'all';
+        this.currentUserPermissions = targetTab === 'general_affairs' ? 'general_affairs' : 'all';
         this.openedTabs = [targetTab];
         this.switchTab(targetTab);
         this.startHeartbeat();
