@@ -773,7 +773,7 @@
       </div>
     </div>
 
-    <!-- Modal S: 該段存放商品明細視窗（支援上百品項分頁、搜尋、總才數排序與 Excel 匯出） -->
+    <!-- Modal S: 該段存放商品明細視窗（支援全欄位點擊排序、分頁、搜尋與 Excel 匯出） -->
     <el-dialog
       v-model="segmentItemsModal.visible"
       :title="`📦 儲位存放商品明細（${segmentItemsModal.title}｜共 ${segmentItemsModal.summary.itemCount} 筆）`"
@@ -819,17 +819,17 @@
             <thead>
               <tr>
                 <th style="width: 48px;">#</th>
-                <th>儲位</th>
-                <th>商品ID</th>
-                <th>商品名稱</th>
-                <th>借/採</th>
-                <th>庫存數(PCS)</th>
-                <th>單品才數</th>
-                <th>總才數(排序)</th>
-                <th>大區</th>
-                <th>小區</th>
-                <th>材積判斷</th>
-                <th>月銷量</th>
+                <th class="sortable-th" @click="toggleSegmentSort('bin_code')">儲位 <span class="sort-ind">{{ getSegmentSortIcon('bin_code') }}</span></th>
+                <th class="sortable-th" @click="toggleSegmentSort('sku_id')">商品ID <span class="sort-ind">{{ getSegmentSortIcon('sku_id') }}</span></th>
+                <th class="sortable-th" @click="toggleSegmentSort('sku_name')">商品名稱 <span class="sort-ind">{{ getSegmentSortIcon('sku_name') }}</span></th>
+                <th class="sortable-th" @click="toggleSegmentSort('trade_type')">借/採 <span class="sort-ind">{{ getSegmentSortIcon('trade_type') }}</span></th>
+                <th class="sortable-th" @click="toggleSegmentSort('qty')">庫存數(PCS) <span class="sort-ind">{{ getSegmentSortIcon('qty') }}</span></th>
+                <th class="sortable-th" @click="toggleSegmentSort('unit_cubic_feet')">單品才數 <span class="sort-ind">{{ getSegmentSortIcon('unit_cubic_feet') }}</span></th>
+                <th class="sortable-th" @click="toggleSegmentSort('total_cubic_feet')">總才數 <span class="sort-ind">{{ getSegmentSortIcon('total_cubic_feet') }}</span></th>
+                <th class="sortable-th" @click="toggleSegmentSort('cat_display')">大區 <span class="sort-ind">{{ getSegmentSortIcon('cat_display') }}</span></th>
+                <th class="sortable-th" @click="toggleSegmentSort('zone_display')">小區 <span class="sort-ind">{{ getSegmentSortIcon('zone_display') }}</span></th>
+                <th class="sortable-th" @click="toggleSegmentSort('volume_type')">材積判斷 <span class="sort-ind">{{ getSegmentSortIcon('volume_type') }}</span></th>
+                <th class="sortable-th" @click="toggleSegmentSort('monthly_sales')">月銷量 <span class="sort-ind">{{ getSegmentSortIcon('monthly_sales') }}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -1002,6 +1002,8 @@ export default {
         loading: false,
         title: '',
         keyword: '',
+        sortKey: 'total_cubic_feet',
+        sortOrder: 'desc',
         page: 1,
         pageSize: 50,
         summary: { itemCount: 0, totalQty: 0, totalCf: 0 },
@@ -1063,14 +1065,33 @@ export default {
   computed: {
     filteredSegmentItems() {
       const kw = (this.segmentItemsModal.keyword || '').trim().toLowerCase()
-      if (!kw) return this.segmentItemsModal.items
-      return this.segmentItemsModal.items.filter(it =>
-        it.sku_id.toLowerCase().includes(kw) ||
-        it.sku_name.toLowerCase().includes(kw) ||
-        it.bin_code.toLowerCase().includes(kw) ||
-        (it.cat_name || '').toLowerCase().includes(kw) ||
-        (it.zone_name || '').toLowerCase().includes(kw)
-      )
+      const list = !kw
+        ? [...this.segmentItemsModal.items]
+        : this.segmentItemsModal.items.filter(it =>
+            it.sku_id.toLowerCase().includes(kw) ||
+            it.sku_name.toLowerCase().includes(kw) ||
+            it.bin_code.toLowerCase().includes(kw) ||
+            (it.cat_name || '').toLowerCase().includes(kw) ||
+            (it.zone_name || '').toLowerCase().includes(kw)
+          )
+
+      const key = this.segmentItemsModal.sortKey
+      const dir = this.segmentItemsModal.sortOrder === 'asc' ? 1 : -1
+      if (!key) return list
+
+      const numericKeys = new Set(['qty', 'unit_cubic_feet', 'total_cubic_feet', 'monthly_sales'])
+      return list.sort((a, b) => {
+        if (numericKeys.has(key)) {
+          return (Number(a[key] || 0) - Number(b[key] || 0)) * dir
+        }
+        const valA = key === 'cat_display'
+          ? `${a.cat_code || ''}-${a.cat_name || ''}`
+          : (key === 'zone_display' ? `${a.zone_id || ''}-${a.zone_name || ''}` : String(a[key] || ''))
+        const valB = key === 'cat_display'
+          ? `${b.cat_code || ''}-${b.cat_name || ''}`
+          : (key === 'zone_display' ? `${b.zone_id || ''}-${b.zone_name || ''}` : String(b[key] || ''))
+        return valA.localeCompare(valB, 'zh-Hant', { numeric: true }) * dir
+      })
     },
     paginatedSegmentItems() {
       const start = (this.segmentItemsModal.page - 1) * this.segmentItemsModal.pageSize
@@ -1451,6 +1472,20 @@ export default {
     window.removeEventListener('mouseup', this.onCanvasMouseUp)
   },
   methods: {
+    toggleSegmentSort(key) {
+      if (this.segmentItemsModal.sortKey === key) {
+        this.segmentItemsModal.sortOrder = this.segmentItemsModal.sortOrder === 'asc' ? 'desc' : 'asc'
+      } else {
+        this.segmentItemsModal.sortKey = key
+        const defaultDescKeys = new Set(['qty', 'unit_cubic_feet', 'total_cubic_feet', 'monthly_sales'])
+        this.segmentItemsModal.sortOrder = defaultDescKeys.has(key) ? 'desc' : 'asc'
+      }
+      this.segmentItemsModal.page = 1
+    },
+    getSegmentSortIcon(key) {
+      if (this.segmentItemsModal.sortKey !== key) return '⇅'
+      return this.segmentItemsModal.sortOrder === 'asc' ? '▲' : '▼'
+    },
     async openSegmentItemsModal(rackObj) {
       const range = this.parseRackYRange(rackObj.label, rackObj.xCode)
       const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds(rackObj)
@@ -1464,6 +1499,8 @@ export default {
         loading: true,
         title: `${this.currentRuleFloorKey} - ${rackObj.label || rackObj.xCode} (${y1}~${y2}座 ${l1}~${l2}層)`,
         keyword: '',
+        sortKey: 'total_cubic_feet',
+        sortOrder: 'desc',
         page: 1,
         pageSize: 50,
         summary: { itemCount: 0, totalQty: 0, totalCf: 0 },
@@ -1495,7 +1532,7 @@ export default {
       const rows = [
         ['儲位', '商品ID', '商品名稱', '借/採', '庫存數(PCS)', '單品才數', '總才數', '大區編', '大區名', '區編', '區名', '材積判斷', '月銷量', '月銷級距']
       ]
-      this.segmentItemsModal.items.forEach(it => {
+      this.filteredSegmentItems.forEach(it => {
         rows.push([
           it.bin_code, it.sku_id, it.sku_name, it.trade_type, it.qty,
           it.unit_cubic_feet, it.total_cubic_feet, it.cat_code, it.cat_name,
@@ -2033,6 +2070,10 @@ export default {
 .panel-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
 .panel-head { background: #0f172a; padding: 7px 12px; font-size: 13px; font-weight: bold; border-bottom: 1px solid #334155; flex-shrink: 0; }
 .row-between { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+
+.sortable-th { cursor: pointer; user-select: none; }
+.sortable-th:hover { background: #1e293b !important; color: #38bdf8 !important; }
+.sort-ind { font-size: 10px; color: #38bdf8; margin-left: 2px; }
 
 .seg-stat-pill {
   background: #1e293b;
