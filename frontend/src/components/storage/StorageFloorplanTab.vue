@@ -839,12 +839,12 @@ export default {
       const list = this.report?.exceptions || []
       return list.map(item => {
         const binStr = String(item.bin_code || '').trim().toUpperCase()
-        const m = binStr.match(/^80([A-Z0-9]{3,5}?)(\d{2,3})([A-Z])/)
+        const m = binStr.match(/^80([A-Z0-9]{3})(\d{2,3})([A-Z]?)$/)
         return {
           raw: item,
           floor: String(item.floor || '').trim(),
           xCode: item.x_code || (m ? m[1] : ''),
-          subXCode: item.sub_x_code || (m ? `${m[1]}${String(parseInt(m[2], 10)).padStart(2, '0')}` : ''),
+          subXCode: item.sub_x_code || (m ? `${m[1]}${String(parseInt(m[2], 10)).padStart(3, '0')}` : ''),
           yCode: Number(item.y_code || (m ? parseInt(m[2], 10) : 0)),
           layerCode: String(item.layer_code || (m ? m[3] : '')).trim().toUpperCase()
         }
@@ -1280,6 +1280,23 @@ export default {
     },
     parseRackYRange(label, xCode) {
       const str = String(label || '').trim().toUpperCase()
+      // 1. 單一座號(3碼) + 層別範圍，例如：80C2A003A~I、80C2A056A~C
+      const mSingleYLayerRange = str.match(/^80([A-Z0-9]{3})(\d{3})([A-Z])~([A-Z])$/)
+      if (mSingleYLayerRange) {
+        const yVal = parseInt(mSingleYLayerRange[2], 10)
+        const l1 = mSingleYLayerRange[3]
+        const l2 = mSingleYLayerRange[4]
+        return {
+          hasYRange: true,
+          yStart: yVal,
+          yEnd: yVal,
+          hasLayerRange: true,
+          layerStart: l1 <= l2 ? l1 : l2,
+          layerEnd: l1 <= l2 ? l2 : l1
+        }
+      }
+
+      // 2. Y軸範圍（如 80D07059~065A）
       const mRange = str.match(/80([A-Z0-9]{2,5}?)(\d{2,3})([A-Z])?~(\d{2,3})(?:([A-Z])(?:~([A-Z]))?)?/)
       if (mRange) {
         const n1 = parseInt(mRange[2], 10)
@@ -1295,12 +1312,16 @@ export default {
           layerEnd: l1 && l2 ? (l1 <= l2 ? l2 : l1) : ''
         }
       }
+
+      // 3. 純層別範圍（無座號）
       const mLayerOnly = str.match(/80([A-Z0-9]{2,5})([A-Z])~([A-Z])/)
       if (mLayerOnly) {
         const l1 = mLayerOnly[2]
         const l2 = mLayerOnly[3]
         return { hasYRange: false, yStart: 0, yEnd: 999, hasLayerRange: true, layerStart: l1 <= l2 ? l1 : l2, layerEnd: l1 <= l2 ? l2 : l1 }
       }
+
+      // 4. 單一儲位或單一座號（如 80C2B063C、80C2C024A）
       if (String(xCode || '').length <= 3) {
         const mSingle = str.match(/(?:80)?([A-Z0-9]{3})(\d{2,3})([A-Z])?(?:$|[^A-Z0-9~])/)
         if (mSingle) {
