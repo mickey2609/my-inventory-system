@@ -2,8 +2,13 @@
 <template>
   <div class="top-navbar">
     <div class="nav-left">
-      <div class="app-logo">📦</div>
-      <h1 class="app-title">庫存儲位管理系統</h1>
+      <div class="pchome-animated-brand" @click="$emit('switch-tab', 'home')">
+        <div class="pchome-pill-badge">
+          <span class="pchome-typing-text">PChome 24h 倉儲營運管理系統</span>
+          <span class="pchome-cursor">|</span>
+          <span class="pchome-shine"></span>
+        </div>
+      </div>
       <span class="version-tag">{{ appVersion }}</span>
 
       <!-- 歡迎登入使用者標示區塊 -->
@@ -84,6 +89,7 @@ export default {
         'staff_competency': '🧑‍💼 人員綜合能力管理',
         'storage_accuracy': '📍 80庫儲位準確率',
         'wms_fish_screenshot': '📸 WMS 魚群截圖辨識',
+        'general_affairs': '📎 總務文具與耗材管理',
         'settings_perm': '⚙️ 權限管理',
         'settings_log': '📜 日誌歷程查詢'
       };
@@ -109,17 +115,82 @@ export default {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-shrink: 0;
 }
 
-.app-logo {
-  font-size: 20px;
+.pchome-animated-brand {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  user-select: none;
 }
 
-.app-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: bold;
+.pchome-pill-badge {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 10px 4px 4px 4px;
+  background: radial-gradient(circle at 45% 35%, #38bdf8 0%, #0284c7 58%, #0369a1 100%);
+  box-shadow: 0 2px 8px rgba(2, 132, 199, 0.5), inset 0 1px 1px rgba(255, 255, 255, 0.45);
+  overflow: hidden;
+}
+
+.pchome-typing-text {
+  font-family: 'Arial Black', 'Microsoft JhengHei', sans-serif;
+  font-weight: 900;
+  font-style: italic;
+  font-size: 14.5px;
   color: #ffffff;
+  letter-spacing: 0.3px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  white-space: nowrap;
+  overflow: hidden;
+  display: inline-block;
+  animation: navBrandTyping 6s steps(20, end) infinite;
+}
+
+.pchome-cursor {
+  font-family: Arial, sans-serif;
+  font-weight: 900;
+  font-size: 16px;
+  color: #7dd3fc;
+  margin-left: 3px;
+  line-height: 1;
+  animation: cursorBlink 0.75s step-end infinite;
+}
+
+.pchome-shine {
+  position: absolute;
+  top: 0;
+  left: -100%;
+  width: 55%;
+  height: 100%;
+  background: linear-gradient(
+    120deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.35) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: badgeShine 6s ease-in-out infinite;
+}
+
+@keyframes navBrandTyping {
+  0%   { max-width: 0; }
+  32%  { max-width: 260px; }
+  85%  { max-width: 260px; }
+  95%  { max-width: 0; }
+  100% { max-width: 0; }
+}
+
+@keyframes cursorBlink {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0; }
+}
+
+@keyframes badgeShine {
+  0%, 35%  { left: -100%; }
+  55%, 100% { left: 160%; }
 }
 
 .version-tag {
@@ -132,7 +203,7 @@ export default {
 }
 
 .user-welcome-tag {
-  margin-left: 8px;
+  margin-left: 4px;
   padding: 3px 10px;
   background: rgba(30, 41, 59, 0.8);
   border: 1px solid #334155;
@@ -205,6 +276,7 @@ export default {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-shrink: 0;
 }
 
 .drawer-btn {

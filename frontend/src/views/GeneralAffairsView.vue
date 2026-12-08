@@ -1483,20 +1483,40 @@ const onSelectApplyItem = (row, code) => {
   }
 };
 
-// 🖨️ 列印申請物品明細 (A5 紙張規格)
+// 🖨️ 列印申請物品明細 (A5 橫式 10 列最大化・表格外三欄簽名・對齊 15庫 物品申請登記表格式)
 const executeA5PrintWindow = ({ applyDate, deptGroup, shift, applicant, remark, items }) => {
-  const rowsHtml = items.map((it, idx) => `
-    <tr>
-      <td style="text-align:center;">${idx + 1}</td>
-      <td style="text-align:center;">${it.tx_type || '2-領用'}</td>
-      <td>${it.item_name}</td>
-      <td style="text-align:right; font-weight:bold;">${it.qty}</td>
-      <td style="text-align:center;">${it.unit}</td>
-      <td></td>
-    </tr>
-  `).join('');
+  const MAX_ROWS = 10;
+  const paddedRows = [];
+  for (let i = 0; i < MAX_ROWS; i++) {
+    paddedRows.push(items[i] || null);
+  }
 
-  const printWin = window.open('', '_blank', 'width=820,height=620');
+  const rowsHtml = paddedRows.map((it, idx) => {
+    const bg = idx % 2 === 1 ? 'background-color:#f8fafc;' : '';
+    if (!it) {
+      return `
+        <tr style="${bg}">
+          <td>&nbsp;</td>
+          <td></td>
+          <td></td>
+          <td></td>
+          <td></td>
+        </tr>
+      `;
+    }
+    return `
+      <tr style="${bg}">
+        <td style="text-align:center;">${it.item_code || ''}</td>
+        <td style="text-align:center;">${it.tx_type || '2-領用'}</td>
+        <td style="text-align:left; padding-left:6px;">${it.item_name || ''}</td>
+        <td style="text-align:right; font-weight:bold; padding-right:6px;">${it.qty || ''}</td>
+        <td style="text-align:center;">${it.unit || ''}</td>
+      </tr>
+    `;
+  }).join('');
+
+  const unitAndShift = [deptGroup, shift].filter(Boolean).join(' / ');
+  const printWin = window.open('', '_blank', 'width=840,height=620');
   if (!printWin) return ElMessage.warning('瀏覽器封鎖了彈出視窗，請允許彈出視窗以進行 A5 列印！');
 
   printWin.document.write(`
@@ -1504,53 +1524,78 @@ const executeA5PrintWindow = ({ applyDate, deptGroup, shift, applicant, remark, 
     <html>
     <head>
       <meta charset="utf-8" />
-      <title>文具耗材領用/借用申請明細單 (A5)</title>
+      <title>15庫 物品申請登記表 (A5 橫式)</title>
       <style>
-        @page { size: A5 landscape; margin: 8mm; }
-        body { font-family: "Microsoft JhengHei", sans-serif; color: #000; margin: 0; padding: 6px; font-size: 12px; }
-        h2 { text-align: center; margin: 0 0 8px 0; font-size: 16px; letter-spacing: 2px; border-bottom: 2px solid #000; padding-bottom: 4px; }
-        .meta-table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
-        .meta-table td { padding: 3px 6px; font-size: 12px; }
-        .items-table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
-        .items-table th, .items-table td { border: 1px solid #000; padding: 5px 6px; font-size: 12px; }
-        .items-table th { background-color: #f0f0f0; }
-        .sign-box { display: flex; justify-content: space-between; margin-top: 14px; font-size: 12px; }
-        .sign-item { width: 30%; border-bottom: 1px solid #000; padding-bottom: 18px; }
+        @page { size: A5 landscape; margin: 6mm 8mm; }
+        body { font-family: "Microsoft JhengHei", Arial, sans-serif; color: #0f172a; margin: 0; padding: 0; font-size: 11px; }
+        .hdr-table { width: 100%; border-collapse: collapse; margin-bottom: 4px; }
+        .hdr-table td { vertical-align: middle; }
+        .pchome-logo-box { display: inline-flex; align-items: baseline; font-family: "Arial Black", Arial, sans-serif; font-weight: 900; font-style: italic; }
+        .pchome-blue { color: #0055a5; font-size: 19px; letter-spacing: -0.5px; }
+        .pchome-red { color: #e60012; font-size: 21px; margin-left: 2px; }
+        .pchome-sub { color: #e60012; font-size: 14px; font-style: normal; font-weight: 900; margin-left: 2px; }
+        .form-title { text-align: center; font-size: 17px; font-weight: 900; letter-spacing: 1px; }
+        .form-meta-right { text-align: right; font-size: 10px; color: #475569; line-height: 1.4; }
+        .main-table { width: 100%; border-collapse: collapse; table-layout: fixed; border: 1.5px solid #1e293b; }
+        .main-table th, .main-table td { border: 1px solid #64748b; padding: 3px 4px; font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+        .info-row td { background-color: #ffffff; font-weight: bold; padding: 5px 6px; font-size: 11px; border-bottom: 1.5px solid #1e293b; }
+        .head-row th { background-color: #e2e8f0; font-weight: bold; text-align: center; padding: 4px; }
+        .data-rows td { height: 22px; }
+        .sign-outside { width: 100%; border-collapse: collapse; margin-top: 8px; }
+        .sign-outside td { font-weight: bold; font-size: 11px; padding-top: 2px; }
       </style>
     </head>
     <body>
-      <h2>總務文具與耗材設備領用／借用申請明細單</h2>
-      <table class="meta-table">
+      <table class="hdr-table">
         <tr>
-          <td><strong>申請日期：</strong>${applyDate || '-'}</td>
-          <td><strong>領用組別：</strong>${deptGroup || '-'}</td>
-          <td><strong>班別：</strong>${shift || '-'}</td>
-        </tr>
-        <tr>
-          <td><strong>領用人：</strong>${applicant || '-'}</td>
-          <td colspan="2"><strong>整單備註：</strong>${remark || '無'}</td>
+          <td style="width: 28%;">
+            <div class="pchome-logo-box">
+              <span class="pchome-blue">PChome</span>
+              <span class="pchome-red">24h</span>
+              <span class="pchome-sub">購物</span>
+            </div>
+          </td>
+          <td style="width: 44%;" class="form-title">15庫 物品申請登記表</td>
+          <td style="width: 28%;" class="form-meta-right">
+            紙張規格：A5 橫式<br/>
+            單號：GA-____________
+          </td>
         </tr>
       </table>
-      <table class="items-table">
-        <thead>
-          <tr>
-            <th style="width: 36px;">項次</th>
-            <th style="width: 68px;">申請類型</th>
-            <th>品項編號與名稱</th>
-            <th style="width: 55px;">數量</th>
-            <th style="width: 45px;">單位</th>
-            <th style="width: 90px;">實發確認</th>
-          </tr>
-        </thead>
-        <tbody>
+
+      <table class="main-table">
+        <colgroup>
+          <col style="width: 7.5%;" />
+          <col style="width: 9.5%;" />
+          <col style="width: 67.5%;" />
+          <col style="width: 7.8%;" />
+          <col style="width: 7.7%;" />
+        </colgroup>
+        <tr class="info-row">
+          <td colspan="2">領用日期：${applyDate || '2026 /    /    '}</td>
+          <td>申請單位 / 班別：${unitAndShift}</td>
+          <td colspan="2">申請人：${applicant || ''}</td>
+        </tr>
+        <tr class="head-row">
+          <th>編號</th>
+          <th>申請類型</th>
+          <th>品名</th>
+          <th>數量</th>
+          <th>單位</th>
+        </tr>
+        <tbody class="data-rows">
           ${rowsHtml}
         </tbody>
       </table>
-      <div class="sign-box">
-        <div class="sign-item">申請人簽名：</div>
-        <div class="sign-item">單位主管核簽：</div>
-        <div class="sign-item">總務發放簽收：</div>
-      </div>
+
+      <table class="sign-outside">
+        <tr>
+          <td style="width: 34%; text-align: left;">領收人簽名：____________________</td>
+          <td style="width: 33%; text-align: center;">單位主管確認：____________________</td>
+          <td style="width: 33%; text-align: right;">總務發放人簽名：__________________</td>
+        </tr>
+      </table>
+
       <script>
         window.onload = function() { window.print(); };
       <\/script>

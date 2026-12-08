@@ -1,10 +1,15 @@
+<!-- frontend/src/views/LoginOverlay.vue -->
 <template>
   <div class="login-overlay">
     <div class="login-card">
-      <!-- 1. 置中標題與 Icon 區塊 -->
+      <!-- 1. 置中動態 PChome 24h 品牌與系統標題區塊 -->
       <div class="login-header">
-        <div class="icon">📦</div>
-        <h2>庫存儲位管理系統</h2>
+        <div class="login-pchome-badge">
+          <span class="login-pchome-text">PChome 24h</span>
+          <span class="login-pchome-cursor">|</span>
+          <span class="login-pchome-shine"></span>
+        </div>
+        <h2 class="login-system-title">倉儲營運管理系統</h2>
       </div>
 
       <!-- 2. 地端伺服器連線狀態 Badge -->
@@ -62,6 +67,17 @@
           @click="onLogin"
         >
           {{ isServerOnline ? '🔐 登入系統' : '🚫 伺服器斷線中，無法登入' }}
+        </el-button>
+
+        <!-- 免系統帳號直達總務文具申請入口 -->
+        <el-button
+          type="success"
+          plain
+          class="ga-quick-btn"
+          :disabled="!isServerOnline"
+          @click="openQuickGeneralAffairs"
+        >
+          📎 現場文具領用快速入口（免帳號・輸入員編）
         </el-button>
       </el-form>
 
@@ -126,6 +142,10 @@ export default {
     onLogin() {
       if (!this.isServerOnline) return;
       this.$emit('login');
+    },
+    openQuickGeneralAffairs() {
+      if (!this.isServerOnline) return;
+      window.location.hash = '#/general-affairs';
     }
   }
 }
@@ -147,7 +167,8 @@ export default {
 
 .login-card {
   width: 420px;
-  padding: 36px 32px 28px 32px;
+  max-width: 92vw;
+  padding: 34px 30px 26px 30px;
   background-color: #1e293b;
   border: 1px solid #334155;
   border-radius: 12px;
@@ -156,20 +177,91 @@ export default {
 
 .login-header {
   text-align: center;
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
 
-.login-header .icon {
-  font-size: 36px;
-  margin-bottom: 8px;
+.login-pchome-badge {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 18px;
+  margin-bottom: 12px;
+  border-radius: 14px 4px 4px 4px;
+  background: radial-gradient(circle at 45% 35%, #38bdf8 0%, #0284c7 58%, #0369a1 100%);
+  box-shadow: 0 4px 14px rgba(2, 132, 199, 0.55), inset 0 1px 1px rgba(255, 255, 255, 0.45);
+  overflow: hidden;
 }
 
-.login-header h2 {
+.login-pchome-text {
+  font-family: 'Arial Black', 'Impact', Arial, sans-serif;
+  font-weight: 900;
+  font-style: italic;
   font-size: 22px;
-  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: -0.3px;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.35);
+  white-space: nowrap;
+  overflow: hidden;
+  display: inline-block;
+  animation: loginLogoTyping 4.8s steps(10, end) infinite;
+}
+
+.login-pchome-cursor {
+  font-family: Arial, sans-serif;
+  font-weight: 900;
+  font-size: 23px;
+  color: #7dd3fc;
+  margin-left: 4px;
+  line-height: 1;
+  animation: cursorBlink 0.75s step-end infinite;
+}
+
+.login-pchome-shine {
+  position: absolute;
+  top: 0;
+  left: -100%;
+  width: 55%;
+  height: 100%;
+  background: linear-gradient(
+    120deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.38) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: badgeShine 4.8s ease-in-out infinite;
+}
+
+.login-system-title {
+  font-size: 21px;
+  font-weight: 800;
   color: #ffffff;
   margin: 0;
-  letter-spacing: 0.5px;
+  letter-spacing: 1.5px;
+  animation: titlePulseGlow 3.2s ease-in-out infinite;
+}
+
+@keyframes loginLogoTyping {
+  0%   { max-width: 0; }
+  30%  { max-width: 165px; }
+  85%  { max-width: 165px; }
+  95%  { max-width: 0; }
+  100% { max-width: 0; }
+}
+
+@keyframes titlePulseGlow {
+  0%, 100% { color: #f8fafc; text-shadow: 0 0 6px rgba(56, 189, 248, 0.25); }
+  50%      { color: #7dd3fc; text-shadow: 0 0 14px rgba(56, 189, 248, 0.75); }
+}
+
+@keyframes cursorBlink {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0; }
+}
+
+@keyframes badgeShine {
+  0%, 35%  { left: -100%; }
+  55%, 100% { left: 160%; }
 }
 
 .server-status-box {
@@ -181,7 +273,7 @@ export default {
   border-radius: 6px;
   font-size: 12px;
   font-weight: bold;
-  margin-bottom: 20px;
+  margin-bottom: 18px;
   transition: all 0.3s ease;
 }
 
@@ -209,7 +301,7 @@ export default {
   text-align: center;
   color: #94a3b8;
   font-size: 13px;
-  margin: 12px 0 20px 0;
+  margin: 12px 0 18px 0;
   letter-spacing: 0.3px;
 }
 
@@ -269,9 +361,19 @@ export default {
   cursor: not-allowed;
 }
 
+.ga-quick-btn {
+  width: 100%;
+  height: 38px;
+  margin-top: 10px;
+  margin-left: 0 !important;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 8px;
+}
+
 .version-info {
   text-align: center;
-  margin-top: 22px;
+  margin-top: 20px;
   color: #64748b;
   font-size: 12px;
   letter-spacing: 0.5px;
