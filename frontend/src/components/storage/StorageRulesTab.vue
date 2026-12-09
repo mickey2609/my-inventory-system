@@ -92,6 +92,23 @@
           </template>
         </div>
 
+        <div class="rule-actions">
+          <el-button size="mini" type="warning" plain @click="triggerCategoryDefExcelInput">
+            📥 匯入類別定義 Excel
+          </el-button>
+          <el-button size="mini" type="success" plain icon="el-icon-download" @click="exportRulesExcel">
+            匯出規則 Excel
+          </el-button>
+          <el-button size="mini" type="info" plain icon="el-icon-upload2" @click="triggerRuleExcelInput">
+            匯入規則 Excel
+          </el-button>
+          <el-button size="mini" type="primary" icon="el-icon-plus" @click="openNewRuleModal">
+            新增規則
+          </el-button>
+        </div>
+      </div>
+    </div>
+
     <!-- 儲位規則總表 -->
     <div class="panel-card rules-table-card">
       <div class="table-scroll">
@@ -1306,7 +1323,6 @@ export default {
       if (pct >= lowMax) return { pct, label: `🟢 健康 (${pct}%)`, badgeClass: 'health-ok' }
       return { pct, label: `🟡 偏低 (${pct}%)`, badgeClass: 'health-low' }
     },
-    // 嚴格依照 X軸 + Y軸 + layer_start~layer_end 計算該條規則的實際已用才數（與明細視窗 100% 一致）
     getRuleCubicMetric(r, hasSlot) {
       const fl = String(r.floor || '').trim()
       const baseFl = fl.startsWith('2F') ? '2F' : fl
