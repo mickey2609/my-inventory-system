@@ -57,10 +57,10 @@ export const FLOOR_6F = {
     { id: '6F-D', label: 'D區 (撿貨區)', ruleFloor: '6F', defaultRole: 'PICK', meterMode: true, pxPerM: 20, shell: SHELL_6F['6F-D'] }
   ],
   zoneRacks: {
-    // ==================== 6F B區（撿貨區：K01~05 下層 ＋ L84~62） ====================
+    // ==================== 6F B區（撿貨區：K01~05 下層 ＋ L83~62） ====================
     '6F-B': [
       ...RACKS_6F_B_K,
-      ...buildVerticalRows(84, 75, 13.6, 0.96, 15.6, 8.0, '001A~005F', [84]),
+      ...buildVerticalRows(83, 75, 14.56, 0.96, 15.6, 8.0, '001A~005F'),
       ...buildVerticalRows(74, 71, 24.4, 0.96, 15.6, 6.2, '002A~005F'),
       ...buildVerticalRows(70, 62, 28.3, 0.90, 15.6, 8.0, '001A~005F', [62])
     ],

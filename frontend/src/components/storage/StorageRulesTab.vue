@@ -20,23 +20,55 @@
     <div class="panel-card rules-toolbar-card">
       <div class="row-between">
         <div class="rule-filters">
-          <el-select v-model="ruleFloorFilter" size="mini" style="width: 100px;" @change="rulePage = 1">
-            <el-option label="全部樓層" value="ALL" />
+          <el-select
+            v-model="ruleFloorFilter"
+            multiple
+            collapse-tags
+            clearable
+            size="mini"
+            placeholder="全部樓層"
+            style="width: 125px;"
+            @change="rulePage = 1"
+          >
             <el-option v-for="fl in floorOptions" :key="fl" :label="fl" :value="fl" />
           </el-select>
-          <el-select v-model="ruleAreaFilter" size="mini" style="width: 88px;" @change="rulePage = 1">
-            <el-option label="全部區" value="ALL" />
+          <el-select
+            v-model="ruleAreaFilter"
+            multiple
+            collapse-tags
+            clearable
+            size="mini"
+            placeholder="全部區"
+            style="width: 112px;"
+            @change="rulePage = 1"
+          >
             <el-option label="A區" value="A" />
             <el-option label="B區" value="B" />
             <el-option label="C區" value="C" />
             <el-option label="D區" value="D" />
           </el-select>
-          <el-select v-model="ruleStorageTypeFilter" size="mini" style="width: 130px;" @change="rulePage = 1">
-            <el-option label="全部儲位類型" value="ALL" />
+          <el-select
+            v-model="ruleStorageTypeFilter"
+            multiple
+            collapse-tags
+            clearable
+            size="mini"
+            placeholder="全部儲位類型"
+            style="width: 155px;"
+            @change="rulePage = 1"
+          >
             <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
           </el-select>
-          <el-select v-model="ruleRoleFilter" size="mini" style="width: 120px;" @change="rulePage = 1">
-            <el-option label="全部區域用途" value="ALL" />
+          <el-select
+            v-model="ruleRoleFilter"
+            multiple
+            collapse-tags
+            clearable
+            size="mini"
+            placeholder="全部區域用途"
+            style="width: 145px;"
+            @change="rulePage = 1"
+          >
             <el-option label="📦 庫區" value="STORAGE" />
             <el-option label="🛒 撿貨區" value="PICK" />
             <el-option label="🔄 庫區+撿貨區" value="BOTH" />
@@ -59,23 +91,6 @@
             </el-button>
           </template>
         </div>
-
-        <div class="rule-actions">
-          <el-button size="mini" type="warning" plain @click="triggerCategoryDefExcelInput">
-            📥 匯入類別定義 Excel
-          </el-button>
-          <el-button size="mini" type="success" plain icon="el-icon-download" @click="exportRulesExcel">
-            匯出規則 Excel
-          </el-button>
-          <el-button size="mini" type="info" plain icon="el-icon-upload2" @click="triggerRuleExcelInput">
-            匯入規則 Excel
-          </el-button>
-          <el-button size="mini" type="primary" icon="el-icon-plus" @click="openNewRuleModal">
-            新增規則
-          </el-button>
-        </div>
-      </div>
-    </div>
 
     <!-- 儲位規則總表 -->
     <div class="panel-card rules-table-card">
@@ -916,10 +931,10 @@ export default {
   data() {
     return {
       batchSaving: false,
-      ruleFloorFilter: 'ALL',
-      ruleAreaFilter: 'ALL',
-      ruleStorageTypeFilter: 'ALL',
-      ruleRoleFilter: 'ALL',
+      ruleFloorFilter: [],
+      ruleAreaFilter: [],
+      ruleStorageTypeFilter: [],
+      ruleRoleFilter: [],
       ruleKeyword: '',
       rulePage: 1,
       rulePageSize: 30,
@@ -1055,12 +1070,12 @@ export default {
     filteredRules() {
       const kw = this.ruleKeyword.trim().toLowerCase()
       return this.rules.filter(r => {
-        const okFloor = this.ruleFloorFilter === 'ALL' || r.floor === this.ruleFloorFilter
-        const okArea = this.ruleAreaFilter === 'ALL' || this.resolveRuleArea(r) === this.ruleAreaFilter
-        const okSt = this.ruleStorageTypeFilter === 'ALL' ||
-          (r.storage_type || '') === this.ruleStorageTypeFilter ||
-          (r.sub_storage_type || '') === this.ruleStorageTypeFilter
-        const okRole = this.ruleRoleFilter === 'ALL' || (r.zone_role || 'PICK') === this.ruleRoleFilter
+        const okFloor = this.ruleFloorFilter.length === 0 || this.ruleFloorFilter.includes(r.floor)
+        const okArea = this.ruleAreaFilter.length === 0 || this.ruleAreaFilter.includes(this.resolveRuleArea(r))
+        const okSt = this.ruleStorageTypeFilter.length === 0 ||
+          this.ruleStorageTypeFilter.includes(r.storage_type || '') ||
+          this.ruleStorageTypeFilter.includes(r.sub_storage_type || '')
+        const okRole = this.ruleRoleFilter.length === 0 || this.ruleRoleFilter.includes(r.zone_role || 'PICK')
         const okKw = !kw ||
           r.zone_name.toLowerCase().includes(kw) ||
           r.x_start.toLowerCase().includes(kw) ||
