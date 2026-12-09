@@ -10,46 +10,95 @@
     />
 
     <div class="settings-split-grid">
-      <!-- 左側：月銷量級距門檻設定 -->
-      <div class="panel-card">
+      <!-- 左側：月銷量級距門檻 ＋ 存放健康度門檻設定 -->
+      <div class="panel-card" style="overflow-y: auto;">
         <div class="panel-head row-between">
-          <span>🔥 第三順位｜月銷量級距門檻參數設定</span>
+          <span>⚙️ 稽核與容量健康度參數設定</span>
           <el-button size="mini" type="success" @click="$emit('save')">💾 儲存所有參數並重算</el-button>
         </div>
-        <div style="padding: 16px; display: flex; flex-direction: column; gap: 14px;">
-          <div class="tier-cfg-item">
-            <span class="tier-pill tier-A" style="width: 85px; text-align: center;">A級爆品</span>
-            <span>近月銷量 ≥</span>
-            <el-input-number v-model="modeSettings.tierA_min" :min="2" size="mini" style="width: 130px;" />
-            <span class="text-dim">件 / 月</span>
+        <div style="padding: 14px; display: flex; flex-direction: column; gap: 12px;">
+          <!-- 🩺 存放健康度（才數使用率）門檻參數設定 -->
+          <div class="section-box">
+            <div class="text-blue font-bold" style="margin-bottom: 10px; font-size: 13px;">
+              🩺 存放健康度（才數使用率 = 已用才數 ÷ 設定才數上限）
+            </div>
+            <div class="tier-cfg-item" style="margin-bottom: 8px;">
+              <span class="health-pill health-low" style="width: 85px; text-align: center;">🟡 偏低</span>
+              <span>使用率 &lt;</span>
+              <el-input-number
+                v-model="modeSettings.health_low_max"
+                :min="1"
+                :max="Math.max(2, Number(modeSettings.health_tight_min || 85) - 1)"
+                size="mini"
+                style="width: 115px;"
+              />
+              <span class="text-dim">%（空間過剩）</span>
+            </div>
+            <div class="tier-cfg-item" style="margin-bottom: 8px;">
+              <span class="health-pill health-ok" style="width: 85px; text-align: center;">🟢 健康</span>
+              <span>使用率 <strong>{{ modeSettings.health_low_max ?? 40 }}%</strong> ~ <strong>{{ Number((Number(modeSettings.health_tight_min ?? 85) - 0.1).toFixed(1)) }}%</strong></span>
+              <span class="text-dim">（黃金水位）</span>
+            </div>
+            <div class="tier-cfg-item" style="margin-bottom: 8px;">
+              <span class="health-pill health-tight" style="width: 85px; text-align: center;">🟠 緊繃</span>
+              <span>使用率 ≥</span>
+              <el-input-number
+                v-model="modeSettings.health_tight_min"
+                :min="Math.min(99, Number(modeSettings.health_low_max || 40) + 1)"
+                :max="100"
+                size="mini"
+                style="width: 115px;"
+              />
+              <span class="text-dim">% ~ 100%</span>
+            </div>
+            <div class="tier-cfg-item">
+              <span class="health-pill health-overload" style="width: 85px; text-align: center;">🔴 超載</span>
+              <span>使用率 &gt; <strong>100%</strong></span>
+              <span class="text-dim">（超過設定上限）</span>
+            </div>
           </div>
-          <div class="tier-cfg-item">
-            <span class="tier-pill tier-B" style="width: 85px; text-align: center;">B級常銷</span>
-            <span>近月銷量 ≥</span>
-            <el-input-number v-model="modeSettings.tierB_min" :min="1" size="mini" style="width: 130px;" />
-            <span class="text-dim">件 / 月（~ {{ modeSettings.tierA_min - 1 }} 件）</span>
-          </div>
-          <div class="tier-cfg-item">
-            <span class="tier-pill tier-C" style="width: 85px; text-align: center;">C級慢銷</span>
-            <span>近月銷量 ≥</span>
-            <el-input-number v-model="modeSettings.tierC_min" :min="1" size="mini" style="width: 130px;" />
-            <span class="text-dim">件 / 月（~ {{ modeSettings.tierB_min - 1 }} 件）</span>
-          </div>
-          <div class="tier-cfg-item">
-            <span class="tier-pill tier-D" style="width: 85px; text-align: center;">D級滯銷</span>
-            <span class="text-dim">近月銷量 = 0 件 / 月（系統自動歸類）</span>
+
+          <!-- 🔥 月銷量級距門檻參數設定 -->
+          <div class="section-box">
+            <div class="text-blue font-bold" style="margin-bottom: 10px; font-size: 13px;">
+              🔥 第四順位｜月銷量級距門檻參數設定
+            </div>
+            <div class="tier-cfg-item" style="margin-bottom: 8px;">
+              <span class="tier-pill tier-A" style="width: 85px; text-align: center;">A級爆品</span>
+              <span>近月銷量 ≥</span>
+              <el-input-number v-model="modeSettings.tierA_min" :min="2" size="mini" style="width: 115px;" />
+              <span class="text-dim">件 / 月</span>
+            </div>
+            <div class="tier-cfg-item" style="margin-bottom: 8px;">
+              <span class="tier-pill tier-B" style="width: 85px; text-align: center;">B級常銷</span>
+              <span>近月銷量 ≥</span>
+              <el-input-number v-model="modeSettings.tierB_min" :min="1" size="mini" style="width: 115px;" />
+              <span class="text-dim">件（~ {{ modeSettings.tierA_min - 1 }} 件）</span>
+            </div>
+            <div class="tier-cfg-item" style="margin-bottom: 8px;">
+              <span class="tier-pill tier-C" style="width: 85px; text-align: center;">C級慢銷</span>
+              <span>近月銷量 ≥</span>
+              <el-input-number v-model="modeSettings.tierC_min" :min="1" size="mini" style="width: 115px;" />
+              <span class="text-dim">件（~ {{ modeSettings.tierB_min - 1 }} 件）</span>
+            </div>
+            <div class="tier-cfg-item">
+              <span class="tier-pill tier-D" style="width: 85px; text-align: center;">D級滯銷</span>
+              <span class="text-dim">近月銷量 = 0 件 / 月（系統自動歸類）</span>
+            </div>
           </div>
 
           <div class="rule-guide-box">
             <div class="text-blue font-bold" style="margin-bottom: 4px;">📋 儲位規則稽核優先順序說明：</div>
-            <div>1. <strong>第一順位（借 / 採）</strong>：先核對儲位允許借或採，吻合才進入下一順位。</div>
-            <div>2. <strong>第二順位（商品ID**區 ＞ 區名(帶區編) ＞ 大區名(帶大區編)）</strong>：若商品已加入右側任一「商品ID**區」，則<strong>強制限定</strong>只能放置於有勾選該專區的儲位；同一儲位若設定多個大區/區名，符合其中一項即合格。</div>
-            <div>3. <strong>第三順位（月銷量級距）</strong>：前兩順位皆吻合且儲位有勾選月銷級距時才檢查。</div>
+            <div>1. <strong>FIFO 庫齡防混放</strong>：同儲位同商品出現不同庫齡即標記異常。</div>
+            <div>2. <strong>第一順位（借 / 採）</strong>：核對儲位允許借或採。</div>
+            <div>3. <strong>第二順位（商品ID**區 ＞ 區名 ＞ 大區名）</strong>：專區強制優先。</div>
+            <div>4. <strong>第三順位（材積判斷）</strong>：核對小材積／大材積／超大材。</div>
+            <div>5. <strong>第四順位（月銷量級距）</strong>：依上方月銷門檻檢查。</div>
           </div>
         </div>
       </div>
 
-      <!-- 右側：商品ID**區 專區管理（方式B：批次貼上 ＋ 方式C：Excel/CSV 匯入匯出） -->
+      <!-- 右側：商品ID**區 專區管理 -->
       <div class="panel-card">
         <div class="panel-head row-between">
           <span>🏷️ 第二順位｜「商品ID**區」專區管理（共 {{ (modeSettings.sku_groups || []).length }} 區）</span>
@@ -99,7 +148,7 @@
               </el-button>
             </div>
 
-            <!-- 方式 B：批次貼上商品 ID -->
+            <!-- 批次貼上商品 ID -->
             <div class="batch-paste-box">
               <div class="row-between" style="margin-bottom: 6px;">
                 <label class="m-lbl" style="margin: 0;">📋 批次貼上商品ID（可從 Excel 直接複製整欄貼上，支援換行 / 逗號 / 空白分隔）：</label>
@@ -365,23 +414,35 @@ export default {
 
 <style scoped>
 .tab-content { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
-.settings-split-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 410px 1fr; gap: 10px; }
+.settings-split-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 425px 1fr; gap: 10px; }
 
 .panel-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
 .panel-head { background: #0f172a; padding: 7px 12px; font-size: 13px; font-weight: bold; border-bottom: 1px solid #334155; flex-shrink: 0; }
 .row-between { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
 
-.tier-cfg-item { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; color: #f8fafc; }
+.section-box {
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  padding: 11px 12px;
+}
+
+.tier-cfg-item { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #f8fafc; flex-wrap: wrap; }
 .rule-guide-box {
   background: #0f172a;
   border: 1px solid #334155;
   border-radius: 6px;
-  padding: 12px;
+  padding: 10px 12px;
   font-size: 12px;
   color: #cbd5e1;
-  line-height: 1.7;
-  margin-top: 6px;
+  line-height: 1.65;
 }
+
+.health-pill { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: bold; white-space: nowrap; }
+.health-ok { background: rgba(74, 222, 128, 0.16); color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.4); }
+.health-low { background: rgba(56, 189, 248, 0.16); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4); }
+.health-tight { background: rgba(250, 204, 21, 0.18); color: #facc15; border: 1px solid rgba(250, 204, 21, 0.45); }
+.health-overload { background: rgba(239, 68, 68, 0.22); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.5); }
 
 .sku-group-workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 195px 1fr; }
 .sku-group-list { background: #0f172a; border-right: 1px solid #334155; padding: 8px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }

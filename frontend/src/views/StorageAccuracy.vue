@@ -163,6 +163,9 @@ export default {
         tierA_min: 50,
         tierB_min: 10,
         tierC_min: 1,
+        health_low_max: 40,
+        health_tight_min: 85,
+        health_overload_min: 100,
         sku_groups: [
           { name: '商品ID溫度區', skus: [] },
           { name: '商品ID貴重區', skus: [] },

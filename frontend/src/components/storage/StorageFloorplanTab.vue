@@ -76,9 +76,9 @@
           <span class="leg-item"><i class="leg-dot dot-closed"></i> 🚫 關閉中</span>
         </div>
         <div v-else-if="mapColorMode === 'CUBIC_HEALTH'" class="fp-legend">
-          <span class="leg-item"><i class="leg-dot dot-cat"></i> 🟢 健康 (40~85%)</span>
-          <span class="leg-item"><i class="leg-dot dot-buy"></i> 🟡 偏低 (&lt;40%)</span>
-          <span class="leg-item"><i class="leg-dot dot-borrow"></i> 🟠 緊繃 (85~100%)</span>
+          <span class="leg-item"><i class="leg-dot dot-cat"></i> 🟢 健康 ({{ modeSettings.health_low_max ?? 40 }}~{{ Number((Number(modeSettings.health_tight_min ?? 85) - 0.1).toFixed(1)) }}%)</span>
+          <span class="leg-item"><i class="leg-dot dot-buy"></i> 🟡 偏低 (&lt;{{ modeSettings.health_low_max ?? 40 }}%)</span>
+          <span class="leg-item"><i class="leg-dot dot-borrow"></i> 🟠 緊繃 ({{ modeSettings.health_tight_min ?? 85 }}~100%)</span>
           <span class="leg-item"><i class="leg-dot dot-err"></i> 🔴 超載 (&gt;100%)</span>
           <span class="leg-item"><i class="leg-dot dot-closed"></i> ⚪ 未設才數上限</span>
         </div>
@@ -257,7 +257,7 @@
                     class="rack-mini-cap-fill"
                     :style="{
                       width: `${Math.min(100, node.capPct)}%`,
-                      background: node.capPct > 100 ? '#f87171' : (node.capPct >= 85 ? '#facc15' : '#4ade80')
+                      background: node.capPct > 100 ? '#f87171' : (node.capPct >= (modeSettings.health_tight_min ?? 85) ? '#facc15' : '#4ade80')
                     }"
                   ></div>
                 </div>
@@ -490,7 +490,7 @@
 
               <div style="margin-bottom: 8px;">
                 <label class="m-lbl">🏷️ 儲位標示（同步顯示於平面圖）：</label>
-                <el-input v-model="mapEditRule.zone_name" size="mini" placeholder="例如：80D07059~065A" />
+                <el-input v-model="mapEditRule.zone_name" size="mini" placeholder="例如：80E08排-B區" />
               </div>
 
               <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
@@ -909,7 +909,7 @@
       </div>
     </div>
 
-    <!-- Modal S: 該段存放商品明細視窗（含庫齡、FIFO 混放狀態、全欄位排序與 Excel 匯出） -->
+    <!-- Modal S: 該段存放商品明細視窗（支援點擊複製儲位/商品ID、庫齡、FIFO 混放狀態、全欄位排序與 Excel 匯出） -->
     <el-dialog
       v-model="segmentItemsModal.visible"
       :title="`📦 儲位存放商品明細（${segmentItemsModal.title}｜共 ${segmentItemsModal.summary.itemCount} 筆）`"
@@ -983,9 +983,27 @@
                 :class="{ 'closed-rule-row': it.fifo_mixed }"
               >
                 <td class="text-dim">{{ (segmentItemsModal.page - 1) * segmentItemsModal.pageSize + idx + 1 }}</td>
-                <td class="text-yellow font-bold">{{ it.bin_code }}</td>
-                <td class="text-blue font-bold">{{ it.sku_id }}</td>
-                <td class="text-left">{{ it.sku_name }}</td>
+                <td
+                  class="text-yellow font-bold copyable-cell"
+                  title="點擊複製儲位"
+                  @click="copyCellText(it.bin_code, '儲位')"
+                >
+                  {{ it.bin_code }}
+                </td>
+                <td
+                  class="text-blue font-bold copyable-cell"
+                  title="點擊複製商品ID"
+                  @click="copyCellText(it.sku_id, '商品ID')"
+                >
+                  {{ it.sku_id }}
+                </td>
+                <td
+                  class="text-left copyable-cell"
+                  title="點擊開啟商品網頁"
+                  @click="$openProductWeb && $openProductWeb(it.sku_id)"
+                >
+                  {{ it.sku_name }}
+                </td>
                 <td>
                   <span v-if="it.trade_type === '借'" class="trade-pill pill-borrow">借</span>
                   <span v-else-if="it.trade_type === '採'" class="trade-pill pill-buy">採</span>
@@ -1082,7 +1100,7 @@
             <tr v-for="(item, idx) in rackExceptionList" :key="idx">
               <td class="text-blue font-bold clickable-sku" @click="$copySkuId(item.sku_id)">{{ item.sku_id }}</td>
               <td class="text-left clickable-prod-name" @click="$openProductWeb(item.sku_id)">{{ item.sku_name }}</td>
-              <td class="text-yellow font-bold">{{ item.bin_code }}</td>
+              <td class="text-yellow font-bold copyable-cell" @click="copyCellText(item.bin_code, '儲位')">{{ item.bin_code }}</td>
               <td class="font-bold">{{ item.qty }}</td>
               <td>{{ item.age ?? 0 }}天</td>
               <td>{{ item.cat_code || '-' }}</td>
@@ -1151,7 +1169,7 @@ export default {
       sandboxKeyword: '',
       sandboxActiveToken: '',
       sandboxDemand: { categories: [], zones: [] },
-      sandboxDraftMap: {}, // key: `${ruleFloor}|${xCode}|${yStart}~${yEnd}` -> { targets: string[] }
+      sandboxDraftMap: {},
 
       storageTypeOptions: ['AGV層架', 'AGV層架-紙抽', '重型層架', '重型層架-低', '落地儲位', '自動化板式', '鐵櫃', '中型層架(格)', '小藍格'],
       volumeTypeOptions: ['小材積', '大材積', '超大材'],
@@ -1244,7 +1262,6 @@ export default {
       const kw = (this.sandboxKeyword || '').trim().toLowerCase()
       const filtered = !kw ? list : list.filter(x => x.label.toLowerCase().includes(kw) || x.code.toLowerCase().includes(kw))
 
-      // 統計目前規則＋沙盤草稿中，已分配給各 token 的總上限才數
       const capByToken = new Map()
       const addCap = (tok, cf) => {
         if (!tok) return
@@ -1443,6 +1460,7 @@ export default {
         return floorRules.find(r => matchX(r) && matchY(r)) || null
       }
 
+      // 只要該單排有自訂儲位標示（非預設通用名稱），立即同步顯示到平面圖上
       const resolveEffectiveLabel = (xCode, rawLabel) => {
         const range = this.parseRackYRange(rawLabel, xCode)
         const matched = findRuleForSegment(xCode, rawLabel)
@@ -1453,8 +1471,9 @@ export default {
           const rY2 = Math.max(raw1, raw2)
           const isSegmentRule = !range.hasYRange || (rY2 - rY1 < 100 && rY1 <= range.yEnd && rY2 >= range.yStart)
           if (isSegmentRule) {
-            const cleanName = String(matched.zone_name || '').replace(/\s*\(.*\)$/, '').trim()
-            if (/^80[A-Z0-9]{3}\d{2,3}/.test(cleanName)) {
+            const cleanName = String(matched.zone_name || '').replace(/\s*\((撿貨區|庫區)\)$/, '').trim()
+            const isGenericPlaceholder = !cleanName || cleanName === `${xCode} 排`
+            if (!isGenericPlaceholder) {
               return cleanName
             }
           }
@@ -1462,12 +1481,12 @@ export default {
         return rawLabel
       }
 
-      const decorateRack = (xCode, label, widthPx = 0) => {
-        const rule = findRuleForSegment(xCode, label)
-        const xStat = this.computeSegmentStats(xCode, label, hasSlot)
+      const decorateRack = (xCode, rawLabel, effectiveLabel, widthPx = 0) => {
+        const rule = findRuleForSegment(xCode, rawLabel)
+        const xStat = this.computeSegmentStats(xCode, rawLabel, hasSlot)
         const zRole = rule?.zone_role || zoneObj.defaultRole || 'PICK'
 
-        const segKey = this.getSandboxKeyForRack({ xCode, label })
+        const segKey = this.getSandboxKeyForRack({ xCode, label: rawLabel })
         const draft = this.sandboxDraftMap[segKey]
         const targets = draft ? draft.targets : (rule?.allowed_targets || [])
         const vols = rule?.allowed_volumes || []
@@ -1530,8 +1549,10 @@ export default {
           ? `用途：【${roleLabel}】${layerText}${stTypeText}｜借採：${rule.allowed_trade === 'ALL' ? '皆可' : '僅限' + rule.allowed_trade}${targetText}${volText}${rule.allowed_sales_tiers?.length ? '｜月銷：' + rule.allowed_sales_tiers.join('/') + '級' : ''}`
           : `預設用途：【${roleLabel}】（尚未建立獨立規則）${targetText}`
         const statText = xStat ? `\n現況：共 ${xStat.total} 筆（合格 ${xStat.passed} / 異常 ${xStat.failed}）${cfText}` : cfText
-        const m = String(label).match(/80([A-Z0-9]{2,4}\d{2,3})/)
-        const baseShort = widthPx >= 110 ? label : (m ? m[1] : xCode)
+
+        const isCustomizedLabel = effectiveLabel !== rawLabel
+        const m = String(effectiveLabel).match(/80([A-Z0-9]{2,4}\d{2,3})/)
+        const baseShort = (widthPx >= 110 || isCustomizedLabel) ? effectiveLabel : (m ? m[1] : xCode)
         const sandboxBadge = (this.mapColorMode === 'PLANNING_SANDBOX' && targets.length > 0 && widthPx >= 85)
           ? `${baseShort}｜${this.formatTargetToken(targets[0]).replace(/^(大區|區):/, '')}`
           : baseShort
@@ -1541,7 +1562,7 @@ export default {
           customBg,
           capPct,
           hasError: Boolean(xStat && xStat.failed > 0),
-          tooltip: `${label}（排號 ${xCode}）\n${ruleText}${statText}`,
+          tooltip: `${effectiveLabel}（排號 ${xCode}）\n${ruleText}${statText}`,
           shortLabel: sandboxBadge
         }
       }
@@ -1562,6 +1583,7 @@ export default {
             width: rm.w * px,
             height: rm.h * px,
             label: rm.label,
+            rawLabel: rm.label,
             shortLabel: rm.label,
             xCode: '',
             isRack: false,
@@ -1578,7 +1600,7 @@ export default {
           const w = rk.w * px - 1
           const h = rk.h * px - 1
           const effectiveLabel = resolveEffectiveLabel(rk.xCode, rk.label)
-          const dec = decorateRack(rk.xCode, effectiveLabel, w)
+          const dec = decorateRack(rk.xCode, rk.label, effectiveLabel, w)
           nodes.push({
             uid: `${zoneObj.id}-rk-${rkIdx}`,
             left: padLeft + rk.x * px,
@@ -1586,6 +1608,7 @@ export default {
             width: w,
             height: h,
             label: effectiveLabel,
+            rawLabel: rk.label,
             shortLabel: dec.shortLabel,
             xCode: rk.xCode,
             isRack: true,
@@ -1674,7 +1697,7 @@ export default {
         }
 
         const effectiveLabel = isRack ? resolveEffectiveLabel(xCode, label) : label
-        const dec = isRack ? decorateRack(xCode, effectiveLabel, w) : { statusClass: '', customBg: '', capPct: null, hasError: false, tooltip: label, shortLabel: label }
+        const dec = isRack ? decorateRack(xCode, label, effectiveLabel, w) : { statusClass: '', customBg: '', capPct: null, hasError: false, tooltip: label, shortLabel: label }
         return {
           uid: `${zoneObj.id}-c-${cIdx}`,
           left,
@@ -1682,6 +1705,7 @@ export default {
           width: w,
           height: h,
           label: effectiveLabel,
+          rawLabel: label,
           shortLabel: dec.shortLabel,
           xCode,
           isRack,
@@ -1715,7 +1739,7 @@ export default {
         return { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, usedCf: 0, accuracyPct: 100, topCatsText: '-', tiers: {} }
       }
       const rk = this.selectedMapRacks[0]
-      const st = this.computeSegmentStats(rk.xCode, rk.label, this.hasSlotReport)
+      const st = this.computeSegmentStats(rk.xCode, rk.rawLabel || rk.label, this.hasSlotReport)
       if (!st || st.total === 0) {
         return { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, usedCf: 0, accuracyPct: 100, topCatsText: '-', tiers: {} }
       }
@@ -1745,6 +1769,38 @@ export default {
     window.removeEventListener('mouseup', this.onCanvasMouseUp)
   },
   methods: {
+    copyCellText(text, label) {
+      const val = String(text || '').trim()
+      if (!val) return
+      if (label === '商品ID' && typeof this.$copySkuId === 'function') {
+        this.$copySkuId(val)
+        return
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(val).then(() => {
+          ElMessage.success(`📋 已複製${label}：${val}`)
+        }).catch(() => {
+          this.fallbackCopyText(val, label)
+        })
+      } else {
+        this.fallbackCopyText(val, label)
+      }
+    },
+    fallbackCopyText(val, label) {
+      const ta = document.createElement('textarea')
+      ta.value = val
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      try {
+        document.execCommand('copy')
+        ElMessage.success(`📋 已複製${label}：${val}`)
+      } catch (e) {
+        ElMessage.warning('複製失敗，請手動選取複製')
+      }
+      document.body.removeChild(ta)
+    },
     getCategoryColor(catCode) {
       return CAT_PALETTE[String(catCode || '').toUpperCase()] || '#047857'
     },
@@ -1773,7 +1829,7 @@ export default {
       }
     },
     getSandboxKeyForRack(rk) {
-      const range = this.parseRackYRange(rk.label, rk.xCode)
+      const range = this.parseRackYRange(rk.rawLabel || rk.label, rk.xCode)
       const y1 = range.hasYRange ? String(range.yStart).padStart(3, '0') : '001'
       const y2 = range.hasYRange ? String(range.yEnd).padStart(3, '0') : '999'
       return `${this.currentRuleFloorKey}|${rk.xCode}|${y1}~${y2}`
@@ -1874,8 +1930,9 @@ export default {
       return this.segmentItemsModal.sortOrder === 'asc' ? '▲' : '▼'
     },
     async openSegmentItemsModal(rackObj) {
-      const range = this.parseRackYRange(rackObj.label, rackObj.xCode)
-      const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds(rackObj)
+      const rawLbl = rackObj.rawLabel || rackObj.label
+      const range = this.parseRackYRange(rawLbl, rackObj.xCode)
+      const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds({ ...rackObj, label: rawLbl })
       const y1 = range.hasYRange ? String(range.yStart).padStart(3, '0') : '001'
       const y2 = range.hasYRange ? String(range.yEnd).padStart(3, '0') : '999'
       const l1 = hasLayer ? layerStart : 'A'
@@ -1970,10 +2027,13 @@ export default {
       if (cap <= 0) {
         return { pct: 0, label: '⚪ 未設定才數上限', badgeClass: 'health-unset', barClass: 'bg-amber', mapClass: 'fp-status-unset' }
       }
+      const lowMax = Number(this.modeSettings.health_low_max ?? 40)
+      const tightMin = Number(this.modeSettings.health_tight_min ?? 85)
+      const overloadMin = Number(this.modeSettings.health_overload_min ?? 100)
       const pct = Number(((used / cap) * 100).toFixed(1))
-      if (pct > 100) return { pct, label: `🔴 超載 (${pct}%)`, badgeClass: 'health-overload', barClass: 'bg-red', mapClass: 'fp-status-err' }
-      if (pct >= 85) return { pct, label: `🟠 緊繃 (${pct}%)`, badgeClass: 'health-tight', barClass: 'bg-amber', mapClass: 'fp-status-borrow' }
-      if (pct >= 40) return { pct, label: `🟢 健康 (${pct}%)`, badgeClass: 'health-ok', barClass: 'bg-green', mapClass: 'fp-status-cat' }
+      if (pct > overloadMin) return { pct, label: `🔴 超載 (${pct}%)`, badgeClass: 'health-overload', barClass: 'bg-red', mapClass: 'fp-status-err' }
+      if (pct >= tightMin) return { pct, label: `🟠 緊繃 (${pct}%)`, badgeClass: 'health-tight', barClass: 'bg-amber', mapClass: 'fp-status-borrow' }
+      if (pct >= lowMax) return { pct, label: `🟢 健康 (${pct}%)`, badgeClass: 'health-ok', barClass: 'bg-green', mapClass: 'fp-status-cat' }
       return { pct, label: `🟡 偏低 (${pct}%)`, badgeClass: 'health-low', barClass: 'bg-amber', mapClass: 'fp-status-buy' }
     },
     getCanvasUnscaledPoint(event) {
@@ -2102,7 +2162,7 @@ export default {
       return { hasYRange: false, yStart: 0, yEnd: 999, hasLayerRange: false, layerStart: '', layerEnd: '' }
     },
     getEffectiveLayerBounds(rackObj) {
-      const range = this.parseRackYRange(rackObj.label, rackObj.xCode)
+      const range = this.parseRackYRange(rackObj.rawLabel || rackObj.label, rackObj.xCode)
       const ruleFl = this.currentRuleFloorKey
       const defaultRole = this.currentZoneObj?.defaultRole
       if (defaultRole === 'PICK') return { hasLayer: true, layerStart: 'A', layerEnd: 'B' }
@@ -2111,10 +2171,11 @@ export default {
     },
     filterRackExceptions(rackObj) {
       const xCode = rackObj.xCode
-      const range = this.parseRackYRange(rackObj.label, xCode)
+      const rawLbl = rackObj.rawLabel || rackObj.label
+      const range = this.parseRackYRange(rawLbl, xCode)
       const fl = this.selectedMapFloor
       const ruleFl = this.currentRuleFloorKey
-      const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds(rackObj)
+      const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds({ ...rackObj, label: rawLbl })
 
       return this.indexedExceptions
         .filter(ex => {
@@ -2294,7 +2355,8 @@ export default {
     buildRulePayloadForX(rackNode) {
       const node = typeof rackNode === 'object' ? rackNode : { xCode: rackNode, label: rackNode }
       const xCode = node.xCode
-      const range = this.parseRackYRange(node.label, xCode)
+      const rawLbl = node.rawLabel || node.label
+      const range = this.parseRackYRange(rawLbl, xCode)
       const segYStart = range.hasYRange ? String(range.yStart).padStart(3, '0') : '001'
       const segYEnd = range.hasYRange ? String(range.yEnd).padStart(3, '0') : '999'
 
@@ -2469,6 +2531,8 @@ export default {
 .sortable-th { cursor: pointer; user-select: none; }
 .sortable-th:hover { background: #1e293b !important; color: #38bdf8 !important; }
 .sort-ind { font-size: 10px; color: #38bdf8; margin-left: 2px; }
+.copyable-cell { cursor: pointer; text-decoration: underline dotted rgba(148, 163, 184, 0.45); }
+.copyable-cell:hover { background: rgba(56, 189, 248, 0.16); }
 .closed-rule-row td { background: rgba(239, 68, 68, 0.08) !important; }
 
 .seg-stat-pill {

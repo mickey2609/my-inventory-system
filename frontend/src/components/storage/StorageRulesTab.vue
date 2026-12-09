@@ -237,7 +237,7 @@
       </div>
     </div>
 
-    <!-- Modal S: 該段存放商品明細視窗（含庫齡、FIFO 混放狀態、全欄位排序與 Excel 匯出） -->
+    <!-- Modal S: 該段存放商品明細視窗（支援點擊複製儲位/商品ID、庫齡、FIFO 混放狀態、全欄位排序與 Excel 匯出） -->
     <el-dialog
       v-model="segmentItemsModal.visible"
       :title="`📦 儲位存放商品明細（${segmentItemsModal.title}｜共 ${segmentItemsModal.summary.itemCount} 筆）`"
@@ -311,9 +311,27 @@
                 :class="{ 'closed-rule-row': it.fifo_mixed }"
               >
                 <td class="text-dim">{{ (segmentItemsModal.page - 1) * segmentItemsModal.pageSize + idx + 1 }}</td>
-                <td class="text-yellow font-bold">{{ it.bin_code }}</td>
-                <td class="text-blue font-bold">{{ it.sku_id }}</td>
-                <td class="text-left">{{ it.sku_name }}</td>
+                <td
+                  class="text-yellow font-bold copyable-cell"
+                  title="點擊複製儲位"
+                  @click="copyCellText(it.bin_code, '儲位')"
+                >
+                  {{ it.bin_code }}
+                </td>
+                <td
+                  class="text-blue font-bold copyable-cell"
+                  title="點擊複製商品ID"
+                  @click="copyCellText(it.sku_id, '商品ID')"
+                >
+                  {{ it.sku_id }}
+                </td>
+                <td
+                  class="text-left copyable-cell"
+                  title="點擊開啟商品網頁"
+                  @click="$openProductWeb && $openProductWeb(it.sku_id)"
+                >
+                  {{ it.sku_name }}
+                </td>
                 <td>
                   <span v-if="it.trade_type === '借'" class="trade-pill pill-borrow">借</span>
                   <span v-else-if="it.trade_type === '採'" class="trade-pill pill-buy">採</span>
@@ -1108,6 +1126,38 @@ export default {
     }
   },
   methods: {
+    copyCellText(text, label) {
+      const val = String(text || '').trim()
+      if (!val) return
+      if (label === '商品ID' && typeof this.$copySkuId === 'function') {
+        this.$copySkuId(val)
+        return
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(val).then(() => {
+          ElMessage.success(`📋 已複製${label}：${val}`)
+        }).catch(() => {
+          this.fallbackCopyText(val, label)
+        })
+      } else {
+        this.fallbackCopyText(val, label)
+      }
+    },
+    fallbackCopyText(val, label) {
+      const ta = document.createElement('textarea')
+      ta.value = val
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      try {
+        document.execCommand('copy')
+        ElMessage.success(`📋 已複製${label}：${val}`)
+      } catch (e) {
+        ElMessage.warning('複製失敗，請手動選取複製')
+      }
+      document.body.removeChild(ta)
+    },
     toggleSegmentSort(key) {
       if (this.segmentItemsModal.sortKey === key) {
         this.segmentItemsModal.sortOrder = this.segmentItemsModal.sortOrder === 'asc' ? 'desc' : 'asc'
@@ -1211,8 +1261,8 @@ export default {
       const s = String(xStart || '').trim().toUpperCase()
       const e = String(xEnd || '').trim().toUpperCase()
       if (!s || !e || s === e) return [s]
-      const ms = s.match(/^([A-Z]+)(\d+)$/);
-      const me = e.match(/^([A-Z]+)(\d+)$/);
+      const ms = s.match(/^([A-Z]+)(\d+)$/)
+      const me = e.match(/^([A-Z]+)(\d+)$/)
       if (ms && me && ms[1] === me[1]) {
         const prefix = ms[1]
         const padLen = ms[2].length
@@ -1232,10 +1282,13 @@ export default {
       const used = Number(usedCf || 0)
       const cap = Number(maxCf || 0)
       if (cap <= 0) return { pct: 0, label: '⚪ 未設定才數上限', badgeClass: 'health-unset' }
+      const lowMax = Number(this.modeSettings.health_low_max ?? 40)
+      const tightMin = Number(this.modeSettings.health_tight_min ?? 85)
+      const overloadMin = Number(this.modeSettings.health_overload_min ?? 100)
       const pct = Number(((used / cap) * 100).toFixed(1))
-      if (pct > 100) return { pct, label: `🔴 超載 (${pct}%)`, badgeClass: 'health-overload' }
-      if (pct >= 85) return { pct, label: `🟠 緊繃 (${pct}%)`, badgeClass: 'health-tight' }
-      if (pct >= 40) return { pct, label: `🟢 健康 (${pct}%)`, badgeClass: 'health-ok' }
+      if (pct > overloadMin) return { pct, label: `🔴 超載 (${pct}%)`, badgeClass: 'health-overload' }
+      if (pct >= tightMin) return { pct, label: `🟠 緊繃 (${pct}%)`, badgeClass: 'health-tight' }
+      if (pct >= lowMax) return { pct, label: `🟢 健康 (${pct}%)`, badgeClass: 'health-ok' }
       return { pct, label: `🟡 偏低 (${pct}%)`, badgeClass: 'health-low' }
     },
     getRuleCubicMetric(r, hasSlot) {
@@ -1686,6 +1739,8 @@ export default {
 .sortable-th { cursor: pointer; user-select: none; }
 .sortable-th:hover { background: #1e293b !important; color: #38bdf8 !important; }
 .sort-ind { font-size: 10px; color: #38bdf8; margin-left: 2px; }
+.copyable-cell { cursor: pointer; text-decoration: underline dotted rgba(148, 163, 184, 0.45); }
+.copyable-cell:hover { background: rgba(56, 189, 248, 0.16); }
 
 .closed-rule-row td { background: rgba(239, 68, 68, 0.06) !important; }
 .selected-rule-row td { background: rgba(56, 189, 248, 0.12) !important; }
