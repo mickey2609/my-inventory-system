@@ -187,7 +187,7 @@ export default {
 
       report: Object.freeze({
         hasData: false,
-        summary: { total: 0, audited: 0, passed: 0, failed: 0, accuracyPct: 0 },
+        summary: { total: 0, audited: 0, passed: 0, failed: 0, fifoMixedBins: 0, accuracyPct: 0 },
         byTrade: [],
         byFloor: [],
         byCategory: [],
@@ -512,6 +512,7 @@ export default {
         const idxTrade = headers.indexOf('借/採')
         const idxBin = headers.indexOf('儲位')
         const idxQty = headers.indexOf('儲位庫存數')
+        const idxAge = headers.indexOf('庫齡') !== -1 ? headers.indexOf('庫齡') : 5
         const idxFloor = headers.indexOf('樓層')
         const idxArea = headers.indexOf('樓層區域')
         const idxType = headers.indexOf('儲位型態')
@@ -542,6 +543,7 @@ export default {
           if (!sku || !bin) continue
 
           const qtyVal = idxQty !== -1 ? Number(cols[idxQty] || 0) : 0
+          const ageVal = idxAge !== -1 ? parseInt(String(cols[idxAge] || 0).replace(/,/g, ''), 10) || 0 : 0
           const unitCf = idxCubicFeet !== -1 ? Number(String(cols[idxCubicFeet] || 0).replace(/,/g, '')) : 0
           const rawTotalCf = idxTotalCubicFeet !== -1 ? Number(String(cols[idxTotalCubicFeet] || 0).replace(/,/g, '')) : 0
           const lVal = idxLen !== -1 ? Number(String(cols[idxLen] || 0).replace(/,/g, '')) : 0
@@ -556,6 +558,7 @@ export default {
             trade_type: idxTrade !== -1 ? cols[idxTrade] : '',
             bin_code: bin,
             qty: qtyVal,
+            age: ageVal,
             floor: idxFloor !== -1 ? cols[idxFloor] : '',
             area: idxArea !== -1 ? cols[idxArea] : '',
             storage_type: idxType !== -1 ? cols[idxType] : '',

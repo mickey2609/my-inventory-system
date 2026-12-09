@@ -1,6 +1,6 @@
 <!-- frontend/src/components/storage/StorageFloorplanTab.vue -->
 <template>
-  <div class="tab-content" v-loading="loading || batchSaving">
+  <div class="tab-content" v-loading="loading || batchSaving || sandboxLoading">
     <div class="panel-card fp-toolbar">
       <div class="row-between">
         <div class="fp-floor-tabs">
@@ -18,9 +18,10 @@
 
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
           <span class="text-dim" style="font-size: 12px;">🎨 著色視角：</span>
-          <el-select v-model="mapColorMode" size="mini" style="width: 185px;">
-            <el-option label="預設（異常＋借採）" value="DEFAULT" />
-            <el-option label="📐 依存放健康度（才數使用率）" value="CUBIC_HEALTH" />
+          <el-select v-model="mapColorMode" size="mini" style="width: 225px;" @change="onColorModeChange">
+            <el-option label="預設（異常＋借採＋FIFO混放）" value="DEFAULT" />
+            <el-option label="📐 規劃模擬模式（大區＋FIFO才數沙盤）" value="PLANNING_SANDBOX" />
+            <el-option label="🩺 依存放健康度（才數使用率）" value="CUBIC_HEALTH" />
             <el-option label="🏷️ 依區域用途（撿/庫/關）" value="ZONE_ROLE" />
             <el-option label="🗂️ 依專區/區名/大區設定" value="CATEGORY" />
             <el-option label="📦 依材積判斷設定" value="VOLUME_TYPE" />
@@ -68,7 +69,13 @@
           </div>
         </div>
 
-        <div v-if="mapColorMode === 'CUBIC_HEALTH'" class="fp-legend">
+        <div v-if="mapColorMode === 'PLANNING_SANDBOX'" class="fp-legend">
+          <span class="leg-item"><i class="leg-dot dot-cat"></i> 已規劃大區（含才數容量條）</span>
+          <span class="leg-item"><i class="leg-dot dot-borrow"></i> 沙盤試算變更中</span>
+          <span class="leg-item"><i class="leg-dot dot-err"></i> 規劃才數超載 (&gt;100%)</span>
+          <span class="leg-item"><i class="leg-dot dot-closed"></i> 🚫 關閉中</span>
+        </div>
+        <div v-else-if="mapColorMode === 'CUBIC_HEALTH'" class="fp-legend">
           <span class="leg-item"><i class="leg-dot dot-cat"></i> 🟢 健康 (40~85%)</span>
           <span class="leg-item"><i class="leg-dot dot-buy"></i> 🟡 偏低 (&lt;40%)</span>
           <span class="leg-item"><i class="leg-dot dot-borrow"></i> 🟠 緊繃 (85~100%)</span>
@@ -100,12 +107,12 @@
           <span class="leg-item"><i class="leg-dot dot-buy"></i> 僅限「採」</span>
           <span class="leg-item"><i class="leg-dot dot-borrow"></i> 僅限「借」</span>
           <span class="leg-item"><i class="leg-dot dot-closed"></i> 🚫 關閉中</span>
-          <span class="leg-item"><i class="leg-dot dot-err"></i> 含異常庫存（右側點檢視異常）</span>
+          <span class="leg-item"><i class="leg-dot dot-err"></i> 含異常庫存（含 FIFO 混放）</span>
         </div>
       </div>
     </div>
 
-    <div class="fp-workspace" :class="{ 'inspector-hidden': !showInspector }">
+    <div class="fp-workspace" :class="{ 'inspector-hidden': !showInspector, 'sandbox-wide': mapColorMode === 'PLANNING_SANDBOX' && showInspector }">
       <div class="fp-canvas-wrapper">
         <button
           v-if="!showInspector"
@@ -232,7 +239,8 @@
                   left: `${node.left}px`,
                   top: `${node.top}px`,
                   width: `${node.width}px`,
-                  height: `${node.height}px`
+                  height: `${node.height}px`,
+                  background: node.customBg || undefined
                 }"
                 :title="node.tooltip"
                 @click="node.isRack && handleRackClick(node, $event)"
@@ -240,6 +248,19 @@
                 <span class="fp-node-txt" :class="{ 'fp-vertical-txt': node.isVertical }">
                   {{ node.shortLabel }}
                 </span>
+                <!-- 規劃模擬模式下的底部迷你容量條 -->
+                <div
+                  v-if="node.isRack && mapColorMode === 'PLANNING_SANDBOX' && node.capPct !== null"
+                  class="rack-mini-cap-bar"
+                >
+                  <div
+                    class="rack-mini-cap-fill"
+                    :style="{
+                      width: `${Math.min(100, node.capPct)}%`,
+                      background: node.capPct > 100 ? '#f87171' : (node.capPct >= 85 ? '#facc15' : '#4ade80')
+                    }"
+                  ></div>
+                </div>
               </div>
 
               <div
@@ -252,10 +273,13 @@
         </div>
       </div>
 
-      <!-- 右側屬性與規則編輯面板 -->
+      <!-- 右側面板：依模式切換為「📐 規劃模擬沙盤」或「🔎 儲位屬性與規則設定」 -->
       <div v-if="showInspector" class="panel-card fp-inspector">
         <div class="panel-head row-between">
-          <span>{{ selectedMapRacks.length > 1 ? `⚡ 批次設定已選取 (${selectedMapRacks.length} 段)` : (isSysAdmin ? '🔎 儲位屬性與規則設定' : '🔎 儲位屬性與規則檢視') }}</span>
+          <span>
+            <template v-if="mapColorMode === 'PLANNING_SANDBOX'">📐 規劃模擬沙盤（大區＋FIFO才數）</template>
+            <template v-else>{{ selectedMapRacks.length > 1 ? `⚡ 批次設定已選取 (${selectedMapRacks.length} 段)` : (isSysAdmin ? '🔎 儲位屬性與規則設定' : '🔎 儲位屬性與規則檢視') }}</template>
+          </span>
           <button
             type="button"
             class="hide-inspector-btn"
@@ -266,169 +290,248 @@
           </button>
         </div>
 
-        <div v-if="selectedMapRacks.length === 0" class="fp-inspector-empty">
-          <div style="font-size: 28px; margin-bottom: 8px;">👆</div>
-          <div>目前檢視：<strong>{{ selectedMapFloor }} {{ currentZoneObj?.label }}</strong></div>
-          <div class="text-dim" style="font-size: 12px; margin-top: 8px; line-height: 1.6;">
-            • <strong>單段設定 / 存放健康度</strong>：點擊任一貨架，於右側檢視該排<strong>存放才數健康度</strong>或調整規則<br />
-            <template v-if="isSysAdmin">
-              • <strong>拖曳框選多排</strong>：直接在平面圖上<strong>按住滑鼠左鍵圈選</strong>多段貨架，即可一次批次設定格數與規則！
-            </template>
+        <!-- ==================== A. 規劃模擬模式專屬沙盤面板 ==================== -->
+        <div v-if="mapColorMode === 'PLANNING_SANDBOX'" class="fp-inspector-body">
+          <div class="insp-stat-card" style="border-color: #38bdf8;">
+            <div class="row-between" style="margin-bottom: 6px;">
+              <span class="insp-sub-title" style="margin: 0;">1️⃣ 選擇要規劃的大區／小區</span>
+              <el-radio-group v-model="sandboxLevel" size="mini">
+                <el-radio-button label="CAT">大區</el-radio-button>
+                <el-radio-button label="ZONE">小區</el-radio-button>
+              </el-radio-group>
+            </div>
+            <el-input
+              v-model="sandboxKeyword"
+              size="mini"
+              placeholder="搜尋大區或小區代碼/名稱..."
+              clearable
+              style="margin-bottom: 6px;"
+            />
+            <div class="sandbox-demand-list">
+              <div
+                v-for="item in sandboxDemandRows"
+                :key="item.token"
+                class="sandbox-demand-item"
+                :class="{ active: sandboxActiveToken === item.token }"
+                @click="sandboxActiveToken = (sandboxActiveToken === item.token ? '' : item.token)"
+              >
+                <div class="row-between">
+                  <span style="display: inline-flex; align-items: center; gap: 5px; font-weight: bold; font-size: 12px;">
+                    <i class="cat-color-dot" :style="{ background: getCategoryColor(item.catCode) }"></i>
+                    {{ item.label }}
+                  </span>
+                  <span style="font-size: 11px;" :class="item.unassignedCf > 0 ? 'text-yellow' : 'text-green'">
+                    {{ item.unassignedCf > 0 ? `尚缺 ${item.unassignedCf} 才` : '✔ 已足額' }}
+                  </span>
+                </div>
+                <div style="font-size: 11px; color: #94a3b8; margin-top: 3px; display: flex; justify-content: space-between;">
+                  <span>FIFO需求：<strong>{{ item.fifoRequiredCf }}</strong> 才 ({{ item.requiredSlots }}格)</span>
+                  <span>已配：<strong class="text-blue">{{ item.allocatedCapCf }}</strong> 才</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="insp-rule-form">
+            <div class="insp-sub-title">2️⃣ 指派至平面圖選取貨架（已選 {{ selectedMapRacks.length }} 段）</div>
+            <div v-if="selectedMapRacks.length === 0" class="text-dim" style="font-size: 11.5px; line-height: 1.5;">
+              請在左側平面圖<strong>點擊或左鍵拖曳框選</strong>目標貨架，即可將上方選取的大區／小區指派進來並試算才數。
+            </div>
+            <div v-else style="display: flex; flex-direction: column; gap: 6px;">
+              <div style="font-size: 11.5px; color: #cbd5e1;">
+                已選貨架總上限才數：<strong class="text-blue">{{ selectedRacksTotalCapCf }} 才</strong>
+              </div>
+              <el-button
+                size="mini"
+                type="primary"
+                :disabled="!sandboxActiveToken"
+                @click="assignSandboxTargetToSelected"
+              >
+                ➕ 將【{{ sandboxActiveLabel || '請先在上方選大區' }}】加入這 {{ selectedMapRacks.length }} 段
+              </el-button>
+              <el-button
+                size="mini"
+                type="warning"
+                plain
+                :disabled="!sandboxActiveToken"
+                @click="replaceSandboxTargetOnSelected"
+              >
+                🔄 僅限放【{{ sandboxActiveLabel || '請先選大區' }}】（覆蓋原條件）
+              </el-button>
+              <el-button
+                size="mini"
+                type="danger"
+                plain
+                @click="clearSandboxTargetOnSelected"
+              >
+                🧹 清空這 {{ selectedMapRacks.length }} 段的沙盤指派
+              </el-button>
+            </div>
+          </div>
+
+          <div class="insp-stat-card" style="background: rgba(15, 23, 42, 0.9);">
+            <div class="insp-sub-title">3️⃣ 沙盤推演操作</div>
+            <div style="font-size: 11.5px; color: #cbd5e1; margin-bottom: 8px;">
+              目前沙盤已調整段數：<strong class="text-yellow">{{ Object.keys(sandboxDraftMap).length }}</strong> 段
+            </div>
+            <div style="display: flex; gap: 6px;">
+              <el-button
+                size="mini"
+                plain
+                style="flex: 1;"
+                :disabled="Object.keys(sandboxDraftMap).length === 0"
+                @click="resetSandboxDraft"
+              >
+                ↩️ 重置沙盤
+              </el-button>
+              <el-button
+                v-if="isSysAdmin"
+                size="mini"
+                type="success"
+                style="flex: 1;"
+                :disabled="Object.keys(sandboxDraftMap).length === 0"
+                :loading="batchSaving"
+                @click="commitSandboxToRules"
+              >
+                💾 套用為正式規則
+              </el-button>
+            </div>
           </div>
         </div>
 
-        <!-- 單段檢視 / 設定 -->
-        <div v-else-if="selectedMapRacks.length === 1" class="fp-inspector-body">
-          <div class="insp-title-box">
-            <div class="text-blue font-bold" style="font-size: 15px;">
-              {{ currentRuleFloorKey }}<span v-if="currentZoneAreaCode"> ({{ currentZoneAreaCode }}區)</span> - {{ selectedMapRacks[0].xCode }} 排
-            </div>
-            <div class="text-dim" style="font-size: 11px;">完整標示：{{ selectedMapRacks[0].label }}</div>
-          </div>
-
-          <!-- 庫存統計 ＋ 存放才數與存放健康度卡片 -->
-          <div class="insp-stat-card">
-            <div class="row-between" style="margin-bottom: 6px; gap: 4px;">
-              <div class="insp-sub-title" style="margin: 0;">📦 目前該段庫存與才數</div>
-              <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
-                <el-button
-                  size="mini"
-                  type="primary"
-                  plain
-                  @click="openSegmentItemsModal(selectedMapRacks[0])"
-                >
-                  📦 檢視商品
-                </el-button>
-                <el-button
-                  v-if="selectedRackStats.failed > 0"
-                  size="mini"
-                  type="danger"
-                  @click="openRackExceptionDialog(selectedMapRacks[0])"
-                >
-                  🚨 異常 ({{ selectedRackStats.failed }})
-                </el-button>
-              </div>
-            </div>
-            <div v-if="selectedRackStats.total === 0 && Number(mapEditRule.max_cubic_feet || 0) <= 0" class="text-dim" style="font-size: 12px;">
-              尚無庫存資料
-            </div>
-            <div v-else class="insp-stat-grid">
-              <div>總儲位數：<strong>{{ selectedRackStats.total }}</strong></div>
-              <div>準確率：<strong :class="selectedRackStats.failed > 0 ? 'text-red' : 'text-green'">{{ selectedRackStats.accuracyPct }}%</strong></div>
-              <div>「借」筆數：<strong class="text-yellow">{{ selectedRackStats.borrowCnt }}</strong></div>
-              <div>「採」筆數：<strong class="text-blue">{{ selectedRackStats.buyCnt }}</strong></div>
-
-              <div style="grid-column: span 2; background: #1e293b; border: 1px solid #334155; border-radius: 5px; padding: 6px 8px; margin: 2px 0;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                  <span style="font-size: 11.5px; color: #cbd5e1; font-weight: bold;">📐 存放才數：</span>
-                  <span style="font-size: 12px; font-weight: bold; color: #38bdf8;">
-                    {{ selectedRackStats.usedCf }} / {{ Number(mapEditRule.max_cubic_feet || 0) > 0 ? `${mapEditRule.max_cubic_feet} 才` : '未設定上限' }}
-                  </span>
-                </div>
-                <div style="display: flex; justify-content: space-between; align-items: center;">
-                  <span style="font-size: 11.5px; color: #cbd5e1; font-weight: bold;">🩺 存放健康度：</span>
-                  <span class="health-pill" :class="selectedRackHealth.badgeClass">
-                    {{ selectedRackHealth.label }}
-                  </span>
-                </div>
-                <div v-if="Number(mapEditRule.max_cubic_feet || 0) > 0" class="st-bar-wrap" style="margin-top: 5px; height: 6px;">
-                  <div
-                    class="st-bar"
-                    :class="selectedRackHealth.barClass"
-                    :style="{ width: `${Math.min(100, selectedRackHealth.pct)}%` }"
-                  ></div>
-                </div>
-              </div>
-
-              <div style="grid-column: span 2; font-size: 11px; color: #cbd5e1;">
-                主要大區：{{ selectedRackStats.topCatsText }}
-              </div>
-              <div style="grid-column: span 2; font-size: 11px; color: #fde047;">
-                月銷分佈：A級({{ selectedRackStats.tiers?.A || 0 }}) / B級({{ selectedRackStats.tiers?.B || 0 }}) / C級({{ selectedRackStats.tiers?.C || 0 }}) / D級({{ selectedRackStats.tiers?.D || 0 }})
-              </div>
+        <!-- ==================== B. 一般模式右側面板 ==================== -->
+        <template v-else>
+          <div v-if="selectedMapRacks.length === 0" class="fp-inspector-empty">
+            <div style="font-size: 28px; margin-bottom: 8px;">👆</div>
+            <div>目前檢視：<strong>{{ selectedMapFloor }} {{ currentZoneObj?.label }}</strong></div>
+            <div class="text-dim" style="font-size: 12px; margin-top: 8px; line-height: 1.6;">
+              • <strong>單段設定 / 存放健康度</strong>：點擊任一貨架，於右側檢視該排<strong>存放才數健康度</strong>或調整規則<br />
+              <template v-if="isSysAdmin">
+                • <strong>拖曳框選多排</strong>：直接在平面圖上<strong>按住滑鼠左鍵圈選</strong>多段貨架，即可一次批次設定格數與規則！
+              </template>
             </div>
           </div>
 
-          <!-- 系統管理員專屬：可編輯規則表單 -->
-          <div v-if="isSysAdmin" class="insp-rule-form">
-            <div class="insp-sub-title">⚙️ 設定【{{ selectedMapRacks[0].label }}】屬性與規則</div>
-
-            <div style="margin-bottom: 8px;">
-              <label class="m-lbl">🏷️ 儲位標示（同步顯示於平面圖）：</label>
-              <el-input v-model="mapEditRule.zone_name" size="mini" placeholder="例如：80D07059~065A" />
+          <!-- 單段檢視 / 設定 -->
+          <div v-else-if="selectedMapRacks.length === 1" class="fp-inspector-body">
+            <div class="insp-title-box">
+              <div class="text-blue font-bold" style="font-size: 15px;">
+                {{ currentRuleFloorKey }}<span v-if="currentZoneAreaCode"> ({{ currentZoneAreaCode }}區)</span> - {{ selectedMapRacks[0].xCode }} 排
+              </div>
+              <div class="text-dim" style="font-size: 11px;">完整標示：{{ selectedMapRacks[0].label }}</div>
             </div>
 
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
-              <div>
-                <label class="m-lbl">Y軸起點 (座)：</label>
-                <el-input v-model="mapEditRule.y_start" size="mini" placeholder="001" />
-              </div>
-              <div>
-                <label class="m-lbl">Y軸終點 (座)：</label>
-                <el-input v-model="mapEditRule.y_end" size="mini" placeholder="999" />
-              </div>
-            </div>
-
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
-              <div>
-                <label class="m-lbl">層別起點：</label>
-                <el-input v-model="mapEditRule.layer_start" size="mini" placeholder="A" />
-              </div>
-              <div>
-                <label class="m-lbl">層別終點：</label>
-                <el-input v-model="mapEditRule.layer_end" size="mini" placeholder="Z" />
-              </div>
-            </div>
-
-            <!-- 🗄️ 層架規格與格數自動換算區塊 -->
-            <div class="rack-calc-box" style="margin-bottom: 8px;">
-              <div class="row-between" style="margin-bottom: 6px;">
-                <span style="font-size: 11.5px; font-weight: bold; color: #38bdf8;">🗄️ 層架規格與格數換算</span>
-                <el-checkbox v-model="mapEditRule.hasSubRack" size="mini" @change="onToggleMapEditSubRack">
-                  ＋混合層架
-                </el-checkbox>
-              </div>
-
-              <label class="m-lbl">主儲位類型：</label>
-              <el-select
-                v-model="mapEditRule.storage_type"
-                filterable
-                allow-create
-                clearable
-                size="mini"
-                placeholder="選擇儲位類型..."
-                style="width: 100%; margin-bottom: 6px;"
-                @change="recalcMapEditCubicFeet"
-              >
-                <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
-              </el-select>
-
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: center;">
-                <div>
-                  <label class="m-lbl">主格數 (板)：</label>
-                  <el-input-number
-                    v-model="mapEditRule.rack_grid_count"
-                    :min="0"
-                    :max="9999"
+            <!-- 庫存統計 ＋ 存放才數與存放健康度卡片 -->
+            <div class="insp-stat-card">
+              <div class="row-between" style="margin-bottom: 6px; gap: 4px;">
+                <div class="insp-sub-title" style="margin: 0;">📦 目前該段庫存與才數</div>
+                <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
+                  <el-button
                     size="mini"
-                    style="width: 100%;"
-                    @change="recalcMapEditCubicFeet"
-                  />
+                    type="primary"
+                    plain
+                    @click="openSegmentItemsModal(selectedMapRacks[0])"
+                  >
+                    📦 檢視商品
+                  </el-button>
+                  <el-button
+                    v-if="selectedRackStats.failed > 0"
+                    size="mini"
+                    type="danger"
+                    @click="openRackExceptionDialog(selectedMapRacks[0])"
+                  >
+                    🚨 異常 ({{ selectedRackStats.failed }})
+                  </el-button>
                 </div>
-                <div class="unit-cf-hint">
-                  單格：<strong>{{ mapEditMainUnitCf > 0 ? `${mapEditMainUnitCf}才` : '未定義' }}</strong>
+              </div>
+              <div v-if="selectedRackStats.total === 0 && Number(mapEditRule.max_cubic_feet || 0) <= 0" class="text-dim" style="font-size: 12px;">
+                尚無庫存資料
+              </div>
+              <div v-else class="insp-stat-grid">
+                <div>總儲位數：<strong>{{ selectedRackStats.total }}</strong></div>
+                <div>準確率：<strong :class="selectedRackStats.failed > 0 ? 'text-red' : 'text-green'">{{ selectedRackStats.accuracyPct }}%</strong></div>
+                <div>「借」筆數：<strong class="text-yellow">{{ selectedRackStats.borrowCnt }}</strong></div>
+                <div>「採」筆數：<strong class="text-blue">{{ selectedRackStats.buyCnt }}</strong></div>
+
+                <div style="grid-column: span 2; background: #1e293b; border: 1px solid #334155; border-radius: 5px; padding: 6px 8px; margin: 2px 0;">
+                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                    <span style="font-size: 11.5px; color: #cbd5e1; font-weight: bold;">📐 存放才數：</span>
+                    <span style="font-size: 12px; font-weight: bold; color: #38bdf8;">
+                      {{ selectedRackStats.usedCf }} / {{ Number(mapEditRule.max_cubic_feet || 0) > 0 ? `${mapEditRule.max_cubic_feet} 才` : '未設定上限' }}
+                    </span>
+                  </div>
+                  <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <span style="font-size: 11.5px; color: #cbd5e1; font-weight: bold;">🩺 存放健康度：</span>
+                    <span class="health-pill" :class="selectedRackHealth.badgeClass">
+                      {{ selectedRackHealth.label }}
+                    </span>
+                  </div>
+                  <div v-if="Number(mapEditRule.max_cubic_feet || 0) > 0" class="st-bar-wrap" style="margin-top: 5px; height: 6px;">
+                    <div
+                      class="st-bar"
+                      :class="selectedRackHealth.barClass"
+                      :style="{ width: `${Math.min(100, selectedRackHealth.pct)}%` }"
+                    ></div>
+                  </div>
+                </div>
+
+                <div style="grid-column: span 2; font-size: 11px; color: #cbd5e1;">
+                  主要大區：{{ selectedRackStats.topCatsText }}
+                </div>
+                <div style="grid-column: span 2; font-size: 11px; color: #fde047;">
+                  月銷分佈：A級({{ selectedRackStats.tiers?.A || 0 }}) / B級({{ selectedRackStats.tiers?.B || 0 }}) / C級({{ selectedRackStats.tiers?.C || 0 }}) / D級({{ selectedRackStats.tiers?.D || 0 }})
+                </div>
+              </div>
+            </div>
+
+            <!-- 系統管理員專屬：可編輯規則表單 -->
+            <div v-if="isSysAdmin" class="insp-rule-form">
+              <div class="insp-sub-title">⚙️ 設定【{{ selectedMapRacks[0].label }}】屬性與規則</div>
+
+              <div style="margin-bottom: 8px;">
+                <label class="m-lbl">🏷️ 儲位標示（同步顯示於平面圖）：</label>
+                <el-input v-model="mapEditRule.zone_name" size="mini" placeholder="例如：80D07059~065A" />
+              </div>
+
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
+                <div>
+                  <label class="m-lbl">Y軸起點 (座)：</label>
+                  <el-input v-model="mapEditRule.y_start" size="mini" placeholder="001" />
+                </div>
+                <div>
+                  <label class="m-lbl">Y軸終點 (座)：</label>
+                  <el-input v-model="mapEditRule.y_end" size="mini" placeholder="999" />
                 </div>
               </div>
 
-              <div v-if="mapEditRule.hasSubRack" style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed #334155;">
-                <label class="m-lbl">混合副儲位類型（如紙抽）：</label>
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
+                <div>
+                  <label class="m-lbl">層別起點：</label>
+                  <el-input v-model="mapEditRule.layer_start" size="mini" placeholder="A" />
+                </div>
+                <div>
+                  <label class="m-lbl">層別終點：</label>
+                  <el-input v-model="mapEditRule.layer_end" size="mini" placeholder="Z" />
+                </div>
+              </div>
+
+              <!-- 🗄️ 層架規格與格數自動換算區塊 -->
+              <div class="rack-calc-box" style="margin-bottom: 8px;">
+                <div class="row-between" style="margin-bottom: 6px;">
+                  <span style="font-size: 11.5px; font-weight: bold; color: #38bdf8;">🗄️ 層架規格與格數換算</span>
+                  <el-checkbox v-model="mapEditRule.hasSubRack" size="mini" @change="onToggleMapEditSubRack">
+                    ＋混合層架
+                  </el-checkbox>
+                </div>
+
+                <label class="m-lbl">主儲位類型：</label>
                 <el-select
-                  v-model="mapEditRule.sub_storage_type"
+                  v-model="mapEditRule.storage_type"
                   filterable
                   allow-create
                   clearable
                   size="mini"
-                  placeholder="選擇副儲位類型..."
+                  placeholder="選擇儲位類型..."
                   style="width: 100%; margin-bottom: 6px;"
                   @change="recalcMapEditCubicFeet"
                 >
@@ -437,9 +540,9 @@
 
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: center;">
                   <div>
-                    <label class="m-lbl">副格數 (板)：</label>
+                    <label class="m-lbl">主格數 (板)：</label>
                     <el-input-number
-                      v-model="mapEditRule.sub_rack_grid_count"
+                      v-model="mapEditRule.rack_grid_count"
                       :min="0"
                       :max="9999"
                       size="mini"
@@ -448,336 +551,369 @@
                     />
                   </div>
                   <div class="unit-cf-hint">
-                    單格：<strong>{{ mapEditSubUnitCf > 0 ? `${mapEditSubUnitCf}才` : '未定義' }}</strong>
+                    單格：<strong>{{ mapEditMainUnitCf > 0 ? `${mapEditMainUnitCf}才` : '未定義' }}</strong>
+                  </div>
+                </div>
+
+                <div v-if="mapEditRule.hasSubRack" style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed #334155;">
+                  <label class="m-lbl">混合副儲位類型（如紙抽）：</label>
+                  <el-select
+                    v-model="mapEditRule.sub_storage_type"
+                    filterable
+                    allow-create
+                    clearable
+                    size="mini"
+                    placeholder="選擇副儲位類型..."
+                    style="width: 100%; margin-bottom: 6px;"
+                    @change="recalcMapEditCubicFeet"
+                  >
+                    <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
+                  </el-select>
+
+                  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: center;">
+                    <div>
+                      <label class="m-lbl">副格數 (板)：</label>
+                      <el-input-number
+                        v-model="mapEditRule.sub_rack_grid_count"
+                        :min="0"
+                        :max="9999"
+                        size="mini"
+                        style="width: 100%;"
+                        @change="recalcMapEditCubicFeet"
+                      />
+                    </div>
+                    <div class="unit-cf-hint">
+                      單格：<strong>{{ mapEditSubUnitCf > 0 ? `${mapEditSubUnitCf}才` : '未定義' }}</strong>
+                    </div>
                   </div>
                 </div>
               </div>
+
+              <label class="m-lbl">🏷️ 區域用途屬性：</label>
+              <el-select v-model="mapEditRule.zone_role" size="mini" style="width: 100%; margin-bottom: 8px;">
+                <el-option label="🛒 撿貨區" value="PICK" />
+                <el-option label="📦 庫區" value="STORAGE" />
+                <el-option label="🔄 庫區+撿貨區" value="BOTH" />
+                <el-option label="🚫 關閉中" value="CLOSED" />
+              </el-select>
+
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
+                <div>
+                  <label class="m-lbl">📐 才數上限 (才)：</label>
+                  <el-input-number
+                    v-model="mapEditRule.max_cubic_feet"
+                    :min="0"
+                    :max="99999"
+                    :step="5"
+                    :precision="1"
+                    size="mini"
+                    style="width: 100%;"
+                  />
+                </div>
+                <div>
+                  <label class="m-lbl">📏 層架長度 (公尺)：</label>
+                  <el-input-number
+                    v-model="mapEditRule.rack_length_m"
+                    :min="0.5"
+                    :max="200"
+                    :step="0.5"
+                    size="mini"
+                    style="width: 100%;"
+                  />
+                </div>
+              </div>
+
+              <label class="m-lbl">① 第一順位｜允許借 / 採：</label>
+              <el-select v-model="mapEditRule.allowed_trade" size="mini" style="width: 100%; margin-bottom: 8px;">
+                <el-option label="借採皆可" value="ALL" />
+                <el-option label="僅限「借」" value="借" />
+                <el-option label="僅限「採」" value="採" />
+              </el-select>
+
+              <label class="m-lbl">② 第二順位｜主條件類別：</label>
+              <el-select
+                v-model="mapEditRule.target_type"
+                size="mini"
+                style="width: 100%; margin-bottom: 6px;"
+                @change="mapEditRule.allowed_targets = []"
+              >
+                <el-option label="不限（跳過第二順位）" value="NONE" />
+                <el-option label="① 商品ID**區（專區優先）" value="GROUP" />
+                <el-option label="② 區名（帶區編）" value="ZONE" />
+                <el-option label="③ 大區名（帶大區編）" value="CAT" />
+              </el-select>
+
+              <template v-if="mapEditRule.target_type !== 'NONE'">
+                <label class="m-lbl">② 第二順位｜子條件明細（可多選）：</label>
+                <el-select
+                  v-model="mapEditRule.allowed_targets"
+                  multiple
+                  collapse-tags
+                  filterable
+                  size="mini"
+                  :placeholder="`請搜尋並多選${targetTypeLabelMap[mapEditRule.target_type]}...`"
+                  style="width: 100%; margin-bottom: 8px;"
+                >
+                  <el-option
+                    v-for="opt in getSubOptionsByType(mapEditRule.target_type)"
+                    :key="opt.value"
+                    :label="opt.label"
+                    :value="opt.value"
+                  />
+                </el-select>
+              </template>
+
+              <label class="m-lbl">③ 第三順位｜允許材積判斷（可多選）：</label>
+              <el-select
+                v-model="mapEditRule.allowed_volumes"
+                multiple
+                collapse-tags
+                size="mini"
+                placeholder="暫不設定（不限材積）"
+                style="width: 100%; margin-bottom: 8px;"
+              >
+                <el-option v-for="v in volumeTypeOptions" :key="v" :label="v" :value="v" />
+              </el-select>
+
+              <label class="m-lbl">④ 第四順位｜允許月銷量級距（可多選）：</label>
+              <el-select
+                v-model="mapEditRule.allowed_sales_tiers"
+                multiple
+                collapse-tags
+                size="mini"
+                placeholder="暫不設定（不限月銷級距）"
+                style="width: 100%; margin-bottom: 10px;"
+              >
+                <el-option :label="`A級爆品 (≥${modeSettings.tierA_min})`" value="A" />
+                <el-option :label="`B級常銷 (${modeSettings.tierB_min}~${modeSettings.tierA_min - 1})`" value="B" />
+                <el-option :label="`C級慢銷 (${modeSettings.tierC_min}~${modeSettings.tierB_min - 1})`" value="C" />
+                <el-option label="D級滯銷 (0)" value="D" />
+              </el-select>
+
+              <el-button type="primary" size="mini" style="width: 100%;" :loading="batchSaving" @click="saveMapRackRule">
+                💾 儲存【{{ selectedMapRacks[0].shortLabel || selectedMapRacks[0].xCode }}】設定並重算
+              </el-button>
             </div>
 
-            <label class="m-lbl">🏷️ 區域用途屬性：</label>
-            <el-select v-model="mapEditRule.zone_role" size="mini" style="width: 100%; margin-bottom: 8px;">
-              <el-option label="🛒 撿貨區" value="PICK" />
-              <el-option label="📦 庫區" value="STORAGE" />
-              <el-option label="🔄 庫區+撿貨區" value="BOTH" />
-              <el-option label="🚫 關閉中" value="CLOSED" />
-            </el-select>
+            <!-- 非系統管理員：唯讀規則檢視 -->
+            <div v-else class="insp-rule-form">
+              <div class="insp-sub-title">🔒 目前排號規則（唯讀檢視）</div>
+              <div style="font-size: 12px; color: #cbd5e1; line-height: 1.8;">
+                <div>
+                  • 儲位類型：
+                  <strong>
+                    {{ mapEditRule.storage_type || '未設定' }}
+                    <template v-if="mapEditRule.rack_grid_count > 0"> ×{{ mapEditRule.rack_grid_count }}格</template>
+                    <template v-if="mapEditRule.hasSubRack && mapEditRule.sub_rack_grid_count > 0"> ＋ {{ mapEditRule.sub_storage_type }} ×{{ mapEditRule.sub_rack_grid_count }}格</template>
+                  </strong>
+                </div>
+                <div>• 設定存放才數：<strong>{{ Number(mapEditRule.max_cubic_feet || 0) > 0 ? `${mapEditRule.max_cubic_feet} 才` : '未設定' }}</strong></div>
+                <div>• 格號範圍：<strong>{{ mapEditRule.y_start }} ~ {{ mapEditRule.y_end }}</strong></div>
+                <div>• 層別範圍：<strong>{{ mapEditRule.layer_start }} ~ {{ mapEditRule.layer_end }}</strong></div>
+                <div>• 區域用途：<strong>{{ zoneRoleLabelMap[mapEditRule.zone_role] || '撿貨區' }}</strong></div>
+                <div>• ① 允許借/採：<strong>{{ mapEditRule.allowed_trade === 'ALL' ? '借採皆可' : '僅限「' + mapEditRule.allowed_trade + '」' }}</strong></div>
+                <div>
+                  • ② 專區/區名/大區：
+                  <strong>{{ mapEditRule.allowed_targets?.length ? mapEditRule.allowed_targets.map(formatTargetToken).join('、') : '不限' }}</strong>
+                </div>
+                <div>
+                  • ③ 材積判斷：
+                  <strong>{{ mapEditRule.allowed_volumes?.length ? mapEditRule.allowed_volumes.join('、') : '不限' }}</strong>
+                </div>
+                <div>
+                  • ④ 月銷級距：
+                  <strong>{{ mapEditRule.allowed_sales_tiers?.length ? mapEditRule.allowed_sales_tiers.join('、') + '級' : '不限' }}</strong>
+                </div>
+              </div>
+              <div class="text-dim" style="font-size: 11px; margin-top: 8px;">
+                ※ 僅限系統管理員 (admin) 可修改儲位規則。
+              </div>
+            </div>
+          </div>
 
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
-              <div>
-                <label class="m-lbl">📐 才數上限 (才)：</label>
+          <!-- 多段批次設定 -->
+          <div v-else-if="isSysAdmin" class="fp-inspector-body">
+            <div class="insp-title-box">
+              <div class="text-yellow font-bold" style="font-size: 14px;">
+                已選取 {{ selectedMapRacks.length }} 段貨架
+              </div>
+              <div class="selected-tags-box">
+                <span v-for="(rk, idx) in selectedMapRacks" :key="rk.uid || idx" class="mini-rack-tag">
+                  {{ rk.shortLabel || rk.xCode }}
+                </span>
+              </div>
+            </div>
+
+            <div class="insp-rule-form">
+              <div class="insp-sub-title">⚡ 批次套用設定（僅更新有調整的欄位）</div>
+
+              <label class="m-lbl">🗄️ 主儲位類型（實際層架規格）：</label>
+              <el-select
+                v-model="mapBatchForm.storage_type"
+                filterable
+                allow-create
+                size="mini"
+                style="width: 100%; margin-bottom: 8px;"
+              >
+                <el-option label="（維持各排原設定）" value="KEEP" />
+                <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
+              </el-select>
+
+              <!-- 批次格數自動換算才數 -->
+              <div class="rack-calc-box" style="margin-bottom: 8px;">
+                <div class="row-between" style="margin-bottom: 6px;">
+                  <el-checkbox v-model="mapBatchForm.applyGridCounts" size="mini">
+                    <strong>📐 依格數自動換算才數</strong>
+                  </el-checkbox>
+                  <el-checkbox v-if="mapBatchForm.applyGridCounts" v-model="mapBatchForm.hasSubRack" size="mini">
+                    ＋混合副層架
+                  </el-checkbox>
+                </div>
+                <div v-if="mapBatchForm.applyGridCounts">
+                  <label class="m-lbl">主層架格數 (板)：</label>
+                  <el-input-number v-model="mapBatchForm.rack_grid_count" :min="0" :max="9999" size="mini" style="width: 100%; margin-bottom: 6px;" />
+                  <template v-if="mapBatchForm.hasSubRack">
+                    <label class="m-lbl">副儲位類型（如紙抽）：</label>
+                    <el-select v-model="mapBatchForm.sub_storage_type" filterable allow-create size="mini" style="width: 100%; margin-bottom: 6px;">
+                      <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
+                    </el-select>
+                    <label class="m-lbl">副層架格數 (板)：</label>
+                    <el-input-number v-model="mapBatchForm.sub_rack_grid_count" :min="0" :max="9999" size="mini" style="width: 100%;" />
+                  </template>
+                </div>
+              </div>
+
+              <label class="m-lbl">🏷️ 區域用途屬性：</label>
+              <el-select v-model="mapBatchForm.zone_role" size="mini" style="width: 100%; margin-bottom: 8px;">
+                <el-option label="（維持各排原設定）" value="KEEP" />
+                <el-option label="🛒 撿貨區" value="PICK" />
+                <el-option label="📦 庫區" value="STORAGE" />
+                <el-option label="🔄 庫區+撿貨區" value="BOTH" />
+                <el-option label="🚫 關閉中" value="CLOSED" />
+              </el-select>
+
+              <div v-if="!mapBatchForm.applyGridCounts">
+                <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
+                  <label class="m-lbl" style="margin: 0;">📐 手動才數上限（才）：</label>
+                  <el-checkbox v-model="mapBatchForm.applyMaxCubicFeet" size="mini">套用此才數</el-checkbox>
+                </div>
                 <el-input-number
-                  v-model="mapEditRule.max_cubic_feet"
+                  v-model="mapBatchForm.max_cubic_feet"
+                  :disabled="!mapBatchForm.applyMaxCubicFeet"
                   :min="0"
                   :max="99999"
                   :step="5"
                   :precision="1"
                   size="mini"
-                  style="width: 100%;"
+                  style="width: 100%; margin-bottom: 8px;"
                 />
               </div>
-              <div>
-                <label class="m-lbl">📏 層架長度 (公尺)：</label>
-                <el-input-number
-                  v-model="mapEditRule.rack_length_m"
-                  :min="0.5"
-                  :max="200"
-                  :step="0.5"
-                  size="mini"
-                  style="width: 100%;"
-                />
-              </div>
-            </div>
 
-            <label class="m-lbl">① 第一順位｜允許借 / 採：</label>
-            <el-select v-model="mapEditRule.allowed_trade" size="mini" style="width: 100%; margin-bottom: 8px;">
-              <el-option label="借採皆可" value="ALL" />
-              <el-option label="僅限「借」" value="借" />
-              <el-option label="僅限「採」" value="採" />
-            </el-select>
-
-            <label class="m-lbl">② 第二順位｜主條件類別：</label>
-            <el-select
-              v-model="mapEditRule.target_type"
-              size="mini"
-              style="width: 100%; margin-bottom: 6px;"
-              @change="mapEditRule.allowed_targets = []"
-            >
-              <el-option label="不限（跳過第二順位）" value="NONE" />
-              <el-option label="① 商品ID**區（專區優先）" value="GROUP" />
-              <el-option label="② 區名（帶區編）" value="ZONE" />
-              <el-option label="③ 大區名（帶大區編）" value="CAT" />
-            </el-select>
-
-            <template v-if="mapEditRule.target_type !== 'NONE'">
-              <label class="m-lbl">② 第二順位｜子條件明細（可多選）：</label>
-              <el-select
-                v-model="mapEditRule.allowed_targets"
-                multiple
-                collapse-tags
-                filterable
-                size="mini"
-                :placeholder="`請搜尋並多選${targetTypeLabelMap[mapEditRule.target_type]}...`"
-                style="width: 100%; margin-bottom: 8px;"
-              >
-                <el-option
-                  v-for="opt in getSubOptionsByType(mapEditRule.target_type)"
-                  :key="opt.value"
-                  :label="opt.label"
-                  :value="opt.value"
-                />
-              </el-select>
-            </template>
-
-            <label class="m-lbl">③ 第三順位｜允許材積判斷（可多選）：</label>
-            <el-select
-              v-model="mapEditRule.allowed_volumes"
-              multiple
-              collapse-tags
-              size="mini"
-              placeholder="暫不設定（不限材積）"
-              style="width: 100%; margin-bottom: 8px;"
-            >
-              <el-option v-for="v in volumeTypeOptions" :key="v" :label="v" :value="v" />
-            </el-select>
-
-            <label class="m-lbl">④ 第四順位｜允許月銷量級距（可多選）：</label>
-            <el-select
-              v-model="mapEditRule.allowed_sales_tiers"
-              multiple
-              collapse-tags
-              size="mini"
-              placeholder="暫不設定（不限月銷級距）"
-              style="width: 100%; margin-bottom: 10px;"
-            >
-              <el-option :label="`A級爆品 (≥${modeSettings.tierA_min})`" value="A" />
-              <el-option :label="`B級常銷 (${modeSettings.tierB_min}~${modeSettings.tierA_min - 1})`" value="B" />
-              <el-option :label="`C級慢銷 (${modeSettings.tierC_min}~${modeSettings.tierB_min - 1})`" value="C" />
-              <el-option label="D級滯銷 (0)" value="D" />
-            </el-select>
-
-            <el-button type="primary" size="mini" style="width: 100%;" :loading="batchSaving" @click="saveMapRackRule">
-              💾 儲存【{{ selectedMapRacks[0].shortLabel || selectedMapRacks[0].xCode }}】設定並重算
-            </el-button>
-          </div>
-
-          <!-- 非系統管理員：唯讀規則檢視 -->
-          <div v-else class="insp-rule-form">
-            <div class="insp-sub-title">🔒 目前排號規則（唯讀檢視）</div>
-            <div style="font-size: 12px; color: #cbd5e1; line-height: 1.8;">
-              <div>
-                • 儲位類型：
-                <strong>
-                  {{ mapEditRule.storage_type || '未設定' }}
-                  <template v-if="mapEditRule.rack_grid_count > 0"> ×{{ mapEditRule.rack_grid_count }}格</template>
-                  <template v-if="mapEditRule.hasSubRack && mapEditRule.sub_rack_grid_count > 0"> ＋ {{ mapEditRule.sub_storage_type }} ×{{ mapEditRule.sub_rack_grid_count }}格</template>
-                </strong>
-              </div>
-              <div>• 設定存放才數：<strong>{{ Number(mapEditRule.max_cubic_feet || 0) > 0 ? `${mapEditRule.max_cubic_feet} 才` : '未設定' }}</strong></div>
-              <div>• 格號範圍：<strong>{{ mapEditRule.y_start }} ~ {{ mapEditRule.y_end }}</strong></div>
-              <div>• 層別範圍：<strong>{{ mapEditRule.layer_start }} ~ {{ mapEditRule.layer_end }}</strong></div>
-              <div>• 區域用途：<strong>{{ zoneRoleLabelMap[mapEditRule.zone_role] || '撿貨區' }}</strong></div>
-              <div>• ① 允許借/採：<strong>{{ mapEditRule.allowed_trade === 'ALL' ? '借採皆可' : '僅限「' + mapEditRule.allowed_trade + '」' }}</strong></div>
-              <div>
-                • ② 專區/區名/大區：
-                <strong>{{ mapEditRule.allowed_targets?.length ? mapEditRule.allowed_targets.map(formatTargetToken).join('、') : '不限' }}</strong>
-              </div>
-              <div>
-                • ③ 材積判斷：
-                <strong>{{ mapEditRule.allowed_volumes?.length ? mapEditRule.allowed_volumes.join('、') : '不限' }}</strong>
-              </div>
-              <div>
-                • ④ 月銷級距：
-                <strong>{{ mapEditRule.allowed_sales_tiers?.length ? mapEditRule.allowed_sales_tiers.join('、') + '級' : '不限' }}</strong>
-              </div>
-            </div>
-            <div class="text-dim" style="font-size: 11px; margin-top: 8px;">
-              ※ 僅限系統管理員 (admin) 可修改儲位規則。
-            </div>
-          </div>
-        </div>
-
-        <!-- 多段批次設定 -->
-        <div v-else-if="isSysAdmin" class="fp-inspector-body">
-          <div class="insp-title-box">
-            <div class="text-yellow font-bold" style="font-size: 14px;">
-              已選取 {{ selectedMapRacks.length }} 段貨架
-            </div>
-            <div class="selected-tags-box">
-              <span v-for="(rk, idx) in selectedMapRacks" :key="rk.uid || idx" class="mini-rack-tag">
-                {{ rk.shortLabel || rk.xCode }}
-              </span>
-            </div>
-          </div>
-
-          <div class="insp-rule-form">
-            <div class="insp-sub-title">⚡ 批次套用設定（僅更新有調整的欄位）</div>
-
-            <label class="m-lbl">🗄️ 主儲位類型（實際層架規格）：</label>
-            <el-select
-              v-model="mapBatchForm.storage_type"
-              filterable
-              allow-create
-              size="mini"
-              style="width: 100%; margin-bottom: 8px;"
-            >
-              <el-option label="（維持各排原設定）" value="KEEP" />
-              <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
-            </el-select>
-
-            <!-- 批次格數自動換算才數 -->
-            <div class="rack-calc-box" style="margin-bottom: 8px;">
-              <div class="row-between" style="margin-bottom: 6px;">
-                <el-checkbox v-model="mapBatchForm.applyGridCounts" size="mini">
-                  <strong>📐 依格數自動換算才數</strong>
-                </el-checkbox>
-                <el-checkbox v-if="mapBatchForm.applyGridCounts" v-model="mapBatchForm.hasSubRack" size="mini">
-                  ＋混合副層架
-                </el-checkbox>
-              </div>
-              <div v-if="mapBatchForm.applyGridCounts">
-                <label class="m-lbl">主層架格數 (板)：</label>
-                <el-input-number v-model="mapBatchForm.rack_grid_count" :min="0" :max="9999" size="mini" style="width: 100%; margin-bottom: 6px;" />
-                <template v-if="mapBatchForm.hasSubRack">
-                  <label class="m-lbl">副儲位類型（如紙抽）：</label>
-                  <el-select v-model="mapBatchForm.sub_storage_type" filterable allow-create size="mini" style="width: 100%; margin-bottom: 6px;">
-                    <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
-                  </el-select>
-                  <label class="m-lbl">副層架格數 (板)：</label>
-                  <el-input-number v-model="mapBatchForm.sub_rack_grid_count" :min="0" :max="9999" size="mini" style="width: 100%;" />
-                </template>
-              </div>
-            </div>
-
-            <label class="m-lbl">🏷️ 區域用途屬性：</label>
-            <el-select v-model="mapBatchForm.zone_role" size="mini" style="width: 100%; margin-bottom: 8px;">
-              <el-option label="（維持各排原設定）" value="KEEP" />
-              <el-option label="🛒 撿貨區" value="PICK" />
-              <el-option label="📦 庫區" value="STORAGE" />
-              <el-option label="🔄 庫區+撿貨區" value="BOTH" />
-              <el-option label="🚫 關閉中" value="CLOSED" />
-            </el-select>
-
-            <div v-if="!mapBatchForm.applyGridCounts">
               <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-                <label class="m-lbl" style="margin: 0;">📐 手動才數上限（才）：</label>
-                <el-checkbox v-model="mapBatchForm.applyMaxCubicFeet" size="mini">套用此才數</el-checkbox>
+                <label class="m-lbl" style="margin: 0;">📏 層架長度（公尺）：</label>
+                <el-checkbox v-model="mapBatchForm.applyLength" size="mini">套用此長度</el-checkbox>
               </div>
               <el-input-number
-                v-model="mapBatchForm.max_cubic_feet"
-                :disabled="!mapBatchForm.applyMaxCubicFeet"
-                :min="0"
-                :max="99999"
-                :step="5"
-                :precision="1"
+                v-model="mapBatchForm.rack_length_m"
+                :disabled="!mapBatchForm.applyLength"
+                :min="0.5"
+                :max="200"
+                :step="0.5"
                 size="mini"
                 style="width: 100%; margin-bottom: 8px;"
               />
-            </div>
 
-            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-              <label class="m-lbl" style="margin: 0;">📏 層架長度（公尺）：</label>
-              <el-checkbox v-model="mapBatchForm.applyLength" size="mini">套用此長度</el-checkbox>
-            </div>
-            <el-input-number
-              v-model="mapBatchForm.rack_length_m"
-              :disabled="!mapBatchForm.applyLength"
-              :min="0.5"
-              :max="200"
-              :step="0.5"
-              size="mini"
-              style="width: 100%; margin-bottom: 8px;"
-            />
+              <label class="m-lbl">① 第一順位｜允許借 / 採：</label>
+              <el-select v-model="mapBatchForm.allowed_trade" size="mini" style="width: 100%; margin-bottom: 8px;">
+                <el-option label="（維持各排原設定）" value="KEEP" />
+                <el-option label="借採皆可" value="ALL" />
+                <el-option label="僅限「借」" value="借" />
+                <el-option label="僅限「採」" value="採" />
+              </el-select>
 
-            <label class="m-lbl">① 第一順位｜允許借 / 採：</label>
-            <el-select v-model="mapBatchForm.allowed_trade" size="mini" style="width: 100%; margin-bottom: 8px;">
-              <el-option label="（維持各排原設定）" value="KEEP" />
-              <el-option label="借採皆可" value="ALL" />
-              <el-option label="僅限「借」" value="借" />
-              <el-option label="僅限「採」" value="採" />
-            </el-select>
-
-            <label class="m-lbl">② 第二順位｜主條件類別：</label>
-            <el-select
-              v-model="mapBatchForm.target_type"
-              size="mini"
-              style="width: 100%; margin-bottom: 6px;"
-              @change="mapBatchForm.allowed_targets = []"
-            >
-              <el-option label="（維持各排原設定）" value="KEEP" />
-              <el-option label="清除為不限" value="NONE" />
-              <el-option label="① 商品ID**區（專區優先）" value="GROUP" />
-              <el-option label="② 區名（帶區編）" value="ZONE" />
-              <el-option label="③ 大區名（帶大區編）" value="CAT" />
-            </el-select>
-
-            <template v-if="['GROUP', 'ZONE', 'CAT'].includes(mapBatchForm.target_type)">
-              <label class="m-lbl">② 第二順位｜子條件明細（可多選）：</label>
+              <label class="m-lbl">② 第二順位｜主條件類別：</label>
               <el-select
-                v-model="mapBatchForm.allowed_targets"
+                v-model="mapBatchForm.target_type"
+                size="mini"
+                style="width: 100%; margin-bottom: 6px;"
+                @change="mapBatchForm.allowed_targets = []"
+              >
+                <el-option label="（維持各排原設定）" value="KEEP" />
+                <el-option label="清除為不限" value="NONE" />
+                <el-option label="① 商品ID**區（專區優先）" value="GROUP" />
+                <el-option label="② 區名（帶區編）" value="ZONE" />
+                <el-option label="③ 大區名（帶大區編）" value="CAT" />
+              </el-select>
+
+              <template v-if="['GROUP', 'ZONE', 'CAT'].includes(mapBatchForm.target_type)">
+                <label class="m-lbl">② 第二順位｜子條件明細（可多選）：</label>
+                <el-select
+                  v-model="mapBatchForm.allowed_targets"
+                  multiple
+                  collapse-tags
+                  filterable
+                  size="mini"
+                  :placeholder="`請搜尋並多選${targetTypeLabelMap[mapBatchForm.target_type]}...`"
+                  style="width: 100%; margin-bottom: 8px;"
+                >
+                  <el-option
+                    v-for="opt in getSubOptionsByType(mapBatchForm.target_type)"
+                    :key="opt.value"
+                    :label="opt.label"
+                    :value="opt.value"
+                  />
+                </el-select>
+              </template>
+
+              <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
+                <label class="m-lbl" style="margin: 0;">③ 允許材積判斷：</label>
+                <el-checkbox v-model="mapBatchForm.applyVolumes" size="mini">覆蓋材積</el-checkbox>
+              </div>
+              <el-select
+                v-model="mapBatchForm.allowed_volumes"
+                :disabled="!mapBatchForm.applyVolumes"
                 multiple
                 collapse-tags
-                filterable
                 size="mini"
-                :placeholder="`請搜尋並多選${targetTypeLabelMap[mapBatchForm.target_type]}...`"
+                placeholder="勾選右側後選擇材積（留空=不限）"
                 style="width: 100%; margin-bottom: 8px;"
               >
-                <el-option
-                  v-for="opt in getSubOptionsByType(mapBatchForm.target_type)"
-                  :key="opt.value"
-                  :label="opt.label"
-                  :value="opt.value"
-                />
+                <el-option v-for="v in volumeTypeOptions" :key="v" :label="v" :value="v" />
               </el-select>
-            </template>
 
-            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-              <label class="m-lbl" style="margin: 0;">③ 允許材積判斷：</label>
-              <el-checkbox v-model="mapBatchForm.applyVolumes" size="mini">覆蓋材積</el-checkbox>
+              <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
+                <label class="m-lbl" style="margin: 0;">④ 允許月銷量級距：</label>
+                <el-checkbox v-model="mapBatchForm.applyTiers" size="mini">覆蓋月銷</el-checkbox>
+              </div>
+              <el-select
+                v-model="mapBatchForm.allowed_sales_tiers"
+                :disabled="!mapBatchForm.applyTiers"
+                multiple
+                collapse-tags
+                size="mini"
+                placeholder="勾選右側後選擇級距（留空=不限）"
+                style="width: 100%; margin-bottom: 10px;"
+              >
+                <el-option :label="`A級爆品 (≥${modeSettings.tierA_min})`" value="A" />
+                <el-option :label="`B級常銷 (${modeSettings.tierB_min}~${modeSettings.tierA_min - 1})`" value="B" />
+                <el-option :label="`C級慢銷 (${modeSettings.tierC_min}~${modeSettings.tierB_min - 1})`" value="C" />
+                <el-option label="D級滯銷 (0)" value="D" />
+              </el-select>
+
+              <el-button type="success" size="mini" style="width: 100%;" :loading="batchSaving" @click="saveMapBatchRules">
+                ⚡ 批次套用至這 {{ selectedMapRacks.length }} 段並重算
+              </el-button>
             </div>
-            <el-select
-              v-model="mapBatchForm.allowed_volumes"
-              :disabled="!mapBatchForm.applyVolumes"
-              multiple
-              collapse-tags
-              size="mini"
-              placeholder="勾選右側後選擇材積（留空=不限）"
-              style="width: 100%; margin-bottom: 8px;"
-            >
-              <el-option v-for="v in volumeTypeOptions" :key="v" :label="v" :value="v" />
-            </el-select>
-
-            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-              <label class="m-lbl" style="margin: 0;">④ 允許月銷量級距：</label>
-              <el-checkbox v-model="mapBatchForm.applyTiers" size="mini">覆蓋月銷</el-checkbox>
-            </div>
-            <el-select
-              v-model="mapBatchForm.allowed_sales_tiers"
-              :disabled="!mapBatchForm.applyTiers"
-              multiple
-              collapse-tags
-              size="mini"
-              placeholder="勾選右側後選擇級距（留空=不限）"
-              style="width: 100%; margin-bottom: 10px;"
-            >
-              <el-option :label="`A級爆品 (≥${modeSettings.tierA_min})`" value="A" />
-              <el-option :label="`B級常銷 (${modeSettings.tierB_min}~${modeSettings.tierA_min - 1})`" value="B" />
-              <el-option :label="`C級慢銷 (${modeSettings.tierC_min}~${modeSettings.tierB_min - 1})`" value="C" />
-              <el-option label="D級滯銷 (0)" value="D" />
-            </el-select>
-
-            <el-button type="success" size="mini" style="width: 100%;" :loading="batchSaving" @click="saveMapBatchRules">
-              ⚡ 批次套用至這 {{ selectedMapRacks.length }} 段並重算
-            </el-button>
           </div>
-        </div>
+        </template>
       </div>
     </div>
 
-    <!-- Modal S: 該段存放商品明細視窗（支援全欄位點擊排序、分頁、搜尋與 Excel 匯出） -->
+    <!-- Modal S: 該段存放商品明細視窗（含庫齡、FIFO 混放狀態、全欄位排序與 Excel 匯出） -->
     <el-dialog
       v-model="segmentItemsModal.visible"
       :title="`📦 儲位存放商品明細（${segmentItemsModal.title}｜共 ${segmentItemsModal.summary.itemCount} 筆）`"
-      width="92%"
+      width="94%"
       top="4vh"
       append-to-body
       class="dark-dialog"
@@ -790,9 +926,12 @@
               size="mini"
               placeholder="搜尋商品ID、商品名稱、儲位或大區..."
               clearable
-              style="width: 260px;"
+              style="width: 250px;"
               @input="segmentItemsModal.page = 1"
             />
+            <el-checkbox v-model="segmentItemsModal.onlyFifoMixed" size="mini" border @change="segmentItemsModal.page = 1">
+              ⚠️ 僅看 FIFO 混放異常 ({{ segmentItemsModal.summary.fifoMixedCount || 0 }})
+            </el-checkbox>
             <span class="seg-stat-pill">
               品項筆數：<strong>{{ filteredSegmentItems.length }}</strong> 筆
             </span>
@@ -824,6 +963,8 @@
                 <th class="sortable-th" @click="toggleSegmentSort('sku_name')">商品名稱 <span class="sort-ind">{{ getSegmentSortIcon('sku_name') }}</span></th>
                 <th class="sortable-th" @click="toggleSegmentSort('trade_type')">借/採 <span class="sort-ind">{{ getSegmentSortIcon('trade_type') }}</span></th>
                 <th class="sortable-th" @click="toggleSegmentSort('qty')">庫存數(PCS) <span class="sort-ind">{{ getSegmentSortIcon('qty') }}</span></th>
+                <th class="sortable-th" @click="toggleSegmentSort('age')">庫齡(天) <span class="sort-ind">{{ getSegmentSortIcon('age') }}</span></th>
+                <th class="sortable-th" @click="toggleSegmentSort('fifo_mixed')">FIFO狀態 <span class="sort-ind">{{ getSegmentSortIcon('fifo_mixed') }}</span></th>
                 <th class="sortable-th" @click="toggleSegmentSort('unit_cubic_feet')">單品才數 <span class="sort-ind">{{ getSegmentSortIcon('unit_cubic_feet') }}</span></th>
                 <th class="sortable-th" @click="toggleSegmentSort('total_cubic_feet')">總才數 <span class="sort-ind">{{ getSegmentSortIcon('total_cubic_feet') }}</span></th>
                 <th class="sortable-th" @click="toggleSegmentSort('cat_display')">大區 <span class="sort-ind">{{ getSegmentSortIcon('cat_display') }}</span></th>
@@ -834,9 +975,13 @@
             </thead>
             <tbody>
               <tr v-if="paginatedSegmentItems.length === 0">
-                <td colspan="12" class="empty-td">此段目前無存放任何商品資料</td>
+                <td colspan="14" class="empty-td">此段目前無符合條件的商品資料</td>
               </tr>
-              <tr v-for="(it, idx) in paginatedSegmentItems" :key="`${it.bin_code}-${it.sku_id}-${idx}`">
+              <tr
+                v-for="(it, idx) in paginatedSegmentItems"
+                :key="`${it.bin_code}-${it.sku_id}-${it.age}-${idx}`"
+                :class="{ 'closed-rule-row': it.fifo_mixed }"
+              >
                 <td class="text-dim">{{ (segmentItemsModal.page - 1) * segmentItemsModal.pageSize + idx + 1 }}</td>
                 <td class="text-yellow font-bold">{{ it.bin_code }}</td>
                 <td class="text-blue font-bold">{{ it.sku_id }}</td>
@@ -847,6 +992,15 @@
                   <span v-else class="text-dim">-</span>
                 </td>
                 <td class="font-bold">{{ it.qty.toLocaleString() }}</td>
+                <td class="font-bold" :class="it.age >= 180 ? 'text-red' : (it.age >= 90 ? 'text-yellow' : 'text-green')">
+                  {{ it.age }} 天
+                </td>
+                <td style="white-space: nowrap;">
+                  <span v-if="it.fifo_mixed" class="health-pill health-overload" :title="`同儲位混放：${it.fifo_ages_text}`">
+                    ⚠️ 混放 ({{ it.fifo_ages_text }})
+                  </span>
+                  <span v-else class="text-green" style="font-size: 11px;">✔ 單一庫齡</span>
+                </td>
                 <td class="text-dim">{{ it.unit_cubic_feet }}</td>
                 <td class="text-yellow font-bold">{{ it.total_cubic_feet }}</td>
                 <td>{{ it.cat_code ? `${it.cat_code}-${it.cat_name}` : (it.cat_name || '-') }}</td>
@@ -907,6 +1061,7 @@
               <th>商品名稱</th>
               <th>儲位</th>
               <th>PCS數</th>
+              <th>庫齡</th>
               <th>大區編</th>
               <th>大區名</th>
               <th>區編</th>
@@ -922,13 +1077,14 @@
           </thead>
           <tbody>
             <tr v-if="rackExceptionList.length === 0">
-              <td colspan="15" class="empty-td">此段目前無異常明細資料</td>
+              <td colspan="16" class="empty-td">此段目前無異常明細資料</td>
             </tr>
             <tr v-for="(item, idx) in rackExceptionList" :key="idx">
               <td class="text-blue font-bold clickable-sku" @click="$copySkuId(item.sku_id)">{{ item.sku_id }}</td>
               <td class="text-left clickable-prod-name" @click="$openProductWeb(item.sku_id)">{{ item.sku_name }}</td>
               <td class="text-yellow font-bold">{{ item.bin_code }}</td>
               <td class="font-bold">{{ item.qty }}</td>
+              <td>{{ item.age ?? 0 }}天</td>
               <td>{{ item.cat_code || '-' }}</td>
               <td>{{ item.cat_name || '-' }}</td>
               <td>{{ item.zone_id || '-' }}</td>
@@ -954,9 +1110,16 @@
 
 <script>
 import axios from 'axios'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
 import { FLOOR_MODULES } from '../../utils/floorLayoutData.js'
+
+const CAT_PALETTE = {
+  DA: '#0284c7', DB: '#16a34a', DC: '#4f46e5', DD: '#db2777', DE: '#d97706',
+  DF: '#0d9488', DG: '#2563eb', DH: '#7c3aed', DI: '#e11d48', DJ: '#059669',
+  DM: '#ea580c', DN: '#9333ea', DP: '#dc2626', DQ: '#0891b2', DR: '#4338ca',
+  DS: '#1d4ed8', DW: '#c026d3', DX: '#65a30d', DY: '#0369a1', KA: '#b45309'
+}
 
 export default {
   name: 'StorageFloorplanTab',
@@ -974,6 +1137,7 @@ export default {
   data() {
     return {
       batchSaving: false,
+      sandboxLoading: false,
       selectedMapFloor: '2F',
       selectedZoneId: '2F-E-A',
       mapZoom: 1.15,
@@ -981,6 +1145,13 @@ export default {
       mapMultiSelectMode: false,
       selectedMapRacks: [],
       showInspector: true,
+
+      // 規劃模擬沙盤狀態
+      sandboxLevel: 'CAT',
+      sandboxKeyword: '',
+      sandboxActiveToken: '',
+      sandboxDemand: { categories: [], zones: [] },
+      sandboxDraftMap: {}, // key: `${ruleFloor}|${xCode}|${yStart}~${yEnd}` -> { targets: string[] }
 
       storageTypeOptions: ['AGV層架', 'AGV層架-紙抽', '重型層架', '重型層架-低', '落地儲位', '自動化板式', '鐵櫃', '中型層架(格)', '小藍格'],
       volumeTypeOptions: ['小材積', '大材積', '超大材'],
@@ -1002,11 +1173,12 @@ export default {
         loading: false,
         title: '',
         keyword: '',
+        onlyFifoMixed: false,
         sortKey: 'total_cubic_feet',
         sortOrder: 'desc',
         page: 1,
         pageSize: 50,
-        summary: { itemCount: 0, totalQty: 0, totalCf: 0 },
+        summary: { itemCount: 0, totalQty: 0, totalCf: 0, fifoMixedCount: 0 },
         items: Object.freeze([])
       },
 
@@ -1063,24 +1235,95 @@ export default {
     }
   },
   computed: {
+    sandboxActiveLabel() {
+      if (!this.sandboxActiveToken) return ''
+      return this.formatTargetToken(this.sandboxActiveToken)
+    },
+    sandboxDemandRows() {
+      const list = this.sandboxLevel === 'ZONE' ? (this.sandboxDemand.zones || []) : (this.sandboxDemand.categories || [])
+      const kw = (this.sandboxKeyword || '').trim().toLowerCase()
+      const filtered = !kw ? list : list.filter(x => x.label.toLowerCase().includes(kw) || x.code.toLowerCase().includes(kw))
+
+      // 統計目前規則＋沙盤草稿中，已分配給各 token 的總上限才數
+      const capByToken = new Map()
+      const addCap = (tok, cf) => {
+        if (!tok) return
+        capByToken.set(tok, (capByToken.get(tok) || 0) + cf)
+        if (tok.startsWith('ZONE:')) {
+          const zCode = tok.slice(5).split('|')[0] || ''
+          const cCode = zCode.slice(0, 2)
+          if (cCode) {
+            const catItem = (this.sandboxDemand.categories || []).find(c => c.code === cCode)
+            if (catItem) capByToken.set(catItem.token, (capByToken.get(catItem.token) || 0) + cf)
+          }
+        }
+      }
+
+      this.rules.forEach(r => {
+        if (!r.enabled || r.zone_role === 'CLOSED') return
+        const segKey = `${r.floor}|${r.x_start}|${r.y_start || '001'}~${r.y_end || '999'}`
+        const draft = this.sandboxDraftMap[segKey]
+        const targets = draft ? draft.targets : (r.allowed_targets || [])
+        const cap = Number(r.max_cubic_feet || 0)
+        if (cap > 0 && targets.length > 0) {
+          const share = cap / targets.length
+          targets.forEach(t => addCap(t, share))
+        }
+      })
+
+      Object.entries(this.sandboxDraftMap).forEach(([segKey, draft]) => {
+        if (draft.isNewRule) {
+          const cap = Number(draft.max_cubic_feet || 0)
+          const targets = draft.targets || []
+          if (cap > 0 && targets.length > 0) {
+            const share = cap / targets.length
+            targets.forEach(t => addCap(t, share))
+          }
+        }
+      })
+
+      return filtered.map(item => {
+        const allocated = Number((capByToken.get(item.token) || 0).toFixed(1))
+        const unassigned = Number(Math.max(0, item.fifoRequiredCf - allocated).toFixed(1))
+        return {
+          ...item,
+          allocatedCapCf: allocated,
+          unassignedCf: unassigned
+        }
+      })
+    },
+    selectedRacksTotalCapCf() {
+      let sum = 0
+      this.selectedMapRacks.forEach(rk => {
+        const p = this.buildRulePayloadForX(rk)
+        sum += Number(p.max_cubic_feet || 0)
+      })
+      return Number(sum.toFixed(1))
+    },
     filteredSegmentItems() {
       const kw = (this.segmentItemsModal.keyword || '').trim().toLowerCase()
-      const list = !kw
-        ? [...this.segmentItemsModal.items]
-        : this.segmentItemsModal.items.filter(it =>
-            it.sku_id.toLowerCase().includes(kw) ||
-            it.sku_name.toLowerCase().includes(kw) ||
-            it.bin_code.toLowerCase().includes(kw) ||
-            (it.cat_name || '').toLowerCase().includes(kw) ||
-            (it.zone_name || '').toLowerCase().includes(kw)
-          )
+      const onlyFifo = Boolean(this.segmentItemsModal.onlyFifoMixed)
+      const list = this.segmentItemsModal.items.filter(it => {
+        if (onlyFifo && !it.fifo_mixed) return false
+        if (!kw) return true
+        return (
+          it.sku_id.toLowerCase().includes(kw) ||
+          it.sku_name.toLowerCase().includes(kw) ||
+          it.bin_code.toLowerCase().includes(kw) ||
+          (it.cat_name || '').toLowerCase().includes(kw) ||
+          (it.zone_name || '').toLowerCase().includes(kw)
+        )
+      })
 
       const key = this.segmentItemsModal.sortKey
       const dir = this.segmentItemsModal.sortOrder === 'asc' ? 1 : -1
       if (!key) return list
 
-      const numericKeys = new Set(['qty', 'unit_cubic_feet', 'total_cubic_feet', 'monthly_sales'])
-      return list.sort((a, b) => {
+      const numericKeys = new Set(['qty', 'age', 'unit_cubic_feet', 'total_cubic_feet', 'monthly_sales'])
+      return [...list].sort((a, b) => {
+        if (key === 'fifo_mixed') {
+          return ((a.fifo_mixed ? 1 : 0) - (b.fifo_mixed ? 1 : 0)) * dir
+        }
         if (numericKeys.has(key)) {
           return (Number(a[key] || 0) - Number(b[key] || 0)) * dir
         }
@@ -1223,14 +1466,31 @@ export default {
         const rule = findRuleForSegment(xCode, label)
         const xStat = this.computeSegmentStats(xCode, label, hasSlot)
         const zRole = rule?.zone_role || zoneObj.defaultRole || 'PICK'
-        const targets = rule?.allowed_targets || []
+
+        const segKey = this.getSandboxKeyForRack({ xCode, label })
+        const draft = this.sandboxDraftMap[segKey]
+        const targets = draft ? draft.targets : (rule?.allowed_targets || [])
         const vols = rule?.allowed_volumes || []
         const maxCf = Number(rule?.max_cubic_feet || 0)
         const usedCf = Number(xStat?.usedCf || 0)
         const health = this.evaluateCubicHealth(usedCf, maxCf)
 
         let statusClass = 'fp-status-unset'
-        if (this.mapColorMode === 'CUBIC_HEALTH') {
+        let customBg = ''
+        let capPct = maxCf > 0 ? Number(((usedCf / maxCf) * 100).toFixed(1)) : null
+
+        if (this.mapColorMode === 'PLANNING_SANDBOX') {
+          if (zRole === 'CLOSED') {
+            statusClass = 'fp-status-closed'
+          } else if (targets.length > 0) {
+            const firstTok = String(targets[0] || '')
+            const cCode = firstTok.startsWith('CAT:')
+              ? firstTok.slice(4).split('|')[0]
+              : (firstTok.startsWith('ZONE:') ? firstTok.slice(5).split('|')[0].slice(0, 2) : '')
+            customBg = this.getCategoryColor(cCode)
+            statusClass = draft ? 'fp-status-borrow' : 'fp-status-cat'
+          }
+        } else if (this.mapColorMode === 'CUBIC_HEALTH') {
           statusClass = health.mapClass
         } else if (this.mapColorMode === 'ZONE_ROLE') {
           if (zRole === 'CLOSED') statusClass = 'fp-status-closed'
@@ -1263,19 +1523,26 @@ export default {
           : ''
         const stTypeText = rule?.storage_type ? `｜層架：${rule.storage_type}${mainGridSuffix}${subGridSuffix}` : ''
         const layerText = rule ? `（${rule.layer_start || 'A'}~${rule.layer_end || 'Z'}層）` : ''
-        const targetText = targets.length ? `｜限定：${targets.map(this.formatTargetToken).join('、')}` : ''
+        const targetText = targets.length ? `｜${draft ? '[沙盤]' : ''}限定：${targets.map(this.formatTargetToken).join('、')}` : ''
         const volText = vols.length ? `｜材積：${vols.join('/')}` : ''
         const cfText = `\n存放才數：${usedCf} / ${maxCf > 0 ? maxCf + ' 才' : '未設定'}（${health.label}）`
         const ruleText = rule
           ? `用途：【${roleLabel}】${layerText}${stTypeText}｜借採：${rule.allowed_trade === 'ALL' ? '皆可' : '僅限' + rule.allowed_trade}${targetText}${volText}${rule.allowed_sales_tiers?.length ? '｜月銷：' + rule.allowed_sales_tiers.join('/') + '級' : ''}`
-          : `預設用途：【${roleLabel}】（尚未建立獨立規則）`
+          : `預設用途：【${roleLabel}】（尚未建立獨立規則）${targetText}`
         const statText = xStat ? `\n現況：共 ${xStat.total} 筆（合格 ${xStat.passed} / 異常 ${xStat.failed}）${cfText}` : cfText
         const m = String(label).match(/80([A-Z0-9]{2,4}\d{2,3})/)
+        const baseShort = widthPx >= 110 ? label : (m ? m[1] : xCode)
+        const sandboxBadge = (this.mapColorMode === 'PLANNING_SANDBOX' && targets.length > 0 && widthPx >= 85)
+          ? `${baseShort}｜${this.formatTargetToken(targets[0]).replace(/^(大區|區):/, '')}`
+          : baseShort
+
         return {
           statusClass,
+          customBg,
+          capPct,
           hasError: Boolean(xStat && xStat.failed > 0),
           tooltip: `${label}（排號 ${xCode}）\n${ruleText}${statText}`,
-          shortLabel: widthPx >= 110 ? label : (m ? m[1] : xCode)
+          shortLabel: sandboxBadge
         }
       }
 
@@ -1300,6 +1567,8 @@ export default {
             isRack: false,
             isVertical: false,
             statusClass: '',
+            customBg: '',
+            capPct: null,
             hasError: false,
             tooltip: `${rm.label} (${rm.w}m × ${rm.h}m)`
           })
@@ -1322,6 +1591,8 @@ export default {
             isRack: true,
             isVertical: h > w * 1.4,
             statusClass: dec.statusClass,
+            customBg: dec.customBg,
+            capPct: dec.capPct,
             hasError: dec.hasError,
             tooltip: dec.tooltip
           })
@@ -1403,7 +1674,7 @@ export default {
         }
 
         const effectiveLabel = isRack ? resolveEffectiveLabel(xCode, label) : label
-        const dec = isRack ? decorateRack(xCode, effectiveLabel, w) : { statusClass: '', hasError: false, tooltip: label, shortLabel: label }
+        const dec = isRack ? decorateRack(xCode, effectiveLabel, w) : { statusClass: '', customBg: '', capPct: null, hasError: false, tooltip: label, shortLabel: label }
         return {
           uid: `${zoneObj.id}-c-${cIdx}`,
           left,
@@ -1416,6 +1687,8 @@ export default {
           isRack,
           isVertical: h > w * 1.4 && isRack,
           statusClass: dec.statusClass,
+          customBg: dec.customBg,
+          capPct: dec.capPct,
           hasError: dec.hasError,
           tooltip: dec.tooltip
         }
@@ -1472,12 +1745,126 @@ export default {
     window.removeEventListener('mouseup', this.onCanvasMouseUp)
   },
   methods: {
+    getCategoryColor(catCode) {
+      return CAT_PALETTE[String(catCode || '').toUpperCase()] || '#047857'
+    },
+    async onColorModeChange(val) {
+      if (val === 'PLANNING_SANDBOX') {
+        this.showInspector = true
+        if ((this.sandboxDemand.categories || []).length === 0) {
+          await this.fetchPlanningDemand()
+        }
+      }
+    },
+    async fetchPlanningDemand() {
+      this.sandboxLoading = true
+      try {
+        const res = await axios.get('/api/storage-accuracy/planning-demand')
+        if (res.data?.success) {
+          this.sandboxDemand = {
+            categories: res.data.categories || [],
+            zones: res.data.zones || []
+          }
+        }
+      } catch (e) {
+        ElMessage.error('載入規劃需求才數失敗：' + (e.response?.data?.message || e.message))
+      } finally {
+        this.sandboxLoading = false
+      }
+    },
+    getSandboxKeyForRack(rk) {
+      const range = this.parseRackYRange(rk.label, rk.xCode)
+      const y1 = range.hasYRange ? String(range.yStart).padStart(3, '0') : '001'
+      const y2 = range.hasYRange ? String(range.yEnd).padStart(3, '0') : '999'
+      return `${this.currentRuleFloorKey}|${rk.xCode}|${y1}~${y2}`
+    },
+    assignSandboxTargetToSelected() {
+      if (!this.sandboxActiveToken || this.selectedMapRacks.length === 0) return
+      const next = { ...this.sandboxDraftMap }
+      this.selectedMapRacks.forEach(rk => {
+        const base = this.buildRulePayloadForX(rk)
+        const key = this.getSandboxKeyForRack(rk)
+        const existing = next[key] ? next[key].targets : (base.allowed_targets || [])
+        const merged = Array.from(new Set([...existing, this.sandboxActiveToken]))
+        next[key] = {
+          payload: base,
+          isNewRule: !base.id,
+          max_cubic_feet: Number(base.max_cubic_feet || 0),
+          targets: merged
+        }
+      })
+      this.sandboxDraftMap = next
+      ElMessage.success(`已於沙盤將【${this.sandboxActiveLabel}】加入 ${this.selectedMapRacks.length} 段貨架`)
+    },
+    replaceSandboxTargetOnSelected() {
+      if (!this.sandboxActiveToken || this.selectedMapRacks.length === 0) return
+      const next = { ...this.sandboxDraftMap }
+      this.selectedMapRacks.forEach(rk => {
+        const base = this.buildRulePayloadForX(rk)
+        const key = this.getSandboxKeyForRack(rk)
+        next[key] = {
+          payload: base,
+          isNewRule: !base.id,
+          max_cubic_feet: Number(base.max_cubic_feet || 0),
+          targets: [this.sandboxActiveToken]
+        }
+      })
+      this.sandboxDraftMap = next
+      ElMessage.success(`已於沙盤將 ${this.selectedMapRacks.length} 段貨架設為僅限【${this.sandboxActiveLabel}】`)
+    },
+    clearSandboxTargetOnSelected() {
+      if (this.selectedMapRacks.length === 0) return
+      const next = { ...this.sandboxDraftMap }
+      this.selectedMapRacks.forEach(rk => {
+        const base = this.buildRulePayloadForX(rk)
+        const key = this.getSandboxKeyForRack(rk)
+        next[key] = {
+          payload: base,
+          isNewRule: !base.id,
+          max_cubic_feet: Number(base.max_cubic_feet || 0),
+          targets: []
+        }
+      })
+      this.sandboxDraftMap = next
+    },
+    resetSandboxDraft() {
+      this.sandboxDraftMap = {}
+      ElMessage.info('已重置沙盤推演草稿')
+    },
+    commitSandboxToRules() {
+      const entries = Object.values(this.sandboxDraftMap)
+      if (entries.length === 0) return
+      ElMessageBox.confirm(`確定要將沙盤調整的 ${entries.length} 段儲位大區配置正式寫入系統規則嗎？`, '套用沙盤規劃確認', {
+        confirmButtonText: '確定套用',
+        cancelButtonText: '取消',
+        type: 'warning'
+      }).then(async () => {
+        this.batchSaving = true
+        try {
+          const payloads = entries.map(ent => ({
+            ...ent.payload,
+            allowed_targets: [...ent.targets]
+          }))
+          for (let i = 0; i < payloads.length; i += 10) {
+            const chunk = payloads.slice(i, i + 10)
+            await Promise.all(chunk.map(rule => axios.post('/api/storage-accuracy/rules/save', { rule }, this.adminHeaders)))
+          }
+          this.sandboxDraftMap = {}
+          this.$emit('refresh')
+          ElMessage.success(`🎉 已成功將 ${payloads.length} 段沙盤規劃套用為正式規則！`)
+        } catch (e) {
+          ElMessage.error('套用沙盤規則失敗：' + (e.response?.data?.message || e.message))
+        } finally {
+          this.batchSaving = false
+        }
+      }).catch(() => {})
+    },
     toggleSegmentSort(key) {
       if (this.segmentItemsModal.sortKey === key) {
         this.segmentItemsModal.sortOrder = this.segmentItemsModal.sortOrder === 'asc' ? 'desc' : 'asc'
       } else {
         this.segmentItemsModal.sortKey = key
-        const defaultDescKeys = new Set(['qty', 'unit_cubic_feet', 'total_cubic_feet', 'monthly_sales'])
+        const defaultDescKeys = new Set(['qty', 'age', 'fifo_mixed', 'unit_cubic_feet', 'total_cubic_feet', 'monthly_sales'])
         this.segmentItemsModal.sortOrder = defaultDescKeys.has(key) ? 'desc' : 'asc'
       }
       this.segmentItemsModal.page = 1
@@ -1499,11 +1886,12 @@ export default {
         loading: true,
         title: `${this.currentRuleFloorKey} - ${rackObj.label || rackObj.xCode} (${y1}~${y2}座 ${l1}~${l2}層)`,
         keyword: '',
+        onlyFifoMixed: false,
         sortKey: 'total_cubic_feet',
         sortOrder: 'desc',
         page: 1,
         pageSize: 50,
-        summary: { itemCount: 0, totalQty: 0, totalCf: 0 },
+        summary: { itemCount: 0, totalQty: 0, totalCf: 0, fifoMixedCount: 0 },
         items: Object.freeze([])
       }
       try {
@@ -1519,7 +1907,7 @@ export default {
           }
         })
         if (res.data?.success) {
-          this.segmentItemsModal.summary = res.data.summary || { itemCount: 0, totalQty: 0, totalCf: 0 }
+          this.segmentItemsModal.summary = res.data.summary || { itemCount: 0, totalQty: 0, totalCf: 0, fifoMixedCount: 0 }
           this.segmentItemsModal.items = Object.freeze(res.data.items || [])
         }
       } catch (e) {
@@ -1530,11 +1918,12 @@ export default {
     },
     exportSegmentItemsExcel() {
       const rows = [
-        ['儲位', '商品ID', '商品名稱', '借/採', '庫存數(PCS)', '單品才數', '總才數', '大區編', '大區名', '區編', '區名', '材積判斷', '月銷量', '月銷級距']
+        ['儲位', '商品ID', '商品名稱', '借/採', '庫存數(PCS)', '庫齡(天)', 'FIFO狀態', '混放明細', '單品才數', '總才數', '大區編', '大區名', '區編', '區名', '材積判斷', '月銷量', '月銷級距']
       ]
       this.filteredSegmentItems.forEach(it => {
         rows.push([
-          it.bin_code, it.sku_id, it.sku_name, it.trade_type, it.qty,
+          it.bin_code, it.sku_id, it.sku_name, it.trade_type, it.qty, it.age,
+          it.fifo_mixed ? 'FIFO混放異常' : '正常', it.fifo_ages_text || '',
           it.unit_cubic_feet, it.total_cubic_feet, it.cat_code, it.cat_name,
           it.zone_id, it.zone_name, it.volume_type, it.monthly_sales, it.sales_tier_label
         ])
@@ -1650,8 +2039,10 @@ export default {
 
         if (this.selectedMapRacks.length > 0) {
           this.showInspector = true
-          if (this.selectedMapRacks.length === 1) this.loadSingleRackRule(this.selectedMapRacks[0])
-          else this.resetMapBatchForm()
+          if (this.mapColorMode !== 'PLANNING_SANDBOX') {
+            if (this.selectedMapRacks.length === 1) this.loadSingleRackRule(this.selectedMapRacks[0])
+            else this.resetMapBatchForm()
+          }
         }
       }
     },
@@ -1833,8 +2224,10 @@ export default {
       })
       this.selectedMapRacks = Array.from(uniqueMap.values())
       if (this.selectedMapRacks.length > 0) this.showInspector = true
-      if (this.selectedMapRacks.length === 1) this.loadSingleRackRule(this.selectedMapRacks[0])
-      else if (this.selectedMapRacks.length > 1) this.resetMapBatchForm()
+      if (this.mapColorMode !== 'PLANNING_SANDBOX') {
+        if (this.selectedMapRacks.length === 1) this.loadSingleRackRule(this.selectedMapRacks[0])
+        else if (this.selectedMapRacks.length > 1) this.resetMapBatchForm()
+      }
     },
     openRackExceptionDialog(target) {
       const rackObj = typeof target === 'object' ? target : { xCode: target, label: target }
@@ -1844,11 +2237,11 @@ export default {
     },
     exportRackExceptionsExcel() {
       const rows = [
-        ['商品ID', '商品名稱', '儲位', 'PCS數', '大區編', '大區名', '區編', '區名', '材積判斷', '總才數', '月銷量', '建議擺放樓層', '區域', '層架類型(依總才數判斷)', '異常原因']
+        ['商品ID', '商品名稱', '儲位', 'PCS數', '庫齡(天)', '大區編', '大區名', '區編', '區名', '材積判斷', '總才數', '月銷量', '建議擺放樓層', '區域', '層架類型(依總才數判斷)', '異常原因']
       ]
       this.rackExceptionList.forEach(item => {
         rows.push([
-          item.sku_id, item.sku_name, item.bin_code, item.qty, item.cat_code || '', item.cat_name || '',
+          item.sku_id, item.sku_name, item.bin_code, item.qty, item.age ?? 0, item.cat_code || '', item.cat_name || '',
           item.zone_id || '', item.zone_name || '', item.volume_type || item.vol_type || '',
           item.total_cubic_feet ?? 0, item.monthly_sales, item.suggested_floor || '',
           item.suggested_area || '', item.suggested_rack_type || '', item.reason
@@ -1871,8 +2264,10 @@ export default {
       } else {
         this.selectedMapRacks = [node]
       }
-      if (this.selectedMapRacks.length === 1) this.loadSingleRackRule(this.selectedMapRacks[0])
-      else if (this.selectedMapRacks.length > 1) this.resetMapBatchForm()
+      if (this.mapColorMode !== 'PLANNING_SANDBOX') {
+        if (this.selectedMapRacks.length === 1) this.loadSingleRackRule(this.selectedMapRacks[0])
+        else if (this.selectedMapRacks.length > 1) this.resetMapBatchForm()
+      }
     },
     resetMapBatchForm() {
       this.mapBatchForm = {
@@ -2074,6 +2469,7 @@ export default {
 .sortable-th { cursor: pointer; user-select: none; }
 .sortable-th:hover { background: #1e293b !important; color: #38bdf8 !important; }
 .sort-ind { font-size: 10px; color: #38bdf8; margin-left: 2px; }
+.closed-rule-row td { background: rgba(239, 68, 68, 0.08) !important; }
 
 .seg-stat-pill {
   background: #1e293b;
@@ -2083,6 +2479,42 @@ export default {
   padding: 4px 10px;
   border-radius: 5px;
 }
+
+.sandbox-demand-list {
+  max-height: 245px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.sandbox-demand-item {
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 5px;
+  padding: 6px 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.sandbox-demand-item:hover { border-color: #38bdf8; }
+.sandbox-demand-item.active {
+  background: rgba(2, 132, 199, 0.24);
+  border-color: #facc15;
+  box-shadow: 0 0 6px rgba(250, 204, 21, 0.4);
+}
+.cat-color-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+
+.rack-mini-cap-bar {
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  bottom: 1px;
+  height: 3px;
+  background: rgba(15, 23, 42, 0.75);
+  border-radius: 2px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.rack-mini-cap-fill { height: 100%; }
 
 .fp-toolbar { padding: 8px 12px; flex-shrink: 0; gap: 8px; }
 .fp-floor-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -2107,6 +2539,7 @@ export default {
 .fp-zoom-controls { display: flex; align-items: center; gap: 6px; }
 
 .fp-workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 340px; gap: 10px; }
+.fp-workspace.sandbox-wide { grid-template-columns: 1fr 375px; }
 .fp-workspace.inspector-hidden { grid-template-columns: 1fr; }
 .hide-inspector-btn { background: #1e293b; border: 1px solid #475569; color: #cbd5e1; font-size: 11px; padding: 2px 8px; border-radius: 4px; cursor: pointer; }
 .reopen-inspector-btn { position: absolute; top: 12px; right: 16px; z-index: 45; background: rgba(30, 41, 59, 0.95); border: 1px solid #38bdf8; color: #38bdf8; font-size: 12px; font-weight: bold; padding: 7px 12px; border-radius: 8px; cursor: pointer; }

@@ -151,7 +151,7 @@
                 <button
                   type="button"
                   class="cf-inspect-btn"
-                  title="點擊檢視該段存放之全部商品明細"
+                  title="點擊檢視該段存放之全部商品明細（含庫齡與 FIFO 混放檢查）"
                   @click="openSegmentItemsModal(item.raw)"
                 >
                   📦 {{ item.metric.usedCf }}
@@ -237,11 +237,11 @@
       </div>
     </div>
 
-    <!-- Modal S: 該段存放商品明細視窗（支援全欄位點擊排序、分頁、搜尋與 Excel 匯出） -->
+    <!-- Modal S: 該段存放商品明細視窗（含庫齡、FIFO 混放狀態、全欄位排序與 Excel 匯出） -->
     <el-dialog
       v-model="segmentItemsModal.visible"
       :title="`📦 儲位存放商品明細（${segmentItemsModal.title}｜共 ${segmentItemsModal.summary.itemCount} 筆）`"
-      width="92%"
+      width="94%"
       top="4vh"
       append-to-body
       class="dark-dialog"
@@ -254,9 +254,12 @@
               size="mini"
               placeholder="搜尋商品ID、商品名稱、儲位或大區..."
               clearable
-              style="width: 260px;"
+              style="width: 250px;"
               @input="segmentItemsModal.page = 1"
             />
+            <el-checkbox v-model="segmentItemsModal.onlyFifoMixed" size="mini" border @change="segmentItemsModal.page = 1">
+              ⚠️ 僅看 FIFO 混放異常 ({{ segmentItemsModal.summary.fifoMixedCount || 0 }})
+            </el-checkbox>
             <span class="seg-stat-pill">
               品項筆數：<strong>{{ filteredSegmentItems.length }}</strong> 筆
             </span>
@@ -288,6 +291,8 @@
                 <th class="sortable-th" @click="toggleSegmentSort('sku_name')">商品名稱 <span class="sort-ind">{{ getSegmentSortIcon('sku_name') }}</span></th>
                 <th class="sortable-th" @click="toggleSegmentSort('trade_type')">借/採 <span class="sort-ind">{{ getSegmentSortIcon('trade_type') }}</span></th>
                 <th class="sortable-th" @click="toggleSegmentSort('qty')">庫存數(PCS) <span class="sort-ind">{{ getSegmentSortIcon('qty') }}</span></th>
+                <th class="sortable-th" @click="toggleSegmentSort('age')">庫齡(天) <span class="sort-ind">{{ getSegmentSortIcon('age') }}</span></th>
+                <th class="sortable-th" @click="toggleSegmentSort('fifo_mixed')">FIFO狀態 <span class="sort-ind">{{ getSegmentSortIcon('fifo_mixed') }}</span></th>
                 <th class="sortable-th" @click="toggleSegmentSort('unit_cubic_feet')">單品才數 <span class="sort-ind">{{ getSegmentSortIcon('unit_cubic_feet') }}</span></th>
                 <th class="sortable-th" @click="toggleSegmentSort('total_cubic_feet')">總才數 <span class="sort-ind">{{ getSegmentSortIcon('total_cubic_feet') }}</span></th>
                 <th class="sortable-th" @click="toggleSegmentSort('cat_display')">大區 <span class="sort-ind">{{ getSegmentSortIcon('cat_display') }}</span></th>
@@ -298,9 +303,13 @@
             </thead>
             <tbody>
               <tr v-if="paginatedSegmentItems.length === 0">
-                <td colspan="12" class="empty-td">此段目前無存放任何商品資料</td>
+                <td colspan="14" class="empty-td">此段目前無符合條件的商品資料</td>
               </tr>
-              <tr v-for="(it, idx) in paginatedSegmentItems" :key="`${it.bin_code}-${it.sku_id}-${idx}`">
+              <tr
+                v-for="(it, idx) in paginatedSegmentItems"
+                :key="`${it.bin_code}-${it.sku_id}-${it.age}-${idx}`"
+                :class="{ 'closed-rule-row': it.fifo_mixed }"
+              >
                 <td class="text-dim">{{ (segmentItemsModal.page - 1) * segmentItemsModal.pageSize + idx + 1 }}</td>
                 <td class="text-yellow font-bold">{{ it.bin_code }}</td>
                 <td class="text-blue font-bold">{{ it.sku_id }}</td>
@@ -311,6 +320,15 @@
                   <span v-else class="text-dim">-</span>
                 </td>
                 <td class="font-bold">{{ it.qty.toLocaleString() }}</td>
+                <td class="font-bold" :class="it.age >= 180 ? 'text-red' : (it.age >= 90 ? 'text-yellow' : 'text-green')">
+                  {{ it.age }} 天
+                </td>
+                <td style="white-space: nowrap;">
+                  <span v-if="it.fifo_mixed" class="health-pill health-overload" :title="`同儲位混放：${it.fifo_ages_text}`">
+                    ⚠️ 混放 ({{ it.fifo_ages_text }})
+                  </span>
+                  <span v-else class="text-green" style="font-size: 11px;">✔ 單一庫齡</span>
+                </td>
                 <td class="text-dim">{{ it.unit_cubic_feet }}</td>
                 <td class="text-yellow font-bold">{{ it.total_cubic_feet }}</td>
                 <td>{{ it.cat_code ? `${it.cat_code}-${it.cat_name}` : (it.cat_name || '-') }}</td>
@@ -900,11 +918,12 @@ export default {
         loading: false,
         title: '',
         keyword: '',
+        onlyFifoMixed: false,
         sortKey: 'total_cubic_feet',
         sortOrder: 'desc',
         page: 1,
         pageSize: 50,
-        summary: { itemCount: 0, totalQty: 0, totalCf: 0 },
+        summary: { itemCount: 0, totalQty: 0, totalCf: 0, fifoMixedCount: 0 },
         items: Object.freeze([])
       },
 
@@ -970,22 +989,28 @@ export default {
   computed: {
     filteredSegmentItems() {
       const kw = (this.segmentItemsModal.keyword || '').trim().toLowerCase()
-      const list = !kw
-        ? [...this.segmentItemsModal.items]
-        : this.segmentItemsModal.items.filter(it =>
-            it.sku_id.toLowerCase().includes(kw) ||
-            it.sku_name.toLowerCase().includes(kw) ||
-            it.bin_code.toLowerCase().includes(kw) ||
-            (it.cat_name || '').toLowerCase().includes(kw) ||
-            (it.zone_name || '').toLowerCase().includes(kw)
-          )
+      const onlyFifo = Boolean(this.segmentItemsModal.onlyFifoMixed)
+      const list = this.segmentItemsModal.items.filter(it => {
+        if (onlyFifo && !it.fifo_mixed) return false
+        if (!kw) return true
+        return (
+          it.sku_id.toLowerCase().includes(kw) ||
+          it.sku_name.toLowerCase().includes(kw) ||
+          it.bin_code.toLowerCase().includes(kw) ||
+          (it.cat_name || '').toLowerCase().includes(kw) ||
+          (it.zone_name || '').toLowerCase().includes(kw)
+        )
+      })
 
       const key = this.segmentItemsModal.sortKey
       const dir = this.segmentItemsModal.sortOrder === 'asc' ? 1 : -1
       if (!key) return list
 
-      const numericKeys = new Set(['qty', 'unit_cubic_feet', 'total_cubic_feet', 'monthly_sales'])
-      return list.sort((a, b) => {
+      const numericKeys = new Set(['qty', 'age', 'unit_cubic_feet', 'total_cubic_feet', 'monthly_sales'])
+      return [...list].sort((a, b) => {
+        if (key === 'fifo_mixed') {
+          return ((a.fifo_mixed ? 1 : 0) - (b.fifo_mixed ? 1 : 0)) * dir
+        }
         if (numericKeys.has(key)) {
           return (Number(a[key] || 0) - Number(b[key] || 0)) * dir
         }
@@ -1088,7 +1113,7 @@ export default {
         this.segmentItemsModal.sortOrder = this.segmentItemsModal.sortOrder === 'asc' ? 'desc' : 'asc'
       } else {
         this.segmentItemsModal.sortKey = key
-        const defaultDescKeys = new Set(['qty', 'unit_cubic_feet', 'total_cubic_feet', 'monthly_sales'])
+        const defaultDescKeys = new Set(['qty', 'age', 'fifo_mixed', 'unit_cubic_feet', 'total_cubic_feet', 'monthly_sales'])
         this.segmentItemsModal.sortOrder = defaultDescKeys.has(key) ? 'desc' : 'asc'
       }
       this.segmentItemsModal.page = 1
@@ -1104,11 +1129,12 @@ export default {
         loading: true,
         title: `${rule.floor} - ${rule.zone_name} (${xRangeStr}｜${rule.y_start}~${rule.y_end}座 ${rule.layer_start}~${rule.layer_end}層)`,
         keyword: '',
+        onlyFifoMixed: false,
         sortKey: 'total_cubic_feet',
         sortOrder: 'desc',
         page: 1,
         pageSize: 50,
-        summary: { itemCount: 0, totalQty: 0, totalCf: 0 },
+        summary: { itemCount: 0, totalQty: 0, totalCf: 0, fifoMixedCount: 0 },
         items: Object.freeze([])
       }
       try {
@@ -1124,7 +1150,7 @@ export default {
           }
         })
         if (res.data?.success) {
-          this.segmentItemsModal.summary = res.data.summary || { itemCount: 0, totalQty: 0, totalCf: 0 }
+          this.segmentItemsModal.summary = res.data.summary || { itemCount: 0, totalQty: 0, totalCf: 0, fifoMixedCount: 0 }
           this.segmentItemsModal.items = Object.freeze(res.data.items || [])
         }
       } catch (e) {
@@ -1135,11 +1161,12 @@ export default {
     },
     exportSegmentItemsExcel() {
       const rows = [
-        ['儲位', '商品ID', '商品名稱', '借/採', '庫存數(PCS)', '單品才數', '總才數', '大區編', '大區名', '區編', '區名', '材積判斷', '月銷量', '月銷級距']
+        ['儲位', '商品ID', '商品名稱', '借/採', '庫存數(PCS)', '庫齡(天)', 'FIFO狀態', '混放明細', '單品才數', '總才數', '大區編', '大區名', '區編', '區名', '材積判斷', '月銷量', '月銷級距']
       ]
       this.filteredSegmentItems.forEach(it => {
         rows.push([
-          it.bin_code, it.sku_id, it.sku_name, it.trade_type, it.qty,
+          it.bin_code, it.sku_id, it.sku_name, it.trade_type, it.qty, it.age,
+          it.fifo_mixed ? 'FIFO混放異常' : '正常', it.fifo_ages_text || '',
           it.unit_cubic_feet, it.total_cubic_feet, it.cat_code, it.cat_name,
           it.zone_id, it.zone_name, it.volume_type, it.monthly_sales, it.sales_tier_label
         ])
@@ -1184,8 +1211,8 @@ export default {
       const s = String(xStart || '').trim().toUpperCase()
       const e = String(xEnd || '').trim().toUpperCase()
       if (!s || !e || s === e) return [s]
-      const ms = s.match(/^([A-Z]+)(\d+)$/)
-      const me = e.match(/^([A-Z]+)(\d+)$/)
+      const ms = s.match(/^([A-Z]+)(\d+)$/);
+      const me = e.match(/^([A-Z]+)(\d+)$/);
       if (ms && me && ms[1] === me[1]) {
         const prefix = ms[1]
         const padLen = ms[2].length
@@ -1825,6 +1852,7 @@ export default {
 .text-blue { color: #38bdf8; }
 .text-green { color: #4ade80; }
 .text-yellow { color: #facc15; }
+.text-red { color: #f87171; }
 .text-dim { color: #94a3b8; }
 .font-bold { font-weight: bold; }
 </style>
