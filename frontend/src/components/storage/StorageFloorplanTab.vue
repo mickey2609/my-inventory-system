@@ -1164,7 +1164,6 @@ export default {
       selectedMapRacks: [],
       showInspector: true,
 
-      // 規劃模擬沙盤狀態
       sandboxLevel: 'CAT',
       sandboxKeyword: '',
       sandboxActiveToken: '',
@@ -1438,6 +1437,7 @@ export default {
       const targetRole = zoneObj.defaultRole
       const isRoleSplitView = targetRole === 'PICK' || targetRole === 'STORAGE'
 
+      // 優先匹配專屬用途規則；若無專屬規則且為重型架共用排 (BOTH)，自動回退匹配 BOTH 規則
       const findRuleForSegment = (xCode, label) => {
         if (!xCode) return null
         const range = this.parseRackYRange(label, xCode)
@@ -1455,12 +1455,13 @@ export default {
         }
 
         if (isRoleSplitView) {
-          return floorRules.find(r => matchX(r) && matchY(r) && r.zone_role === targetRole) || null
+          return floorRules.find(r => matchX(r) && matchY(r) && r.zone_role === targetRole) ||
+                 floorRules.find(r => matchX(r) && matchY(r) && r.zone_role === 'BOTH') ||
+                 null
         }
         return floorRules.find(r => matchX(r) && matchY(r)) || null
       }
 
-      // 只要該單排有自訂儲位標示（非預設通用名稱），立即同步顯示到平面圖上
       const resolveEffectiveLabel = (xCode, rawLabel) => {
         const range = this.parseRackYRange(rawLabel, xCode)
         const matched = findRuleForSegment(xCode, rawLabel)
@@ -2369,7 +2370,7 @@ export default {
       const exactRule = this.rules.find(r => {
         if (!(r.floor === ruleFl || r.floor === this.selectedMapFloor)) return false
         if (r.x_start !== xCode || r.x_end !== xCode) return false
-        if (isRoleSplitView && r.zone_role !== targetRole) return false
+        if (isRoleSplitView && r.zone_role !== targetRole && r.zone_role !== 'BOTH') return false
         if (range.hasYRange) {
           const raw1 = parseInt(r.y_start || '0', 10)
           const raw2 = parseInt(r.y_end || '999', 10)
@@ -2401,7 +2402,7 @@ export default {
 
       const rangeRule = this.rules.find(r => {
         if (!(r.floor === ruleFl || r.floor === this.selectedMapFloor)) return false
-        if (isRoleSplitView && r.zone_role !== targetRole) return false
+        if (isRoleSplitView && r.zone_role !== targetRole && r.zone_role !== 'BOTH') return false
         const matchX = (r.x_start === r.x_end && xCode.startsWith(r.x_start)) || (xCode >= r.x_start && xCode <= r.x_end)
         if (!matchX) return false
         if (range.hasYRange) {

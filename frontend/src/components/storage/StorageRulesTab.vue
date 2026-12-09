@@ -1291,21 +1291,37 @@ export default {
       if (pct >= lowMax) return { pct, label: `🟢 健康 (${pct}%)`, badgeClass: 'health-ok' }
       return { pct, label: `🟡 偏低 (${pct}%)`, badgeClass: 'health-low' }
     },
+    // 嚴格依照 X軸 + Y軸 + layer_start~layer_end 計算該條規則的實際已用才數（與明細視窗 100% 一致）
     getRuleCubicMetric(r, hasSlot) {
       const fl = String(r.floor || '').trim()
       const baseFl = fl.startsWith('2F') ? '2F' : fl
       const xList = this.expandXRange(r.x_start, r.x_end)
       const y1 = Math.min(parseInt(r.y_start || '0', 10), parseInt(r.y_end || '999', 10))
       const y2 = Math.max(parseInt(r.y_start || '0', 10), parseInt(r.y_end || '999', 10))
+      const rawL1 = String(r.layer_start || 'A').trim().toUpperCase()
+      const rawL2 = String(r.layer_end || 'Z').trim().toUpperCase()
+      const lStart = rawL1 <= rawL2 ? rawL1 : rawL2
+      const lEnd = rawL1 <= rawL2 ? rawL2 : rawL1
+      const hasLayerFilter = !(lStart === 'A' && lEnd === 'Z')
+
       const bySlot = this.report.bySlot || {}
       const byXRow = this.report.byXRow || {}
 
       let usedCf = 0
-      if (y2 - y1 < 900 && hasSlot) {
+      if (hasSlot && (y2 - y1 < 900 || hasLayerFilter)) {
+        const yMin = Math.max(1, y1)
+        const yMax = Math.min(200, y2)
         xList.forEach(xCode => {
-          for (let y = y1; y <= y2; y++) {
+          for (let y = yMin; y <= yMax; y++) {
             const st = bySlot[`${baseFl}|${xCode}|${y}`]
-            if (st) usedCf += Number(st.usedCf || 0)
+            if (!st) continue
+            if (hasLayerFilter && st.layerCf) {
+              Object.entries(st.layerCf).forEach(([lc, lcf]) => {
+                if (lc >= lStart && lc <= lEnd) usedCf += Number(lcf || 0)
+              })
+            } else {
+              usedCf += Number(st.usedCf || 0)
+            }
           }
         })
       } else {
