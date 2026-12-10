@@ -18,14 +18,16 @@
 
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
           <span class="text-dim" style="font-size: 12px;">🎨 著色視角：</span>
-          <el-select v-model="mapColorMode" size="mini" style="width: 225px;" @change="onColorModeChange">
-            <el-option label="預設（異常＋借採＋FIFO混放）" value="DEFAULT" />
-            <el-option label="📐 規劃模擬模式（大區＋FIFO才數沙盤）" value="PLANNING_SANDBOX" />
-            <el-option label="🩺 依存放健康度（才數使用率）" value="CUBIC_HEALTH" />
+          <el-select v-model="mapColorMode" size="mini" style="width: 245px;" @change="onColorModeChange">
+            <el-option label="預設（全部異常總覽）" value="DEFAULT" />
+            <el-option label="🔄 依借／採規則與異常" value="TRADE_TYPE" />
+            <el-option label="⚠️ FIFO 庫齡混放專查" value="FIFO_MIXED" />
+            <el-option label="🗂️ 依專區／區名／大區設定與異常" value="CATEGORY" />
+            <el-option label="📦 依材積判斷設定與異常" value="VOLUME_TYPE" />
+            <el-option label="🔥 依月銷級距設定與異常" value="SALES_TIER" />
             <el-option label="🏷️ 依區域用途（撿/庫/關）" value="ZONE_ROLE" />
-            <el-option label="🗂️ 依專區/區名/大區設定" value="CATEGORY" />
-            <el-option label="📦 依材積判斷設定" value="VOLUME_TYPE" />
-            <el-option label="🔥 依月銷級距設定" value="SALES_TIER" />
+            <el-option label="🩺 依存放健康度（才數使用率）" value="CUBIC_HEALTH" />
+            <el-option label="📐 規劃模擬模式（大區＋FIFO才數沙盤）" value="PLANNING_SANDBOX" />
           </el-select>
 
           <template v-if="isSysAdmin">
@@ -87,27 +89,38 @@
           <span class="leg-item"><i class="leg-dot dot-buy"></i> 📦 庫區</span>
           <span class="leg-item"><i class="leg-dot dot-borrow"></i> 🔄 庫區+撿貨區</span>
           <span class="leg-item"><i class="leg-dot dot-closed"></i> 🚫 關閉中</span>
+          <span class="leg-item"><i class="leg-dot dot-err"></i> 關閉中違規存放</span>
+        </div>
+        <div v-else-if="mapColorMode === 'FIFO_MIXED'" class="fp-legend">
+          <span class="leg-item"><i class="leg-dot dot-cat"></i> 單一庫齡正常</span>
+          <span class="leg-item"><i class="leg-dot dot-err"></i> ⚠️ 含同商品不同庫齡混放</span>
         </div>
         <div v-else-if="mapColorMode === 'CATEGORY'" class="fp-legend">
           <span class="leg-item"><i class="leg-dot dot-cat"></i> 已設專區/區名/大區</span>
+          <span class="leg-item"><i class="leg-dot dot-err"></i> 專區/區名/大區不符</span>
           <span class="leg-item"><i class="leg-dot dot-closed"></i> 🚫 關閉中</span>
         </div>
         <div v-else-if="mapColorMode === 'VOLUME_TYPE'" class="fp-legend">
           <span class="leg-item"><i class="leg-dot dot-cat"></i> 小材積</span>
           <span class="leg-item"><i class="leg-dot dot-buy"></i> 大材積</span>
           <span class="leg-item"><i class="leg-dot dot-borrow"></i> 超大材</span>
+          <span class="leg-item"><i class="leg-dot dot-err"></i> 材積判斷不符</span>
         </div>
         <div v-else-if="mapColorMode === 'SALES_TIER'" class="fp-legend">
-          <span class="leg-item"><i class="leg-dot dot-err"></i> A級爆品</span>
-          <span class="leg-item"><i class="leg-dot dot-borrow"></i> B級常銷</span>
-          <span class="leg-item"><i class="leg-dot dot-buy"></i> C級慢銷</span>
-          <span class="leg-item"><i class="leg-dot dot-closed"></i> D級滯銷 / 未設</span>
+          <span class="leg-item"><i class="leg-dot dot-borrow"></i> 已設月銷級距</span>
+          <span class="leg-item"><i class="leg-dot dot-err"></i> 月銷級距不符</span>
+          <span class="leg-item"><i class="leg-dot dot-closed"></i> 未設定級距</span>
+        </div>
+        <div v-else-if="mapColorMode === 'TRADE_TYPE'" class="fp-legend">
+          <span class="leg-item"><i class="leg-dot dot-buy"></i> 僅限「採」</span>
+          <span class="leg-item"><i class="leg-dot dot-borrow"></i> 僅限「借」</span>
+          <span class="leg-item"><i class="leg-dot dot-err"></i> 借/採不符</span>
         </div>
         <div v-else class="fp-legend">
           <span class="leg-item"><i class="leg-dot dot-buy"></i> 僅限「採」</span>
           <span class="leg-item"><i class="leg-dot dot-borrow"></i> 僅限「借」</span>
           <span class="leg-item"><i class="leg-dot dot-closed"></i> 🚫 關閉中</span>
-          <span class="leg-item"><i class="leg-dot dot-err"></i> 含異常庫存（含 FIFO 混放）</span>
+          <span class="leg-item"><i class="leg-dot dot-err"></i> 含任一異常庫存</span>
         </div>
       </div>
     </div>
@@ -435,12 +448,12 @@
                     📦 檢視商品
                   </el-button>
                   <el-button
-                    v-if="selectedRackStats.failed > 0"
+                    v-if="selectedRackFilteredExceptions.length > 0"
                     size="mini"
                     type="danger"
                     @click="openRackExceptionDialog(selectedMapRacks[0])"
                   >
-                    🚨 異常 ({{ selectedRackStats.failed }})
+                    🚨 {{ activeExceptionBadgeLabel }} ({{ selectedRackFilteredExceptions.length }})
                   </el-button>
                 </div>
               </div>
@@ -449,7 +462,7 @@
               </div>
               <div v-else class="insp-stat-grid">
                 <div>總儲位數：<strong>{{ selectedRackStats.total }}</strong></div>
-                <div>準確率：<strong :class="selectedRackStats.failed > 0 ? 'text-red' : 'text-green'">{{ selectedRackStats.accuracyPct }}%</strong></div>
+                <div>準確率：<strong :class="selectedRackFilteredExceptions.length > 0 ? 'text-red' : 'text-green'">{{ selectedRackStats.accuracyPct }}%</strong></div>
                 <div>「借」筆數：<strong class="text-yellow">{{ selectedRackStats.borrowCnt }}</strong></div>
                 <div>「採」筆數：<strong class="text-blue">{{ selectedRackStats.buyCnt }}</strong></div>
 
@@ -1053,10 +1066,10 @@
       </template>
     </el-dialog>
 
-    <!-- 點擊右側「🚨 異常」彈出的明細視窗 -->
+    <!-- 點擊右側「🚨 異常」彈出的明細視窗（依目前著色視角過濾） -->
     <el-dialog
       v-model="showRackExceptionModal"
-      :title="`🚨 儲位異常明細與層架配置建議（${rackExceptionTitle}｜共 ${rackExceptionList.length} 筆）`"
+      :title="`🚨 ${activeExceptionBadgeLabel}明細與層架配置建議（${rackExceptionTitle}｜共 ${rackExceptionList.length} 筆）`"
       width="94%"
       top="5vh"
       append-to-body
@@ -1064,7 +1077,7 @@
     >
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
         <span class="text-dim" style="font-size: 12px;">
-          ※ 層架類型係依據「儲位材積設定表」之單格才數上限，按該儲位商品<strong>總才數</strong>自動判定最適合規格，並同步核對建議樓層是否具備該層架。
+          ※ 目前顯示「<strong>{{ activeExceptionBadgeLabel }}</strong>」篩選結果（切換上方「🎨 著色視角」可單獨檢視借/採、FIFO混放、專區/大區、材積或月銷異常）。
         </span>
         <el-button size="mini" type="warning" icon="el-icon-download" @click="exportRackExceptionsExcel">
           匯出本排異常清單 Excel
@@ -1095,7 +1108,7 @@
           </thead>
           <tbody>
             <tr v-if="rackExceptionList.length === 0">
-              <td colspan="16" class="empty-td">此段目前無異常明細資料</td>
+              <td colspan="16" class="empty-td">此段目前無符合【{{ activeExceptionBadgeLabel }}】的異常明細資料</td>
             </tr>
             <tr v-for="(item, idx) in rackExceptionList" :key="idx">
               <td class="text-blue font-bold clickable-sku" @click="$copySkuId(item.sku_id)">{{ item.sku_id }}</td>
@@ -1252,6 +1265,17 @@ export default {
     }
   },
   computed: {
+    activeExceptionBadgeLabel() {
+      const map = {
+        TRADE_TYPE: '借/採異常',
+        FIFO_MIXED: 'FIFO混放異常',
+        CATEGORY: '專區/區名/大區異常',
+        VOLUME_TYPE: '材積判斷異常',
+        SALES_TIER: '月銷級距異常',
+        ZONE_ROLE: '關閉區違規異常'
+      }
+      return map[this.mapColorMode] || '異常'
+    },
     sandboxActiveLabel() {
       if (!this.sandboxActiveToken) return ''
       return this.formatTargetToken(this.sandboxActiveToken)
@@ -1380,7 +1404,9 @@ export default {
           xCode: item.x_code || (m ? m[1] : ''),
           subXCode: item.sub_x_code || (m ? `${m[1]}${String(parseInt(m[2], 10)).padStart(3, '0')}` : ''),
           yCode: Number(item.y_code || (m ? parseInt(m[2], 10) : 0)),
-          layerCode: String(item.layer_code || (m ? m[3] : '')).trim().toUpperCase()
+          layerCode: String(item.layer_code || (m ? m[3] : '')).trim().toUpperCase(),
+          reason: String(item.reason || ''),
+          fifoMixed: Boolean(item.fifo_mixed)
         }
       })
     },
@@ -1430,14 +1456,15 @@ export default {
           if (bSingle !== aSingle) return bSingle - aSingle
           const aSpan = Math.abs(parseInt(a.y_end || '999', 10) - parseInt(a.y_start || '0', 10))
           const bSpan = Math.abs(parseInt(b.y_end || '999', 10) - parseInt(b.y_start || '0', 10))
-          if (aSpan !== bSpan) return aSpan - bSpan
+          const aSpecificY = aSpan < 900 ? 1 : 0
+          const bSpecificY = bSpan < 900 ? 1 : 0
+          if (bSpecificY !== aSpecificY) return bSpecificY - aSpecificY
           return (b.id || 0) - (a.id || 0)
         })
 
       const targetRole = zoneObj.defaultRole
       const isRoleSplitView = targetRole === 'PICK' || targetRole === 'STORAGE'
 
-      // 優先匹配專屬用途規則；若無專屬規則且為重型架共用排 (BOTH)，自動回退匹配 BOTH 規則
       const findRuleForSegment = (xCode, label) => {
         if (!xCode) return null
         const range = this.parseRackYRange(label, xCode)
@@ -1451,6 +1478,9 @@ export default {
           const raw2 = parseInt(r.y_end || '999', 10)
           const rY1 = Math.min(raw1, raw2)
           const rY2 = Math.max(raw1, raw2)
+          if (rY2 - rY1 >= 900) return true
+          // 若同一排被切成多段（如 K05 三段），優先精準比對 yStart，避免鄰段重疊搶走
+          if (rY1 === range.yStart && rY2 === range.yEnd) return true
           return range.yStart <= rY2 && range.yEnd >= rY1
         }
 
@@ -1463,20 +1493,12 @@ export default {
       }
 
       const resolveEffectiveLabel = (xCode, rawLabel) => {
-        const range = this.parseRackYRange(rawLabel, xCode)
         const matched = findRuleForSegment(xCode, rawLabel)
         if (matched && matched.x_start === xCode && matched.x_end === xCode) {
-          const raw1 = parseInt(matched.y_start || '0', 10)
-          const raw2 = parseInt(matched.y_end || '999', 10)
-          const rY1 = Math.min(raw1, raw2)
-          const rY2 = Math.max(raw1, raw2)
-          const isSegmentRule = !range.hasYRange || (rY2 - rY1 < 100 && rY1 <= range.yEnd && rY2 >= range.yStart)
-          if (isSegmentRule) {
-            const cleanName = String(matched.zone_name || '').replace(/\s*\((撿貨區|庫區)\)$/, '').trim()
-            const isGenericPlaceholder = !cleanName || cleanName === `${xCode} 排`
-            if (!isGenericPlaceholder) {
-              return cleanName
-            }
+          const cleanName = String(matched.zone_name || '').replace(/\s*\((撿貨區|庫區)\)$/, '').trim()
+          const isGenericPlaceholder = !cleanName || cleanName === `${xCode} 排` || /^80[A-Z]、/.test(cleanName)
+          if (!isGenericPlaceholder) {
+            return cleanName
           }
         }
         return rawLabel
@@ -1486,6 +1508,10 @@ export default {
         const rule = findRuleForSegment(xCode, rawLabel)
         const xStat = this.computeSegmentStats(xCode, rawLabel, hasSlot)
         const zRole = rule?.zone_role || zoneObj.defaultRole || 'PICK'
+
+        // 依目前著色視角過濾出該條件專屬異常
+        const modeExceptions = this.filterRackExceptions({ xCode, label: rawLabel }, this.mapColorMode)
+        const modeErrCnt = modeExceptions.length
 
         const segKey = this.getSandboxKeyForRack({ xCode, label: rawLabel })
         const draft = this.sandboxDraftMap[segKey]
@@ -1512,25 +1538,34 @@ export default {
           }
         } else if (this.mapColorMode === 'CUBIC_HEALTH') {
           statusClass = health.mapClass
+        } else if (this.mapColorMode === 'TRADE_TYPE') {
+          if (modeErrCnt > 0) statusClass = 'fp-status-err'
+          else if (rule && rule.allowed_trade === '借') statusClass = 'fp-status-borrow'
+          else if (rule && rule.allowed_trade === '採') statusClass = 'fp-status-buy'
+        } else if (this.mapColorMode === 'FIFO_MIXED') {
+          if (modeErrCnt > 0) statusClass = 'fp-status-err'
+          else if (xStat && xStat.total > 0) statusClass = 'fp-status-cat'
         } else if (this.mapColorMode === 'ZONE_ROLE') {
-          if (zRole === 'CLOSED') statusClass = 'fp-status-closed'
+          if (modeErrCnt > 0) statusClass = 'fp-status-err'
+          else if (zRole === 'CLOSED') statusClass = 'fp-status-closed'
           else if (zRole === 'STORAGE') statusClass = 'fp-status-buy'
           else if (zRole === 'BOTH') statusClass = 'fp-status-borrow'
           else statusClass = 'fp-status-cat'
         } else if (this.mapColorMode === 'CATEGORY') {
-          if (zRole === 'CLOSED') statusClass = 'fp-status-closed'
+          if (modeErrCnt > 0) statusClass = 'fp-status-err'
+          else if (zRole === 'CLOSED') statusClass = 'fp-status-closed'
           else if (targets.length > 0) statusClass = 'fp-status-cat'
         } else if (this.mapColorMode === 'VOLUME_TYPE') {
-          if (vols.includes('超大材')) statusClass = 'fp-status-borrow'
+          if (modeErrCnt > 0) statusClass = 'fp-status-err'
+          else if (vols.includes('超大材')) statusClass = 'fp-status-borrow'
           else if (vols.includes('大材積')) statusClass = 'fp-status-buy'
           else if (vols.includes('小材積')) statusClass = 'fp-status-cat'
         } else if (this.mapColorMode === 'SALES_TIER') {
           const tiers = rule?.allowed_sales_tiers || []
-          if (tiers.includes('A')) statusClass = 'fp-status-err'
-          else if (tiers.includes('B')) statusClass = 'fp-status-borrow'
-          else if (tiers.includes('C')) statusClass = 'fp-status-buy'
+          if (modeErrCnt > 0) statusClass = 'fp-status-err'
+          else if (tiers.length > 0) statusClass = 'fp-status-borrow'
         } else {
-          if (xStat && xStat.failed > 0) statusClass = 'fp-status-err'
+          if (modeErrCnt > 0) statusClass = 'fp-status-err'
           else if (zRole === 'CLOSED') statusClass = 'fp-status-closed'
           else if (rule && rule.allowed_trade === '借') statusClass = 'fp-status-borrow'
           else if (rule && rule.allowed_trade === '採') statusClass = 'fp-status-buy'
@@ -1549,7 +1584,7 @@ export default {
         const ruleText = rule
           ? `用途：【${roleLabel}】${layerText}${stTypeText}｜借採：${rule.allowed_trade === 'ALL' ? '皆可' : '僅限' + rule.allowed_trade}${targetText}${volText}${rule.allowed_sales_tiers?.length ? '｜月銷：' + rule.allowed_sales_tiers.join('/') + '級' : ''}`
           : `預設用途：【${roleLabel}】（尚未建立獨立規則）${targetText}`
-        const statText = xStat ? `\n現況：共 ${xStat.total} 筆（合格 ${xStat.passed} / 異常 ${xStat.failed}）${cfText}` : cfText
+        const statText = xStat ? `\n現況：共 ${xStat.total} 筆（${this.activeExceptionBadgeLabel}：${modeErrCnt} 筆）${cfText}` : cfText
 
         const isCustomizedLabel = effectiveLabel !== rawLabel
         const m = String(effectiveLabel).match(/80([A-Z0-9]{2,4}\d{2,3})/)
@@ -1562,7 +1597,7 @@ export default {
           statusClass,
           customBg,
           capPct,
-          hasError: Boolean(xStat && xStat.failed > 0),
+          hasError: modeErrCnt > 0,
           tooltip: `${effectiveLabel}（排號 ${xCode}）\n${ruleText}${statText}`,
           shortLabel: sandboxBadge
         }
@@ -1735,6 +1770,10 @@ export default {
         nodes
       }
     },
+    selectedRackFilteredExceptions() {
+      if (this.selectedMapRacks.length !== 1) return []
+      return this.filterRackExceptions(this.selectedMapRacks[0], this.mapColorMode)
+    },
     selectedRackStats() {
       if (this.selectedMapRacks.length !== 1) {
         return { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, usedCf: 0, accuracyPct: 100, topCatsText: '-', tiers: {} }
@@ -1744,6 +1783,7 @@ export default {
       if (!st || st.total === 0) {
         return { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, usedCf: 0, accuracyPct: 100, topCatsText: '-', tiers: {} }
       }
+      const modeErr = this.selectedRackFilteredExceptions.length
       const topCats = Object.entries(st.cats || {})
         .sort((a, b) => b[1] - a[1])
         .slice(0, 3)
@@ -1751,8 +1791,10 @@ export default {
         .join('、') || '-'
       return {
         ...st,
+        failed: modeErr,
+        passed: Math.max(0, st.total - modeErr),
         usedCf: Number((st.usedCf || 0).toFixed(2)),
-        accuracyPct: st.total > 0 ? Number(((st.passed / st.total) * 100).toFixed(1)) : 100,
+        accuracyPct: st.total > 0 ? Number((((st.total - modeErr) / st.total) * 100).toFixed(1)) : 100,
         topCatsText: topCats
       }
     },
@@ -1770,6 +1812,17 @@ export default {
     window.removeEventListener('mouseup', this.onCanvasMouseUp)
   },
   methods: {
+    matchesColorModeException(ex, mode = this.mapColorMode) {
+      if (!mode || mode === 'DEFAULT' || mode === 'CUBIC_HEALTH' || mode === 'PLANNING_SANDBOX') return true
+      const reason = ex.reason || ''
+      if (mode === 'TRADE_TYPE') return reason.includes('借/採不符')
+      if (mode === 'FIFO_MIXED') return ex.fifoMixed || reason.includes('FIFO 庫齡混放')
+      if (mode === 'CATEGORY') return reason.includes('商品ID專區不符') || reason.includes('專區/區名/大區不符')
+      if (mode === 'VOLUME_TYPE') return reason.includes('材積判斷不符')
+      if (mode === 'SALES_TIER') return reason.includes('月銷量級距不符')
+      if (mode === 'ZONE_ROLE') return reason.includes('關閉中')
+      return true
+    },
     copyCellText(text, label) {
       const val = String(text || '').trim()
       if (!val) return
@@ -1944,7 +1997,7 @@ export default {
         loading: true,
         title: `${this.currentRuleFloorKey} - ${rackObj.label || rackObj.xCode} (${y1}~${y2}座 ${l1}~${l2}層)`,
         keyword: '',
-        onlyFifoMixed: false,
+        onlyFifoMixed: this.mapColorMode === 'FIFO_MIXED',
         sortKey: 'total_cubic_feet',
         sortOrder: 'desc',
         page: 1,
@@ -2170,7 +2223,7 @@ export default {
       if (defaultRole === 'STORAGE') return { hasLayer: true, layerStart: 'C', layerEnd: ruleFl === '6F' ? 'C' : 'E' }
       return { hasLayer: range.hasLayerRange, layerStart: range.layerStart, layerEnd: range.layerEnd }
     },
-    filterRackExceptions(rackObj) {
+    filterRackExceptions(rackObj, mode = this.mapColorMode) {
       const xCode = rackObj.xCode
       const rawLbl = rackObj.rawLabel || rackObj.label
       const range = this.parseRackYRange(rawLbl, xCode)
@@ -2184,7 +2237,7 @@ export default {
           if (!floorMatch || (ex.xCode !== xCode && ex.subXCode !== xCode)) return false
           if (range.hasYRange && ex.yCode > 0 && (ex.yCode < range.yStart || ex.yCode > range.yEnd)) return false
           if (hasLayer && ex.layerCode && (ex.layerCode < layerStart || ex.layerCode > layerEnd)) return false
-          return true
+          return this.matchesColorModeException(ex, mode)
         })
         .map(ex => ex.raw)
     },
@@ -2219,7 +2272,7 @@ export default {
         }
         agg.usedCf = Number(agg.usedCf.toFixed(2))
         if (hasLayer) {
-          const layerFailed = this.filterRackExceptions({ xCode, label }).length
+          const layerFailed = this.filterRackExceptions({ xCode, label }, 'DEFAULT').length
           agg.failed = layerFailed
           agg.passed = Math.max(0, agg.total - layerFailed)
         }
@@ -2228,7 +2281,7 @@ export default {
 
       const base = this.report.byXRow?.[`${fl}|${xCode}`] || this.report.byXRow?.[`${ruleFl}|${xCode}`] || null
       if (base && hasLayer) {
-        const layerFailed = this.filterRackExceptions({ xCode, label }).length
+        const layerFailed = this.filterRackExceptions({ xCode, label }, 'DEFAULT').length
         return { ...base, failed: layerFailed, passed: Math.max(0, base.total - layerFailed) }
       }
       return base
@@ -2294,7 +2347,7 @@ export default {
     openRackExceptionDialog(target) {
       const rackObj = typeof target === 'object' ? target : { xCode: target, label: target }
       this.rackExceptionTitle = `${this.currentRuleFloorKey} - ${rackObj.label || rackObj.xCode}`
-      this.rackExceptionList = this.filterRackExceptions(rackObj)
+      this.rackExceptionList = this.filterRackExceptions(rackObj, this.mapColorMode)
       this.showRackExceptionModal = true
     },
     exportRackExceptionsExcel() {
@@ -2312,7 +2365,7 @@ export default {
       const ws = XLSX.utils.aoa_to_sheet(rows)
       const wb = XLSX.utils.book_new()
       XLSX.utils.book_append_sheet(wb, ws, '排號異常明細')
-      XLSX.writeFile(wb, `異常儲位明細_${this.rackExceptionTitle}_${new Date().toISOString().slice(0, 10)}.xlsx`)
+      XLSX.writeFile(wb, `${this.activeExceptionBadgeLabel}明細_${this.rackExceptionTitle}_${new Date().toISOString().slice(0, 10)}.xlsx`)
       ElMessage.success('🎉 已匯出本排異常清單 Excel！')
     },
     handleRackClick(node, event) {
@@ -2367,17 +2420,26 @@ export default {
       const isRoleSplitView = targetRole === 'PICK' || targetRole === 'STORAGE'
       const defaultRole = targetRole || 'PICK'
 
-      const exactRule = this.rules.find(r => {
-        if (!(r.floor === ruleFl || r.floor === this.selectedMapFloor)) return false
-        if (r.x_start !== xCode || r.x_end !== xCode) return false
-        if (isRoleSplitView && r.zone_role !== targetRole && r.zone_role !== 'BOTH') return false
-        if (range.hasYRange) {
-          const raw1 = parseInt(r.y_start || '0', 10)
-          const raw2 = parseInt(r.y_end || '999', 10)
-          return Math.min(raw1, raw2) === range.yStart && Math.max(raw1, raw2) === range.yEnd
-        }
-        return true
-      })
+      const singleRules = this.rules.filter(r =>
+        (r.floor === ruleFl || r.floor === this.selectedMapFloor) &&
+        r.x_start === xCode &&
+        r.x_end === xCode &&
+        (!isRoleSplitView || r.zone_role === targetRole || r.zone_role === 'BOTH')
+      )
+
+      const exactRule = singleRules.find(r => {
+        if (!range.hasYRange) return true
+        const raw1 = parseInt(r.y_start || '0', 10)
+        const raw2 = parseInt(r.y_end || '999', 10)
+        return Math.min(raw1, raw2) === range.yStart && Math.max(raw1, raw2) === range.yEnd
+      }) || singleRules.find(r => {
+        if (!range.hasYRange) return true
+        const raw1 = parseInt(r.y_start || '0', 10)
+        const raw2 = parseInt(r.y_end || '999', 10)
+        const rY1 = Math.min(raw1, raw2)
+        const rY2 = Math.max(raw1, raw2)
+        return rY2 - rY1 < 900 && range.yStart <= rY2 && range.yEnd >= rY1
+      }) || singleRules[0] || null
 
       if (exactRule) {
         const targets = [...(exactRule.allowed_targets || [])]
