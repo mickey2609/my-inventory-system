@@ -1,4 +1,5 @@
 // frontend/src/utils/architecturalShells.js
+// 全棟建築結構基準：柱心間距 12 公尺（1 單位 = 1 公尺）
 
 export function buildStructuralColumns(widthM, depthM) {
   const cols = [];
@@ -10,6 +11,7 @@ export function buildStructuralColumns(widthM, depthM) {
   return cols;
 }
 
+// 2F 西側夾層柱位（18m + 6m = 24m）
 export function buildWestWingColumns(widthM = 60) {
   const yAxes = [0, 18, 24];
   const cols = [];
@@ -21,6 +23,7 @@ export function buildWestWingColumns(widthM = 60) {
   return cols;
 }
 
+// B區南側（西側牆面）核心筒標準配置
 const STANDARD_B_SOUTH_CORE = [
   { x: 38.5, y: 18, w: 3, h: 6, label: '排煙管道' },
   { x: 41.5, y: 18, w: 4, h: 6, label: '機房' },
@@ -30,6 +33,7 @@ const STANDARD_B_SOUTH_CORE = [
   { x: 55, y: 18, w: 5, h: 6, label: '電梯' }
 ];
 
+// C區南側（西側牆面）核心筒標準配置
 const STANDARD_C_SOUTH_CORE = [
   { x: 0, y: 18, w: 5, h: 6, label: '電梯' },
   { x: 5, y: 20, w: 3.5, h: 4, label: '棧板機' },
@@ -39,6 +43,7 @@ const STANDARD_C_SOUTH_CORE = [
   { x: 19.5, y: 18, w: 3, h: 6, label: '排煙管道' }
 ];
 
+// 2F 東側夾層標準固定隔間（B/C區茶水間、廁所位於中線柱子 y=12m 的上方：y: 8.4, h: 3.6）
 export const SHELL_2F_EAST = {
   '2F-E-A': {
     widthM: 60,
@@ -60,8 +65,7 @@ export const SHELL_2F_EAST = {
     columns: buildStructuralColumns(60, 24),
     rooms: [
       { x: 0, y: 0, w: 12, h: 12, label: '空調機房' },
-      // 移至下方兩柱間，切齊底柱（y: 11.2, h: 3.6，底端剛好貼齊 y=14.8m 柱緣）
-      { x: 48, y: 11.2, w: 12, h: 3.6, label: '茶水間、廁所' },
+      { x: 48, y: 8.4, w: 12, h: 3.6, label: '茶水間、廁所' },
       { x: 0, y: 20.5, w: 4, h: 3.5, label: '排煙管道' },
       { x: 5.5, y: 18.5, w: 5.5, h: 5.5, label: '輸送帶預留垂直開口' },
       ...STANDARD_B_SOUTH_CORE
@@ -72,8 +76,7 @@ export const SHELL_2F_EAST = {
     depthM: 24,
     columns: buildStructuralColumns(60, 24),
     rooms: [
-      // 移至下方兩柱間，切齊底柱（y: 11.2, h: 3.6，底端剛好貼齊 y=14.8m 柱緣）
-      { x: 0, y: 11.2, w: 12, h: 3.6, label: '茶水間、廁所' },
+      { x: 0, y: 8.4, w: 12, h: 3.6, label: '茶水間、廁所' },
       { x: 48, y: 0, w: 12, h: 12, label: '空調機房' },
       ...STANDARD_C_SOUTH_CORE,
       { x: 56, y: 20.5, w: 4, h: 3.5, label: '排煙管道' }
@@ -81,6 +84,7 @@ export const SHELL_2F_EAST = {
   }
 };
 
+// 2F 西側夾層標準固定隔間
 export const SHELL_2F_WEST = {
   '2F-W-A': {
     widthM: 60,
@@ -119,6 +123,7 @@ export const SHELL_2F_WEST = {
   }
 };
 
+// 3F B/C區重型層架作業區
 export const SHELL_3F_BC = {
   widthM: 72,
   depthM: 24,
@@ -129,6 +134,7 @@ export const SHELL_3F_BC = {
   ]
 };
 
+// 4F 獨立庫房
 export const SHELL_4F = {
   widthM: 7.2,
   depthM: 6.3,
@@ -136,6 +142,7 @@ export const SHELL_4F = {
   rooms: [{ x: 6.0, y: 5.7, w: 1.2, h: 0.6, label: '入口' }]
 };
 
+// 6F 東側夾層標準固定隔間
 export const SHELL_6F = {
   '6F-B': {
     widthM: 60,
@@ -177,6 +184,7 @@ export const SHELL_6F = {
   }
 };
 
+// 7F 全層柱位
 export function build7FColumns() {
   const xAxes = [0, 6, 12, 24, 36, 48, 60, 72, 84, 96, 108, 120, 132];
   const cols = [];
@@ -268,6 +276,7 @@ export const SHELL_7F = {
   }
 };
 
+// 8F 東側夾層標準固定隔間（B/C區同步套用 SHELL_2F_EAST 的 y: 8.4, h: 3.6 茶水間、廁所）
 export const SHELL_8F = {
   '8F-A': {
     widthM: 60,
