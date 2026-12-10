@@ -23,24 +23,24 @@ export function buildWestWingColumns(widthM = 60) {
   return cols;
 }
 
-// B區南側（西側牆面）核心筒標準配置
+// B區南側（西側牆面）核心筒標準配置（排煙管道左緣貼齊 x=36m 柱子，機房往左加寬至 w=6.5m）
 const STANDARD_B_SOUTH_CORE = [
-  { x: 38.5, y: 18, w: 3, h: 6, label: '排煙管道' },
-  { x: 41.5, y: 18, w: 4, h: 6, label: '機房' },
+  { x: 36.0, y: 18, w: 3.0, h: 6, label: '排煙管道' },
+  { x: 39.0, y: 18, w: 6.5, h: 6, label: '機房' },
   { x: 45.5, y: 18, w: 2.5, h: 6, label: '樓梯' },
   { x: 48, y: 20, w: 3.5, h: 4, label: '客梯' },
   { x: 51.5, y: 20, w: 3.5, h: 4, label: '棧板機' },
   { x: 55, y: 18, w: 5, h: 6, label: '電梯' }
 ];
 
-// C區南側（西側牆面）核心筒標準配置
+// C區南側（西側牆面）核心筒標準配置（排煙管道右緣貼齊 x=24m 柱子，機房往右加寬至 w=5.5m）
 const STANDARD_C_SOUTH_CORE = [
   { x: 0, y: 18, w: 5, h: 6, label: '電梯' },
   { x: 5, y: 20, w: 3.5, h: 4, label: '棧板機' },
   { x: 8.5, y: 18, w: 3.5, h: 6, label: '樓梯' },
   { x: 12, y: 18, w: 3.5, h: 6, label: '樓梯' },
-  { x: 15.5, y: 18, w: 4, h: 6, label: '機房' },
-  { x: 19.5, y: 18, w: 3, h: 6, label: '排煙管道' }
+  { x: 15.5, y: 18, w: 5.5, h: 6, label: '機房' },
+  { x: 21.0, y: 18, w: 3.0, h: 6, label: '排煙管道' }
 ];
 
 // 2F 東側夾層標準固定隔間（B/C區茶水間、廁所位於中線柱子 y=12m 的上方：y: 8.4, h: 3.6）
@@ -142,7 +142,7 @@ export const SHELL_4F = {
   rooms: [{ x: 6.0, y: 5.7, w: 1.2, h: 0.6, label: '入口' }]
 };
 
-// 6F 東側夾層標準固定隔間
+// 6F 東側夾層標準固定隔間（同步套用加寬機房與貼柱排煙管道）
 export const SHELL_6F = {
   '6F-B': {
     widthM: 60,
@@ -276,7 +276,7 @@ export const SHELL_7F = {
   }
 };
 
-// 8F 東側夾層標準固定隔間（B/C區同步套用 SHELL_2F_EAST 的 y: 8.4, h: 3.6 茶水間、廁所）
+// 8F 東側夾層標準固定隔間（B/C區同步套用 SHELL_2F_EAST 的 y: 8.4, h: 3.6 茶水間、廁所與加寬機房）
 export const SHELL_8F = {
   '8F-A': {
     widthM: 60,
