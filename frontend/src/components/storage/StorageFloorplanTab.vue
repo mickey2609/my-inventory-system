@@ -2142,12 +2142,17 @@ export default {
       const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds({ ...rackObj, label: rawLbl })
       const matchedRule = this.findMatchedRuleForRack(rackObj)
 
-      const y1 = range.hasYRange
-        ? String(range.yStart).padStart(3, '0')
-        : (matchedRule?.y_start ? String(matchedRule.y_start).padStart(3, '0') : '001')
-      const y2 = range.hasYRange
-        ? String(range.yEnd).padStart(3, '0')
-        : (matchedRule?.y_end ? String(matchedRule.y_end).padStart(3, '0') : '999')
+      // 若該排已有明確的單排規則且設定了 Y 軸區間（<900），優先採用規則的 Y 軸起訖（例如從 017 改成 014）
+      const ruleY1 = matchedRule ? Math.min(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 0
+      const ruleY2 = matchedRule ? Math.max(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 999
+      const hasSpecificSingleRuleY = Boolean(matchedRule && matchedRule.x_start === matchedRule.x_end && (ruleY2 - ruleY1 < 900))
+
+      const y1 = hasSpecificSingleRuleY
+        ? String(ruleY1).padStart(3, '0')
+        : (range.hasYRange ? String(range.yStart).padStart(3, '0') : '001')
+      const y2 = hasSpecificSingleRuleY
+        ? String(ruleY2).padStart(3, '0')
+        : (range.hasYRange ? String(range.yEnd).padStart(3, '0') : '999')
       const l1 = hasLayer ? layerStart : (matchedRule?.layer_start || 'A')
       const l2 = hasLayer ? layerEnd : (matchedRule?.layer_end || 'Z')
 
@@ -2458,13 +2463,13 @@ export default {
       const ruleFl = this.currentRuleFloorKey
       const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds({ ...rackObj, label: rawLbl })
 
-      const effYStart = range.hasYRange
-        ? range.yStart
-        : (matchedRule ? Math.min(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 0)
-      const effYEnd = range.hasYRange
-        ? range.yEnd
-        : (matchedRule ? Math.max(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 999)
-      const hasEffectiveY = range.hasYRange || (effYEnd - effYStart < 900)
+      const ruleY1 = matchedRule ? Math.min(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 0
+      const ruleY2 = matchedRule ? Math.max(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 999
+      const hasSpecificSingleRuleY = Boolean(matchedRule && matchedRule.x_start === matchedRule.x_end && (ruleY2 - ruleY1 < 900))
+
+      const effYStart = hasSpecificSingleRuleY ? ruleY1 : (range.hasYRange ? range.yStart : 0)
+      const effYEnd = hasSpecificSingleRuleY ? ruleY2 : (range.hasYRange ? range.yEnd : 999)
+      const hasEffectiveY = hasSpecificSingleRuleY || range.hasYRange
 
       return this.indexedExceptions
         .filter(ex => {
@@ -2484,13 +2489,13 @@ export default {
       const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds({ xCode, label })
       const bySlot = this.report.bySlot || {}
 
-      const effYStart = range.hasYRange
-        ? range.yStart
-        : (matchedRule ? Math.min(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 0)
-      const effYEnd = range.hasYRange
-        ? range.yEnd
-        : (matchedRule ? Math.max(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 999)
-      const hasEffectiveY = range.hasYRange || (effYEnd - effYStart < 900)
+      const ruleY1 = matchedRule ? Math.min(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 0
+      const ruleY2 = matchedRule ? Math.max(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 999
+      const hasSpecificSingleRuleY = Boolean(matchedRule && matchedRule.x_start === matchedRule.x_end && (ruleY2 - ruleY1 < 900))
+
+      const effYStart = hasSpecificSingleRuleY ? ruleY1 : (range.hasYRange ? range.yStart : 0)
+      const effYEnd = hasSpecificSingleRuleY ? ruleY2 : (range.hasYRange ? range.yEnd : 999)
+      const hasEffectiveY = hasSpecificSingleRuleY || range.hasYRange
 
       if (hasEffectiveY && hasSlot) {
         const skuSet = new Set()
