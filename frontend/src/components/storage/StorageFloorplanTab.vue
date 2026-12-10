@@ -1504,53 +1504,10 @@ export default {
       if (!floorData || !zoneObj) return { width: 900, height: 550, nodes: [], outerFrame: null, dividers: [], columns: [] }
 
       const isEastRight = floorData.orientation === 'east-right'
-      const ruleFl = zoneObj.ruleFloor || this.selectedMapFloor
       const hasSlot = this.hasSlotReport
-      const floorRules = this.rules
-        .filter(r => r.enabled && (r.floor === ruleFl || r.floor === this.selectedMapFloor))
-        .sort((a, b) => {
-          const aSingle = a.x_start === a.x_end ? 1 : 0
-          const bSingle = b.x_start === b.x_end ? 1 : 0
-          if (bSingle !== aSingle) return bSingle - aSingle
-          const aSpan = Math.abs(parseInt(a.y_end || '999', 10) - parseInt(a.y_start || '0', 10))
-          const bSpan = Math.abs(parseInt(b.y_end || '999', 10) - parseInt(b.y_start || '0', 10))
-          const aSpecificY = aSpan < 900 ? 1 : 0
-          const bSpecificY = bSpan < 900 ? 1 : 0
-          if (bSpecificY !== aSpecificY) return bSpecificY - aSpecificY
-          return (b.id || 0) - (a.id || 0)
-        })
-
-      const targetRole = zoneObj.defaultRole
-      const isRoleSplitView = targetRole === 'PICK' || targetRole === 'STORAGE'
-
-      const findRuleForSegment = (xCode, label) => {
-        if (!xCode) return null
-        const range = this.parseRackYRange(label, xCode)
-        const matchX = (r) => (r.x_start === r.x_end)
-          ? (r.x_start === xCode || xCode.startsWith(r.x_start))
-          : (xCode >= r.x_start && xCode <= r.x_end)
-
-        const matchY = (r) => {
-          if (!range.hasYRange) return true
-          const raw1 = parseInt(r.y_start || '0', 10)
-          const raw2 = parseInt(r.y_end || '999', 10)
-          const rY1 = Math.min(raw1, raw2)
-          const rY2 = Math.max(raw1, raw2)
-          if (rY2 - rY1 >= 900) return true
-          if (rY1 === range.yStart && rY2 === range.yEnd) return true
-          return range.yStart <= rY2 && range.yEnd >= rY1
-        }
-
-        if (isRoleSplitView) {
-          return floorRules.find(r => matchX(r) && matchY(r) && r.zone_role === targetRole) ||
-                 floorRules.find(r => matchX(r) && matchY(r) && r.zone_role === 'BOTH') ||
-                 null
-        }
-        return floorRules.find(r => matchX(r) && matchY(r)) || null
-      }
 
       const resolveEffectiveLabel = (xCode, rawLabel) => {
-        const matched = findRuleForSegment(xCode, rawLabel)
+        const matched = this.findMatchedRuleForRack({ xCode, label: rawLabel })
         if (matched && matched.x_start === xCode && matched.x_end === xCode) {
           const cleanName = String(matched.zone_name || '').replace(/\s*\((撿貨區|庫區)\)$/, '').trim()
           const isGenericPlaceholder = !cleanName || cleanName === `${xCode} 排` || /^80[A-Z]、/.test(cleanName)
@@ -1562,7 +1519,7 @@ export default {
       }
 
       const decorateRack = (xCode, rawLabel, effectiveLabel, widthPx = 0) => {
-        const rule = findRuleForSegment(xCode, rawLabel)
+        const rule = this.findMatchedRuleForRack({ xCode, label: rawLabel })
         const xStat = this.computeSegmentStats(xCode, rawLabel, hasSlot)
         const zRole = rule?.zone_role || zoneObj.defaultRole || 'PICK'
 
@@ -1633,7 +1590,7 @@ export default {
           ? `＋${rule.sub_storage_type}×${rule.sub_rack_grid_count}格`
           : ''
         const stTypeText = rule?.storage_type ? `｜層架：${rule.storage_type}${mainGridSuffix}${subGridSuffix}` : ''
-        const layerText = rule ? `（${rule.layer_start || 'A'}~${rule.layer_end || 'Z'}層）` : ''
+        const layerText = rule ? `（${rule.y_start || '001'}~${rule.y_end || '999'}座 ${rule.layer_start || 'A'}~${rule.layer_end || 'Z'}層）` : ''
         const targetText = targets.length ? `｜${draft ? '[沙盤]' : ''}限定：${targets.map(this.formatTargetToken).join('、')}` : ''
         const volText = vols.length ? `｜材積：${vols.join('/')}` : ''
         const cfText = `\n存放才數：${usedCf} / ${maxCf > 0 ? maxCf + ' 才' : '未設定'}（${health.label}）`
@@ -1948,8 +1905,9 @@ export default {
     },
     getSandboxKeyForRack(rk) {
       const range = this.parseRackYRange(rk.rawLabel || rk.label, rk.xCode)
-      const y1 = range.hasYRange ? String(range.yStart).padStart(3, '0') : '001'
-      const y2 = range.hasYRange ? String(range.yEnd).padStart(3, '0') : '999'
+      const matchedRule = this.findMatchedRuleForRack(rk)
+      const y1 = range.hasYRange ? String(range.yStart).padStart(3, '0') : (matchedRule?.y_start || '001')
+      const y2 = range.hasYRange ? String(range.yEnd).padStart(3, '0') : (matchedRule?.y_end || '999')
       return `${this.currentRuleFloorKey}|${rk.xCode}|${y1}~${y2}`
     },
     assignSandboxTargetToSelected() {
@@ -2052,10 +2010,16 @@ export default {
       const rawLbl = rackObj.rawLabel || rackObj.label
       const range = this.parseRackYRange(rawLbl, rackObj.xCode)
       const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds({ ...rackObj, label: rawLbl })
-      const y1 = range.hasYRange ? String(range.yStart).padStart(3, '0') : '001'
-      const y2 = range.hasYRange ? String(range.yEnd).padStart(3, '0') : '999'
-      const l1 = hasLayer ? layerStart : 'A'
-      const l2 = hasLayer ? layerEnd : 'Z'
+      const matchedRule = this.findMatchedRuleForRack(rackObj)
+
+      const y1 = range.hasYRange
+        ? String(range.yStart).padStart(3, '0')
+        : (matchedRule?.y_start ? String(matchedRule.y_start).padStart(3, '0') : '001')
+      const y2 = range.hasYRange
+        ? String(range.yEnd).padStart(3, '0')
+        : (matchedRule?.y_end ? String(matchedRule.y_end).padStart(3, '0') : '999')
+      const l1 = hasLayer ? layerStart : (matchedRule?.layer_start || 'A')
+      const l2 = hasLayer ? layerEnd : (matchedRule?.layer_end || 'Z')
 
       this.segmentItemsModal = {
         visible: true,
@@ -2230,8 +2194,60 @@ export default {
       const box = this.dragBoxRect
       return node.left <= box.right && (node.left + node.width) >= box.left && node.top <= box.bottom && (node.top + node.height) >= box.top
     },
+    findMatchedRuleForRack(rackObj) {
+      const xCode = rackObj.xCode
+      if (!xCode) return null
+      const rawLbl = rackObj.rawLabel || rackObj.label
+      const range = this.parseRackYRange(rawLbl, xCode)
+      const ruleFl = this.currentRuleFloorKey
+      const targetRole = this.currentZoneObj?.defaultRole
+      const isRoleSplitView = targetRole === 'PICK' || targetRole === 'STORAGE'
+
+      const floorRules = this.rules
+        .filter(r => r.enabled && (r.floor === ruleFl || r.floor === this.selectedMapFloor))
+        .sort((a, b) => {
+          const aSingle = a.x_start === a.x_end ? 1 : 0
+          const bSingle = b.x_start === b.x_end ? 1 : 0
+          if (bSingle !== aSingle) return bSingle - aSingle
+          const aSpan = Math.abs(parseInt(a.y_end || '999', 10) - parseInt(a.y_start || '0', 10))
+          const bSpan = Math.abs(parseInt(b.y_end || '999', 10) - parseInt(b.y_start || '0', 10))
+          const aSpec = aSpan < 900 ? 1 : 0
+          const bSpec = bSpan < 900 ? 1 : 0
+          if (bSpec !== aSpec) return bSpec - aSpec
+          return (b.id || 0) - (a.id || 0)
+        })
+
+      const matchX = (r) => (r.x_start === r.x_end)
+        ? (r.x_start === xCode || xCode.startsWith(r.x_start))
+        : (xCode >= r.x_start && xCode <= r.x_end)
+
+      const matchY = (r) => {
+        if (!range.hasYRange) return true
+        const raw1 = parseInt(r.y_start || '0', 10)
+        const raw2 = parseInt(r.y_end || '999', 10)
+        const rY1 = Math.min(raw1, raw2)
+        const rY2 = Math.max(raw1, raw2)
+        if (rY2 - rY1 >= 900) return true
+        if (rY1 === range.yStart && rY2 === range.yEnd) return true
+        return range.yStart <= rY2 && range.yEnd >= rY1
+      }
+
+      if (isRoleSplitView) {
+        return floorRules.find(r => matchX(r) && matchY(r) && r.zone_role === targetRole) ||
+               floorRules.find(r => matchX(r) && matchY(r) && r.zone_role === 'BOTH') ||
+               null
+      }
+      return floorRules.find(r => matchX(r) && matchY(r)) || null
+    },
     parseRackYRange(label, xCode) {
       const str = String(label || '').trim().toUpperCase()
+      const cleanX = String(xCode || '').trim().toUpperCase()
+
+      // 若標示只是排號本身（如 80H01、H01、80H01 (撿貨區)），代表未寫死單座Y值，交由規則 Y 軸起訖決定
+      if (cleanX && (str === cleanX || str === `80${cleanX}` || str.startsWith(`80${cleanX} `) || str.startsWith(`${cleanX} `))) {
+        return { hasYRange: false, yStart: 0, yEnd: 999, hasLayerRange: false, layerStart: '', layerEnd: '' }
+      }
+
       const mSingleYLayerRange = str.match(/^80([A-Z0-9]{3})(\d{3})([A-Z])~([A-Z])$/)
       if (mSingleYLayerRange) {
         const yVal = parseInt(mSingleYLayerRange[2], 10)
@@ -2270,8 +2286,8 @@ export default {
         return { hasYRange: false, yStart: 0, yEnd: 999, hasLayerRange: true, layerStart: l1 <= l2 ? l1 : l2, layerEnd: l1 <= l2 ? l2 : l1 }
       }
 
-      if (String(xCode || '').length <= 3) {
-        const mSingle = str.match(/(?:80)?([A-Z0-9]{3})(\d{2,3})([A-Z])?(?:$|[^A-Z0-9~])/)
+      if (cleanX.length <= 3) {
+        const mSingle = str.match(/^80([A-Z0-9]{3})(\d{2,3})([A-Z])?(?:$|[^A-Z0-9~])/)
         if (mSingle) {
           const yVal = parseInt(mSingle[2], 10)
           const l1 = mSingle[3] || ''
@@ -2282,25 +2298,50 @@ export default {
     },
     getEffectiveLayerBounds(rackObj) {
       const range = this.parseRackYRange(rackObj.rawLabel || rackObj.label, rackObj.xCode)
+      const matchedRule = this.findMatchedRuleForRack(rackObj)
+      if (matchedRule && (matchedRule.layer_start || matchedRule.layer_end)) {
+        const rL1 = String(matchedRule.layer_start || 'A').trim().toUpperCase()
+        const rL2 = String(matchedRule.layer_end || 'Z').trim().toUpperCase()
+        if (!(rL1 === 'A' && rL2 === 'Z')) {
+          return {
+            hasLayer: true,
+            layerStart: rL1 <= rL2 ? rL1 : rL2,
+            layerEnd: rL1 <= rL2 ? rL2 : rL1
+          }
+        }
+      }
+      if (range.hasLayerRange) {
+        return { hasLayer: true, layerStart: range.layerStart, layerEnd: range.layerEnd }
+      }
       const ruleFl = this.currentRuleFloorKey
       const defaultRole = this.currentZoneObj?.defaultRole
+      if (ruleFl === '4F') return { hasLayer: false, layerStart: 'A', layerEnd: 'Z' }
       if (defaultRole === 'PICK') return { hasLayer: true, layerStart: 'A', layerEnd: 'B' }
       if (defaultRole === 'STORAGE') return { hasLayer: true, layerStart: 'C', layerEnd: ruleFl === '6F' ? 'C' : 'E' }
-      return { hasLayer: range.hasLayerRange, layerStart: range.layerStart, layerEnd: range.layerEnd }
+      return { hasLayer: false, layerStart: 'A', layerEnd: 'Z' }
     },
     filterRackExceptions(rackObj, mode = this.mapColorMode) {
       const xCode = rackObj.xCode
       const rawLbl = rackObj.rawLabel || rackObj.label
       const range = this.parseRackYRange(rawLbl, xCode)
+      const matchedRule = this.findMatchedRuleForRack({ ...rackObj, label: rawLbl })
       const fl = this.selectedMapFloor
       const ruleFl = this.currentRuleFloorKey
       const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds({ ...rackObj, label: rawLbl })
+
+      const effYStart = range.hasYRange
+        ? range.yStart
+        : (matchedRule ? Math.min(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 0)
+      const effYEnd = range.hasYRange
+        ? range.yEnd
+        : (matchedRule ? Math.max(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 999)
+      const hasEffectiveY = range.hasYRange || (effYEnd - effYStart < 900)
 
       return this.indexedExceptions
         .filter(ex => {
           const floorMatch = ex.floor === fl || ex.floor === ruleFl || (fl === '2F' && ex.floor.startsWith('2F'))
           if (!floorMatch || (ex.xCode !== xCode && ex.subXCode !== xCode)) return false
-          if (range.hasYRange && ex.yCode > 0 && (ex.yCode < range.yStart || ex.yCode > range.yEnd)) return false
+          if (hasEffectiveY && ex.yCode > 0 && (ex.yCode < effYStart || ex.yCode > effYEnd)) return false
           if (hasLayer && ex.layerCode && (ex.layerCode < layerStart || ex.layerCode > layerEnd)) return false
           return this.matchesColorModeException(ex, mode)
         })
@@ -2310,12 +2351,23 @@ export default {
       const fl = this.selectedMapFloor
       const ruleFl = this.currentRuleFloorKey
       const range = this.parseRackYRange(label, xCode)
+      const matchedRule = this.findMatchedRuleForRack({ xCode, label })
       const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds({ xCode, label })
       const bySlot = this.report.bySlot || {}
 
-      if (range.hasYRange && hasSlot) {
+      const effYStart = range.hasYRange
+        ? range.yStart
+        : (matchedRule ? Math.min(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 0)
+      const effYEnd = range.hasYRange
+        ? range.yEnd
+        : (matchedRule ? Math.max(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 999)
+      const hasEffectiveY = range.hasYRange || (effYEnd - effYStart < 900)
+
+      if (hasEffectiveY && hasSlot) {
         const agg = { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, usedCf: 0, cats: {}, tiers: { A: 0, B: 0, C: 0, D: 0 } }
-        for (let y = range.yStart; y <= range.yEnd; y++) {
+        const yMin = Math.max(1, effYStart)
+        const yMax = Math.min(200, effYEnd)
+        for (let y = yMin; y <= yMax; y++) {
           const st = bySlot[`${fl}|${xCode}|${y}`] || bySlot[`${ruleFl}|${xCode}|${y}`]
           if (!st) continue
           agg.total += st.total
@@ -2555,11 +2607,11 @@ export default {
         return true
       })
 
-      const defaultLayerStart = isRoleSplitView ? (targetRole === 'PICK' ? 'A' : 'C') : (rangeRule ? rangeRule.layer_start : 'A')
-      const defaultLayerEnd = isRoleSplitView
+      const defaultLayerStart = isRoleSplitView && ruleFl !== '4F' ? (targetRole === 'PICK' ? 'A' : 'C') : (rangeRule ? rangeRule.layer_start : 'A')
+      const defaultLayerEnd = isRoleSplitView && ruleFl !== '4F'
         ? (targetRole === 'PICK' ? 'B' : (ruleFl === '6F' ? 'C' : 'E'))
         : (rangeRule ? rangeRule.layer_end : 'Z')
-      const roleSuffix = isRoleSplitView ? (targetRole === 'PICK' ? ' (撿貨區)' : ' (庫區)') : ''
+      const roleSuffix = isRoleSplitView && ruleFl !== '4F' ? (targetRole === 'PICK' ? ' (撿貨區)' : ' (庫區)') : ''
       const rangeTargets = rangeRule ? [...(rangeRule.allowed_targets || [])] : []
       const hasSubRange = Boolean(rangeRule?.sub_storage_type && Number(rangeRule?.sub_rack_grid_count || 0) > 0)
 
