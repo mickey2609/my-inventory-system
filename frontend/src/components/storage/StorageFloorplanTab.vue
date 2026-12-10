@@ -88,6 +88,18 @@
               @change="onToggleCurrentZoneLock"
             />
           </div>
+
+          <!-- 本平面圖分區對帳統計膠囊（撿貨區／庫區獨立計算品項數與總 PCS） -->
+          <div
+            v-if="currentZoneObj"
+            class="zone-reconcile-pill"
+            :title="`核對基準：${selectedMapFloor} ${currentZoneObj.label}（${currentZoneReconcileStats.roleHint}，含 ${currentZoneReconcileStats.binRows} 筆儲位明細）`"
+          >
+            <span>📊 本區({{ currentZoneReconcileStats.roleShort }})：</span>
+            <span>品項數 <strong class="text-blue">{{ currentZoneReconcileStats.skuCount.toLocaleString() }}</strong> 項</span>
+            <span class="pill-sep">｜</span>
+            <span>總庫存 <strong class="text-yellow">{{ currentZoneReconcileStats.totalPcs.toLocaleString() }}</strong> PCS</span>
+          </div>
         </div>
 
         <div v-if="mapColorMode === 'PLANNING_SANDBOX'" class="fp-legend">
@@ -490,6 +502,8 @@
                 <div>準確率：<strong :class="selectedRackFilteredExceptions.length > 0 ? 'text-red' : 'text-green'">{{ selectedRackStats.accuracyPct }}%</strong></div>
                 <div>「借」筆數：<strong class="text-yellow">{{ selectedRackStats.borrowCnt }}</strong></div>
                 <div>「採」筆數：<strong class="text-blue">{{ selectedRackStats.buyCnt }}</strong></div>
+                <div>品項數：<strong class="text-blue">{{ selectedRackStats.skuCount }} 項</strong></div>
+                <div>總庫存：<strong class="text-yellow">{{ selectedRackStats.pcs.toLocaleString() }} PCS</strong></div>
 
                 <div style="grid-column: span 2; background: #1e293b; border: 1px solid #334155; border-radius: 5px; padding: 6px 8px; margin: 2px 0;">
                   <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
@@ -953,7 +967,7 @@
       </div>
     </div>
 
-    <!-- Modal S: 該段存放商品明細視窗（支援點擊複製儲位/商品ID、庫齡、FIFO 混放狀態、全欄位排序與 Excel 匯出） -->
+    <!-- Modal S: 該段存放商品明細視窗 -->
     <el-dialog
       v-model="segmentItemsModal.visible"
       :title="`📦 儲位存放商品明細（${segmentItemsModal.title}｜共 ${segmentItemsModal.summary.itemCount} 筆）`"
@@ -1297,6 +1311,120 @@ export default {
     }
   },
   computed: {
+    // 計算目前平面圖分區的「不重複品項數」與「總庫存 PCS」（撿貨區與庫區嚴格分開）
+    currentZoneReconcileStats() {
+      const zoneObj = this.currentZoneObj
+      const role = zoneObj?.defaultRole
+      const roleShort = role === 'STORAGE' ? '庫區' : (role === 'PICK' ? '撿貨區' : '全區')
+      const roleHint = role === 'STORAGE'
+        ? '僅計算庫區層別 (C~E層)'
+        : (role === 'PICK' && this.currentRuleFloorKey !== '4F' ? '僅計算撿貨區層別 (A~B層)' : '計算該區全部有效層別')
+
+      const nodes = (this.currentFloorCanvas?.nodes || []).filter(n => n.isRack && n.xCode)
+      if (nodes.length === 0) {
+        return { skuCount: 0, totalPcs: 0, binRows: 0, roleShort, roleHint }
+      }
+
+      const fl = this.selectedMapFloor
+      const ruleFl = this.currentRuleFloorKey
+      const bySlot = this.report.bySlot || {}
+      const byXRow = this.report.byXRow || {}
+      const hasSlot = this.hasSlotReport
+
+      const skuSet = new Set()
+      let totalPcs = 0
+      let binRows = 0
+      const countedSlots = new Set()
+      const countedXRows = new Set()
+
+      nodes.forEach(rk => {
+        const xCode = rk.xCode
+        const rawLbl = rk.rawLabel || rk.label
+        const range = this.parseRackYRange(rawLbl, xCode)
+        const matchedRule = this.findMatchedRuleForRack({ xCode, label: rawLbl })
+        const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds({ xCode, label: rawLbl })
+
+        const effYStart = range.hasYRange
+          ? range.yStart
+          : (matchedRule ? Math.min(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 0)
+        const effYEnd = range.hasYRange
+          ? range.yEnd
+          : (matchedRule ? Math.max(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 999)
+        const hasEffectiveY = range.hasYRange || (effYEnd - effYStart < 900)
+
+        if (hasEffectiveY && hasSlot) {
+          const yMin = Math.max(1, effYStart)
+          const yMax = Math.min(200, effYEnd)
+          for (let y = yMin; y <= yMax; y++) {
+            const slotDedupeKey = `${xCode}|${y}|${hasLayer ? `${layerStart}~${layerEnd}` : 'ALL'}`
+            if (countedSlots.has(slotDedupeKey)) continue
+            countedSlots.add(slotDedupeKey)
+
+            const st = bySlot[`${fl}|${xCode}|${y}`] || bySlot[`${ruleFl}|${xCode}|${y}`]
+            if (!st) continue
+
+            if (hasLayer && st.layerPcs) {
+              Object.entries(st.layerPcs).forEach(([lc, lpcs]) => {
+                if (lc >= layerStart && lc <= layerEnd) {
+                  totalPcs += Number(lpcs || 0)
+                }
+              })
+              if (st.layerSkus) {
+                Object.entries(st.layerSkus).forEach(([lc, skuArr]) => {
+                  if (lc >= layerStart && lc <= layerEnd && Array.isArray(skuArr)) {
+                    skuArr.forEach(s => skuSet.add(s))
+                  }
+                })
+              }
+              binRows += st.total || 0
+            } else {
+              totalPcs += Number(st.pcs || 0)
+              binRows += st.total || 0
+              if (Array.isArray(st.skus)) {
+                st.skus.forEach(s => skuSet.add(s))
+              }
+            }
+          }
+        } else {
+          const xDedupeKey = `${xCode}|${hasLayer ? `${layerStart}~${layerEnd}` : 'ALL'}`
+          if (countedXRows.has(xDedupeKey)) return
+          countedXRows.add(xDedupeKey)
+
+          const st = byXRow[`${fl}|${xCode}`] || byXRow[`${ruleFl}|${xCode}`]
+          if (!st) return
+
+          if (hasLayer && st.layerPcs) {
+            Object.entries(st.layerPcs).forEach(([lc, lpcs]) => {
+              if (lc >= layerStart && lc <= layerEnd) {
+                totalPcs += Number(lpcs || 0)
+              }
+            })
+            if (st.layerSkus) {
+              Object.entries(st.layerSkus).forEach(([lc, skuArr]) => {
+                if (lc >= layerStart && lc <= layerEnd && Array.isArray(skuArr)) {
+                  skuArr.forEach(s => skuSet.add(s))
+                }
+              })
+            }
+            binRows += st.total || 0
+          } else {
+            totalPcs += Number(st.pcs || 0)
+            binRows += st.total || 0
+            if (Array.isArray(st.skus)) {
+              st.skus.forEach(s => skuSet.add(s))
+            }
+          }
+        }
+      })
+
+      return {
+        skuCount: skuSet.size,
+        totalPcs: Math.round(totalPcs),
+        binRows,
+        roleShort,
+        roleHint
+      }
+    },
     isCurrentZoneLocked() {
       const zId = this.currentZoneObj?.id || ''
       return Boolean(zId && this.zoneLocks?.[zId])
@@ -1597,7 +1725,7 @@ export default {
         const ruleText = rule
           ? `用途：【${roleLabel}】${layerText}${stTypeText}｜借採：${rule.allowed_trade === 'ALL' ? '皆可' : '僅限' + rule.allowed_trade}${targetText}${volText}${rule.allowed_sales_tiers?.length ? '｜月銷：' + rule.allowed_sales_tiers.join('/') + '級' : ''}`
           : `預設用途：【${roleLabel}】（尚未建立獨立規則）${targetText}`
-        const statText = xStat ? `\n現況：共 ${xStat.total} 筆（${this.activeExceptionFilterHint}：${modeErrCnt} 筆）${cfText}` : cfText
+        const statText = xStat ? `\n現況：${xStat.skuCount || 0} 品項 / ${(xStat.pcs || 0).toLocaleString()} PCS（${this.activeExceptionFilterHint}：${modeErrCnt} 筆）${cfText}` : cfText
 
         const isCustomizedLabel = effectiveLabel !== rawLabel
         const m = String(effectiveLabel).match(/80([A-Z0-9]{2,4}\d{2,3})/)
@@ -1789,12 +1917,12 @@ export default {
     },
     selectedRackStats() {
       if (this.selectedMapRacks.length !== 1) {
-        return { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, usedCf: 0, accuracyPct: 100, topCatsText: '-', tiers: {} }
+        return { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, pcs: 0, skuCount: 0, usedCf: 0, accuracyPct: 100, topCatsText: '-', tiers: {} }
       }
       const rk = this.selectedMapRacks[0]
       const st = this.computeSegmentStats(rk.xCode, rk.rawLabel || rk.label, this.hasSlotReport)
       if (!st || st.total === 0) {
-        return { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, usedCf: 0, accuracyPct: 100, topCatsText: '-', tiers: {} }
+        return { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, pcs: 0, skuCount: 0, usedCf: 0, accuracyPct: 100, topCatsText: '-', tiers: {} }
       }
       const modeErr = this.selectedRackFilteredExceptions.length
       const topCats = Object.entries(st.cats || {})
@@ -1806,6 +1934,8 @@ export default {
         ...st,
         failed: modeErr,
         passed: Math.max(0, st.total - modeErr),
+        pcs: Math.round(st.pcs || 0),
+        skuCount: Number(st.skuCount || 0),
         usedCf: Number((st.usedCf || 0).toFixed(2)),
         accuracyPct: st.total > 0 ? Number((((st.total - modeErr) / st.total) * 100).toFixed(1)) : 100,
         topCatsText: topCats
@@ -2243,7 +2373,6 @@ export default {
       const str = String(label || '').trim().toUpperCase()
       const cleanX = String(xCode || '').trim().toUpperCase()
 
-      // 若標示只是排號本身（如 80H01、H01、80H01 (撿貨區)），代表未寫死單座Y值，交由規則 Y 軸起訖決定
       if (cleanX && (str === cleanX || str === `80${cleanX}` || str.startsWith(`80${cleanX} `) || str.startsWith(`${cleanX} `))) {
         return { hasYRange: false, yStart: 0, yEnd: 999, hasLayerRange: false, layerStart: '', layerEnd: '' }
       }
@@ -2364,7 +2493,8 @@ export default {
       const hasEffectiveY = range.hasYRange || (effYEnd - effYStart < 900)
 
       if (hasEffectiveY && hasSlot) {
-        const agg = { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, usedCf: 0, cats: {}, tiers: { A: 0, B: 0, C: 0, D: 0 } }
+        const skuSet = new Set()
+        const agg = { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, pcs: 0, skuCount: 0, usedCf: 0, cats: {}, tiers: { A: 0, B: 0, C: 0, D: 0 } }
         const yMin = Math.max(1, effYStart)
         const yMax = Math.min(200, effYEnd)
         for (let y = yMin; y <= yMax; y++) {
@@ -2384,10 +2514,28 @@ export default {
             agg.usedCf += Number(st.usedCf || 0)
           }
 
+          if (hasLayer && st.layerPcs) {
+            Object.entries(st.layerPcs).forEach(([lc, lpcs]) => {
+              if (lc >= layerStart && lc <= layerEnd) agg.pcs += Number(lpcs || 0)
+            })
+            if (st.layerSkus) {
+              Object.entries(st.layerSkus).forEach(([lc, skuArr]) => {
+                if (lc >= layerStart && lc <= layerEnd && Array.isArray(skuArr)) {
+                  skuArr.forEach(s => skuSet.add(s))
+                }
+              })
+            }
+          } else {
+            agg.pcs += Number(st.pcs || 0)
+            if (Array.isArray(st.skus)) st.skus.forEach(s => skuSet.add(s))
+          }
+
           Object.entries(st.cats || {}).forEach(([k, v]) => { agg.cats[k] = (agg.cats[k] || 0) + v })
           ;['A', 'B', 'C', 'D'].forEach(t => { agg.tiers[t] += st.tiers?.[t] || 0 })
         }
         agg.usedCf = Number(agg.usedCf.toFixed(2))
+        agg.pcs = Math.round(agg.pcs)
+        agg.skuCount = skuSet.size
         if (hasLayer) {
           const layerFailed = this.filterRackExceptions({ xCode, label }, 'DEFAULT').length
           agg.failed = layerFailed
@@ -2397,11 +2545,35 @@ export default {
       }
 
       const base = this.report.byXRow?.[`${fl}|${xCode}`] || this.report.byXRow?.[`${ruleFl}|${xCode}`] || null
-      if (base && hasLayer) {
-        const layerFailed = this.filterRackExceptions({ xCode, label }, 'DEFAULT').length
-        return { ...base, failed: layerFailed, passed: Math.max(0, base.total - layerFailed) }
+      if (base) {
+        let pcs = Number(base.pcs || 0)
+        const skuSet = new Set()
+        if (hasLayer && base.layerPcs) {
+          pcs = 0
+          Object.entries(base.layerPcs).forEach(([lc, lpcs]) => {
+            if (lc >= layerStart && lc <= layerEnd) pcs += Number(lpcs || 0)
+          })
+          if (base.layerSkus) {
+            Object.entries(base.layerSkus).forEach(([lc, skuArr]) => {
+              if (lc >= layerStart && lc <= layerEnd && Array.isArray(skuArr)) {
+                skuArr.forEach(s => skuSet.add(s))
+              }
+            })
+          }
+        } else if (Array.isArray(base.skus)) {
+          base.skus.forEach(s => skuSet.add(s))
+        }
+
+        const layerFailed = hasLayer ? this.filterRackExceptions({ xCode, label }, 'DEFAULT').length : base.failed
+        return {
+          ...base,
+          pcs: Math.round(pcs),
+          skuCount: skuSet.size,
+          failed: layerFailed,
+          passed: Math.max(0, base.total - layerFailed)
+        }
       }
-      return base
+      return null
     },
     getSubOptionsByType(targetType) {
       if (targetType === 'GROUP') {
@@ -2720,6 +2892,24 @@ export default {
 .panel-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
 .panel-head { background: #0f172a; padding: 7px 12px; font-size: 13px; font-weight: bold; border-bottom: 1px solid #334155; flex-shrink: 0; }
 .row-between { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+
+.zone-reconcile-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 6px;
+  background: rgba(14, 165, 233, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: bold;
+  white-space: nowrap;
+}
+.pill-sep {
+  color: #475569;
+  font-weight: normal;
+}
 
 .zone-lock-box {
   display: inline-flex;

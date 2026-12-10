@@ -1,6 +1,6 @@
 // routes/storage/storageAuditRoutes.js
 module.exports = function mountAuditRoutes(router, db, h) {
-  // 5. 接收前端分批上傳的 80 庫 CSV 明細快照
+  // 5. 接收前端分批上傳的 80 庫 CSV 明細快照（含 F 欄庫齡 age）
   router.post('/audit/upload-chunk', h.requireSysAdmin, (req, res) => {
     const { batchId, isFirstChunk, rows } = req.body;
     if (!batchId || !Array.isArray(rows)) {
@@ -15,8 +15,8 @@ module.exports = function mountAuditRoutes(router, db, h) {
         }
         const stmt = db.prepare(`
           INSERT INTO storage_audit_records
-          (batch_id, sku_id, sku_name, trade_type, bin_code, qty, floor, area, storage_type, cat_code, cat_name, zone_id, zone_name, vol_type, volume_type, total_cubic_feet, monthly_sales, pick_days_m, note)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (batch_id, sku_id, sku_name, trade_type, bin_code, qty, age, floor, area, storage_type, cat_code, cat_name, zone_id, zone_name, vol_type, volume_type, total_cubic_feet, monthly_sales, pick_days_m, note)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
         rows.forEach(r => {
           stmt.run(
@@ -26,6 +26,7 @@ module.exports = function mountAuditRoutes(router, db, h) {
             r.trade_type || '',
             r.bin_code || '',
             Number(r.qty || 0),
+            Number(r.age || 0),
             r.floor || '',
             r.area || '',
             r.storage_type || '',
@@ -44,6 +45,7 @@ module.exports = function mountAuditRoutes(router, db, h) {
         stmt.finalize(() => {
           db.run('COMMIT', (err) => {
             if (err) return res.status(500).json({ success: false, message: err.message });
+            h.invalidateCache('ALL');
             res.json({ success: true, inserted: rows.length });
           });
         });
@@ -51,13 +53,284 @@ module.exports = function mountAuditRoutes(router, db, h) {
     });
   });
 
-  // 6. 依據順位計算準確率（同步回傳每排/每格實際存放總才數 usedCf）
-  router.get('/audit/report', (req, res) => {
+  // 5.5 按需查詢單一段儲位內的全部存放商品明細（含庫齡 age 與 FIFO 混放標記）
+  router.get('/segment-items', (req, res) => {
+    const floor = String(req.query.floor || '').trim();
+    const xStart = String(req.query.x_start || '').trim().toUpperCase();
+    const xEnd = String(req.query.x_end || xStart).trim().toUpperCase();
+    const rawY1 = parseInt(req.query.y_start || '0', 10);
+    const rawY2 = parseInt(req.query.y_end || '999', 10);
+    const yStart = Math.min(Number.isNaN(rawY1) ? 0 : rawY1, Number.isNaN(rawY2) ? 999 : rawY2);
+    const yEnd = Math.max(Number.isNaN(rawY1) ? 0 : rawY1, Number.isNaN(rawY2) ? 999 : rawY2);
+    const layerStart = String(req.query.layer_start || 'A').trim().toUpperCase();
+    const layerEnd = String(req.query.layer_end || 'Z').trim().toUpperCase();
+
+    if (!xStart) {
+      return res.status(400).json({ success: false, message: '缺少 X 軸排號參數' });
+    }
+
     h.ensureTables(() => {
       h.getModeSettings((settings) => {
-        h.getCategoryDefinitions((catDefs) => {
-          const activeMode = req.query.mode || settings.mode || 'CAT_TRADE';
+        h.loadAuditRecordsWithSales((err, records) => {
+          if (err) return res.status(500).json({ success: false, message: err.message });
 
+          // 建立「儲位|商品ID -> Set(庫齡)」統計，判斷是否同儲位同品項混放不同庫齡
+          const binSkuAges = new Map();
+          (records || []).forEach(rec => {
+            const b = String(rec.bin_code || '').trim().toUpperCase();
+            const s = String(rec.sku_id || '').trim();
+            if (!b || !s) return;
+            const k = `${b}|${s}`;
+            if (!binSkuAges.has(k)) binSkuAges.set(k, new Set());
+            binSkuAges.get(k).add(Number(rec.age || 0));
+          });
+
+          const is5CharRule = xStart.length >= 5 || xEnd.length >= 5;
+          const matchedItems = [];
+          let totalQty = 0;
+          let totalCf = 0;
+          let fifoMixedCount = 0;
+
+          (records || []).forEach(rec => {
+            const parsed = h.parseBinCode(rec.bin_code);
+            if (!parsed) return;
+
+            if (floor) {
+              const rf = floor;
+              const df = String(rec.floor || '').trim();
+              const is2FMatch = rf.startsWith('2F') && (df.startsWith('2F') || (!df && parsed.x.startsWith('C2'))) &&
+                (rf === '2F' || df === '2F' || !df || df.startsWith(rf) || rf.startsWith(df));
+              if (rf !== df && !is2FMatch) return;
+            }
+
+            const targetX = is5CharRule ? parsed.subX : parsed.x;
+            if (!h.compareX(targetX, xStart, xEnd)) return;
+
+            if (!is5CharRule) {
+              if (parsed.y < yStart || parsed.y > yEnd) return;
+            }
+            if (layerStart && layerEnd) {
+              if (parsed.layer < layerStart || parsed.layer > layerEnd) return;
+            }
+
+            const qty = Number(rec.qty || 0);
+            const age = Number(rec.age || 0);
+            const itemTotalCf = Number(rec.total_cubic_feet || 0);
+            const unitCf = qty > 0 ? Number((itemTotalCf / qty).toFixed(4)) : 0;
+            const tier = h.classifySalesTier(rec.monthly_sales, settings);
+
+            const cleanBin = String(rec.bin_code || '').trim().toUpperCase();
+            const cleanSku = String(rec.sku_id || '').trim();
+            const agesSet = binSkuAges.get(`${cleanBin}|${cleanSku}`);
+            const isFifoMixed = Boolean(agesSet && agesSet.size > 1);
+            if (isFifoMixed) fifoMixedCount++;
+
+            totalQty += qty;
+            totalCf += itemTotalCf;
+
+            matchedItems.push({
+              sku_id: cleanSku,
+              sku_name: rec.sku_name || '',
+              trade_type: rec.trade_type || '',
+              bin_code: cleanBin,
+              qty,
+              age,
+              fifo_mixed: isFifoMixed,
+              fifo_ages_text: isFifoMixed ? Array.from(agesSet).sort((a, b) => a - b).join(' / ') + '天' : '',
+              unit_cubic_feet: unitCf,
+              total_cubic_feet: Number(itemTotalCf.toFixed(2)),
+              cat_code: rec.cat_code || '',
+              cat_name: rec.cat_name || '',
+              zone_id: rec.zone_id || '',
+              zone_name: rec.zone_name || '',
+              volume_type: rec.volume_type || rec.vol_type || '',
+              monthly_sales: Number(rec.monthly_sales || 0),
+              sales_tier: tier,
+              sales_tier_label: h.formatTierLabel(tier)
+            });
+          });
+
+          matchedItems.sort((a, b) => b.total_cubic_feet - a.total_cubic_feet || b.qty - a.qty || a.bin_code.localeCompare(b.bin_code));
+
+          res.json({
+            success: true,
+            summary: {
+              itemCount: matchedItems.length,
+              totalQty,
+              totalCf: Number(totalCf.toFixed(2)),
+              fifoMixedCount
+            },
+            items: matchedItems
+          });
+        });
+      });
+    });
+  });
+
+  // 5.8 平面圖「規劃模擬模式」需求彙總 API（計算各大區/小區的實際才數 + FIFO 庫齡分格真實需求才數）
+  router.get('/planning-demand', (req, res) => {
+    h.ensureTables(() => {
+      h.getUnitCfCatalog((unitCfCatalog) => {
+        h.loadAuditRecordsWithSales((err, records) => {
+          if (err) return res.status(500).json({ success: false, message: err.message });
+
+          // 先按「大區|小區|商品ID|庫齡」聚合單一庫齡批次的總才數
+          const batchMap = new Map();
+          (records || []).forEach(rec => {
+            const cCode = String(rec.cat_code || '').trim() || '未分類';
+            const cName = String(rec.cat_name || cCode).trim();
+            const zId = String(rec.zone_id || '').trim() || '未編碼';
+            const zName = String(rec.zone_name || zId).trim();
+            const sku = String(rec.sku_id || '').trim();
+            const age = Number(rec.age || 0);
+            const vol = String(rec.volume_type || rec.vol_type || '小材積').trim() || '小材積';
+            const cf = Number(rec.total_cubic_feet || 0);
+            const qty = Number(rec.qty || 0);
+            const sales = Number(rec.monthly_sales || 0);
+            const fl = String(rec.floor || '未知').trim();
+
+            const bKey = `${cCode}|${zId}|${sku}|${age}`;
+            if (!batchMap.has(bKey)) {
+              batchMap.set(bKey, {
+                cat_code: cCode,
+                cat_name: cName,
+                zone_id: zId,
+                zone_name: zName,
+                sku_id: sku,
+                age,
+                vol_type: vol,
+                cf: 0,
+                qty: 0,
+                sales: 0,
+                floors: {}
+              });
+            }
+            const b = batchMap.get(bKey);
+            b.cf += cf;
+            b.qty += qty;
+            b.sales = Math.max(b.sales, sales);
+            b.floors[fl] = (b.floors[fl] || 0) + cf;
+          });
+
+          // 彙整為「大區層級 (CAT)」與「小區層級 (ZONE)」的需求清單
+          const catAgg = new Map();
+          const zoneAgg = new Map();
+
+          batchMap.forEach(b => {
+            // 依材積估算標準單格才數上限（小材積 7.1 才、大材積 31.3 才、超大材 45.5 才）
+            const refGridCf = b.vol_type.includes('超大') ? 45.5 : (b.vol_type.includes('大') ? 31.3 : 7.1);
+            // 同商品不同庫齡不得混放同格，因此每個庫齡批次至少佔用 1 格（Math.ceil(cf / refGridCf)）
+            const requiredSlots = b.cf > 0 ? Math.max(1, Math.ceil(b.cf / refGridCf)) : 1;
+            // FIFO 規劃建議預留空間（含 15% 緩衝）
+            const fifoPlanningCf = Number(Math.max(b.cf * 1.15, requiredSlots * refGridCf * 0.65).toFixed(1));
+
+            const cKey = b.cat_code;
+            if (!catAgg.has(cKey)) {
+              catAgg.set(cKey, {
+                token: `CAT:${b.cat_code}|${b.cat_name}`,
+                type: 'CAT',
+                code: b.cat_code,
+                name: b.cat_name,
+                label: `${b.cat_code}-${b.cat_name}`,
+                skuSet: new Set(),
+                batchCount: 0,
+                rawCf: 0,
+                fifoRequiredCf: 0,
+                requiredSlots: 0,
+                totalQty: 0,
+                monthlySales: 0,
+                floors: {}
+              });
+            }
+            const ca = catAgg.get(cKey);
+            ca.skuSet.add(b.sku_id);
+            ca.batchCount++;
+            ca.rawCf += b.cf;
+            ca.fifoRequiredCf += fifoPlanningCf;
+            ca.requiredSlots += requiredSlots;
+            ca.totalQty += b.qty;
+            ca.monthlySales += b.sales;
+            Object.entries(b.floors).forEach(([fl, fcf]) => {
+              ca.floors[fl] = (ca.floors[fl] || 0) + fcf;
+            });
+
+            const zKey = `${b.zone_id}|${b.zone_name}`;
+            if (!zoneAgg.has(zKey)) {
+              zoneAgg.set(zKey, {
+                token: `ZONE:${b.zone_id}|${b.zone_name}`,
+                type: 'ZONE',
+                code: b.zone_id,
+                name: b.zone_name,
+                catCode: b.cat_code,
+                catName: b.cat_name,
+                label: `${b.zone_id}-${b.zone_name}`,
+                skuSet: new Set(),
+                batchCount: 0,
+                rawCf: 0,
+                fifoRequiredCf: 0,
+                requiredSlots: 0,
+                totalQty: 0,
+                monthlySales: 0,
+                floors: {}
+              });
+            }
+            const za = zoneAgg.get(zKey);
+            za.skuSet.add(b.sku_id);
+            za.batchCount++;
+            za.rawCf += b.cf;
+            za.fifoRequiredCf += fifoPlanningCf;
+            za.requiredSlots += requiredSlots;
+            za.totalQty += b.qty;
+            za.monthlySales += b.sales;
+            Object.entries(b.floors).forEach(([fl, fcf]) => {
+              za.floors[fl] = (za.floors[fl] || 0) + fcf;
+            });
+          });
+
+          const formatList = (mapObj) => Array.from(mapObj.values()).map(x => ({
+            token: x.token,
+            type: x.type,
+            code: x.code,
+            name: x.name,
+            catCode: x.catCode || x.code,
+            catName: x.catName || x.name,
+            label: x.label,
+            skuCount: x.skuSet.size,
+            batchCount: x.batchCount,
+            rawCf: Number(x.rawCf.toFixed(1)),
+            fifoRequiredCf: Number(x.fifoRequiredCf.toFixed(1)),
+            requiredSlots: x.requiredSlots,
+            totalQty: x.totalQty,
+            monthlySales: Math.round(x.monthlySales),
+            mainFloor: Object.entries(x.floors).sort((a, b) => b[1] - a[1])[0]?.[0] || '-'
+          })).sort((a, b) => b.fifoRequiredCf - a.fifoRequiredCf);
+
+          res.json({
+            success: true,
+            categories: formatList(catAgg),
+            zones: formatList(zoneAgg),
+            unitCfCatalog
+          });
+        });
+      });
+    });
+  });
+
+  // 6. 依據順位計算準確率（優先命中記憶體快取 ＋ 新增 FIFO 庫齡混放偵測 ＋ 各座各層 PCS/SKU 統計）
+  router.get('/audit/report', (req, res) => {
+    const force = req.query.force === '1' || req.query.force === 'true';
+    h.ensureTables(() => {
+      h.getModeSettings((settings) => {
+        const activeMode = req.query.mode || settings.mode || 'CAT_TRADE';
+
+        if (!force) {
+          const cached = h.getCachedReport(activeMode);
+          if (cached) {
+            return res.json(cached);
+          }
+        }
+
+        h.getCategoryDefinitions((catDefs) => {
           const defFloorByZoneVol = new Map();
           const defFloorByCatVol = new Map();
           (catDefs || []).forEach(d => {
@@ -120,12 +393,12 @@ module.exports = function mountAuditRoutes(router, db, h) {
 
                 const totalCount = (records || []).length;
                 if (totalCount === 0) {
-                  return res.json({
+                  const emptyPayload = {
                     success: true,
                     hasData: false,
                     activeMode,
                     settings,
-                    summary: { total: 0, audited: 0, passed: 0, failed: 0, accuracyPct: 0 },
+                    summary: { total: 0, audited: 0, passed: 0, failed: 0, fifoMixedBins: 0, accuracyPct: 0 },
                     byTrade: [],
                     byFloor: [],
                     byCategory: [],
@@ -134,8 +407,28 @@ module.exports = function mountAuditRoutes(router, db, h) {
                     byXRow: {},
                     bySlot: {},
                     exceptions: []
-                  });
+                  };
+                  h.setCachedReport(activeMode, emptyPayload);
+                  return res.json(emptyPayload);
                 }
+
+                // 預先建立「儲位|商品ID -> Map(庫齡 -> 總PCS)」偵測同儲位同商品不同庫齡混放（FIFO 風險）
+                const binSkuAgeQtyMap = new Map();
+                records.forEach(rec => {
+                  const b = String(rec.bin_code || '').trim().toUpperCase();
+                  const s = String(rec.sku_id || '').trim();
+                  if (!b || !s) return;
+                  const k = `${b}|${s}`;
+                  if (!binSkuAgeQtyMap.has(k)) binSkuAgeQtyMap.set(k, new Map());
+                  const ageMap = binSkuAgeQtyMap.get(k);
+                  const ageVal = Number(rec.age || 0);
+                  ageMap.set(ageVal, (ageMap.get(ageVal) || 0) + Number(rec.qty || 0));
+                });
+
+                const fifoMixedBinSet = new Set();
+                binSkuAgeQtyMap.forEach((ageMap, k) => {
+                  if (ageMap.size > 1) fifoMixedBinSet.add(k);
+                });
 
                 let audited = 0, passed = 0, failed = 0;
                 const tradeStats = {};
@@ -155,6 +448,8 @@ module.exports = function mountAuditRoutes(router, db, h) {
                 };
                 const byXRow = {};
                 const bySlot = {};
+                const byXRowSkuSets = {};
+                const bySlotSkuSets = {};
                 const exceptions = [];
 
                 const targetTokenMap = {};
@@ -220,10 +515,17 @@ module.exports = function mountAuditRoutes(router, db, h) {
                   const itemGroups = skuToGroupsMap.get(String(rec.sku_id || '').trim()) || null;
                   const actualVolJudgment = String(rec.volume_type || '').trim();
                   const recTotalCf = Number(rec.total_cubic_feet || 0);
+                  const recQty = Number(rec.qty || 0);
+
+                  const cleanBin = String(rec.bin_code || '').trim().toUpperCase();
+                  const cleanSku = String(rec.sku_id || '').trim();
+                  const binSkuKey = `${cleanBin}|${cleanSku}`;
+                  const isFifoMixed = fifoMixedBinSet.has(binSkuKey);
 
                   const isClosedZone = zoneRole === 'CLOSED';
                   const ruleTargets = matchedRule ? matchedRule.allowed_targets : [];
                   const hasActiveConstraint = Boolean(
+                    isFifoMixed ||
                     (itemGroups && itemGroups.size > 0) ||
                     (matchedRule && (
                       isClosedZone ||
@@ -239,6 +541,16 @@ module.exports = function mountAuditRoutes(router, db, h) {
 
                   if (hasActiveConstraint) {
                     audited++;
+
+                    if (isFifoMixed) {
+                      isOk = false;
+                      const ageMap = binSkuAgeQtyMap.get(binSkuKey);
+                      const detailStr = Array.from(ageMap.entries())
+                        .sort((a, b) => a[0] - b[0])
+                        .map(([a, q]) => `庫齡${a}天(${q}PCS)`)
+                        .join(' 與 ');
+                      reasons.push(`⚠️ FIFO 庫齡混放（同儲位混放 ${detailStr}，建議分格存放）`);
+                    }
 
                     if (isClosedZone) {
                       isOk = false;
@@ -400,7 +712,9 @@ module.exports = function mountAuditRoutes(router, db, h) {
                         sub_x_code: parsed ? parsed.subX : '',
                         y_code: parsed ? parsed.y : 0,
                         layer_code: parsed ? parsed.layer : '',
-                        qty: rec.qty,
+                        qty: recQty,
+                        age: Number(rec.age || 0),
+                        fifo_mixed: isFifoMixed,
                         zone_role: zoneRole,
                         zone_role_label: h.formatZoneRoleLabel(zoneRole),
                         reason: reasons.join('；'),
@@ -419,18 +733,30 @@ module.exports = function mountAuditRoutes(router, db, h) {
                       : (parsed.x.startsWith('C2') ? '2F' : '');
 
                     if (baseFloor) {
+                      const lCode = parsed.layer || 'A';
                       const keys = [parsed.x];
                       if (parsed.subX && parsed.subX !== parsed.x) keys.push(parsed.subX);
 
                       keys.forEach(kCode => {
                         const xKey = `${baseFloor}|${kCode}`;
                         if (!byXRow[xKey]) {
-                          byXRow[xKey] = { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, usedCf: 0, cats: {}, tiers: { A: 0, B: 0, C: 0, D: 0 } };
+                          byXRow[xKey] = { total: 0, passed: 0, failed: 0, fifoMixedCnt: 0, borrowCnt: 0, buyCnt: 0, pcs: 0, usedCf: 0, layerPcs: {}, layerCf: {}, cats: {}, tiers: { A: 0, B: 0, C: 0, D: 0 } };
+                          byXRowSkuSets[xKey] = { all: new Set(), byLayer: {} };
                         }
                         const xs = byXRow[xKey];
+                        const xsSkus = byXRowSkuSets[xKey];
                         xs.total++;
+                        xs.pcs += recQty;
                         xs.usedCf = Number((xs.usedCf + recTotalCf).toFixed(2));
+                        xs.layerPcs[lCode] = (xs.layerPcs[lCode] || 0) + recQty;
+                        xs.layerCf[lCode] = Number(((xs.layerCf[lCode] || 0) + recTotalCf).toFixed(2));
+                        if (cleanSku) {
+                          xsSkus.all.add(cleanSku);
+                          if (!xsSkus.byLayer[lCode]) xsSkus.byLayer[lCode] = new Set();
+                          xsSkus.byLayer[lCode].add(cleanSku);
+                        }
                         if (isOk) xs.passed++; else xs.failed++;
+                        if (isFifoMixed) xs.fifoMixedCnt++;
                         if (rec.trade_type === '借') xs.borrowCnt++;
                         if (rec.trade_type === '採') xs.buyCnt++;
                         if (rec.cat_name) xs.cats[rec.cat_name] = (xs.cats[rec.cat_name] || 0) + 1;
@@ -439,14 +765,23 @@ module.exports = function mountAuditRoutes(router, db, h) {
 
                       const slotKey = `${baseFloor}|${parsed.x}|${parsed.y}`;
                       if (!bySlot[slotKey]) {
-                        bySlot[slotKey] = { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, usedCf: 0, layerCf: {}, cats: {}, tiers: { A: 0, B: 0, C: 0, D: 0 } };
+                        bySlot[slotKey] = { total: 0, passed: 0, failed: 0, fifoMixedCnt: 0, borrowCnt: 0, buyCnt: 0, pcs: 0, usedCf: 0, layerPcs: {}, layerCf: {}, cats: {}, tiers: { A: 0, B: 0, C: 0, D: 0 } };
+                        bySlotSkuSets[slotKey] = { all: new Set(), byLayer: {} };
                       }
                       const ss = bySlot[slotKey];
+                      const ssSkus = bySlotSkuSets[slotKey];
                       ss.total++;
+                      ss.pcs += recQty;
                       ss.usedCf = Number((ss.usedCf + recTotalCf).toFixed(2));
-                      const lCode = parsed.layer || 'A';
+                      ss.layerPcs[lCode] = (ss.layerPcs[lCode] || 0) + recQty;
                       ss.layerCf[lCode] = Number(((ss.layerCf[lCode] || 0) + recTotalCf).toFixed(2));
+                      if (cleanSku) {
+                        ssSkus.all.add(cleanSku);
+                        if (!ssSkus.byLayer[lCode]) ssSkus.byLayer[lCode] = new Set();
+                        ssSkus.byLayer[lCode].add(cleanSku);
+                      }
                       if (isOk) ss.passed++; else ss.failed++;
+                      if (isFifoMixed) ss.fifoMixedCnt++;
                       if (rec.trade_type === '借') ss.borrowCnt++;
                       if (rec.trade_type === '採') ss.buyCnt++;
                       if (rec.cat_name) ss.cats[rec.cat_name] = (ss.cats[rec.cat_name] || 0) + 1;
@@ -478,6 +813,22 @@ module.exports = function mountAuditRoutes(router, db, h) {
                   }
                 });
 
+                // 將不重複 SKU Set 轉為陣列供前端做分區/分層精準去重對帳
+                Object.entries(byXRowSkuSets).forEach(([k, sets]) => {
+                  byXRow[k].skus = Array.from(sets.all);
+                  byXRow[k].layerSkus = {};
+                  Object.entries(sets.byLayer).forEach(([lc, s]) => {
+                    byXRow[k].layerSkus[lc] = Array.from(s);
+                  });
+                });
+                Object.entries(bySlotSkuSets).forEach(([k, sets]) => {
+                  bySlot[k].skus = Array.from(sets.all);
+                  bySlot[k].layerSkus = {};
+                  Object.entries(sets.byLayer).forEach(([lc, s]) => {
+                    bySlot[k].layerSkus[lc] = Array.from(s);
+                  });
+                });
+
                 const toArr = (obj) => Object.values(obj).map(x => ({
                   ...x,
                   accuracyPct: x.total > 0 ? Number(((x.passed / x.total) * 100).toFixed(2)) : 0
@@ -495,7 +846,7 @@ module.exports = function mountAuditRoutes(router, db, h) {
                   accuracyPct: roleStats[k].total > 0 ? Number(((roleStats[k].passed / roleStats[k].total) * 100).toFixed(2)) : 0
                 }));
 
-                res.json({
+                const reportPayload = {
                   success: true,
                   hasData: true,
                   activeMode,
@@ -505,6 +856,7 @@ module.exports = function mountAuditRoutes(router, db, h) {
                     audited,
                     passed,
                     failed,
+                    fifoMixedBins: fifoMixedBinSet.size,
                     accuracyPct: totalCount > 0 ? Number(((passed / totalCount) * 100).toFixed(2)) : 0
                   },
                   byTrade: toArr(tradeStats),
@@ -515,8 +867,11 @@ module.exports = function mountAuditRoutes(router, db, h) {
                   byXRow,
                   bySlot,
                   exceptions
-                });
-              });
+                };
+
+                h.setCachedReport(activeMode, reportPayload);
+                res.json(reportPayload);
+              }, force);
             });
           });
         });
