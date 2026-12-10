@@ -43,7 +43,7 @@ const STANDARD_C_SOUTH_CORE = [
   { x: 19.5, y: 18, w: 3, h: 6, label: '排煙管道' }
 ];
 
-// 2F 東側夾層標準固定隔間（每區 60m × 24m；B/C區茶水間、廁所改為橫向配置不遮擋貨架）
+// 2F 東側夾層標準固定隔間（每區 60m × 24m；B/C區茶水間、廁所位於下方兩根柱子間）
 export const SHELL_2F_EAST = {
   '2F-E-A': {
     widthM: 60,
@@ -65,7 +65,7 @@ export const SHELL_2F_EAST = {
     columns: buildStructuralColumns(60, 24),
     rooms: [
       { x: 0, y: 0, w: 12, h: 12, label: '空調機房' },
-      { x: 48, y: 0, w: 12, h: 3.5, label: '茶水間、廁所' },
+      { x: 48, y: 11.2, w: 12, h: 3.6, label: '茶水間、廁所' },
       { x: 0, y: 20.5, w: 4, h: 3.5, label: '排煙管道' },
       { x: 5.5, y: 18.5, w: 5.5, h: 5.5, label: '輸送帶預留垂直開口' },
       ...STANDARD_B_SOUTH_CORE
@@ -76,7 +76,7 @@ export const SHELL_2F_EAST = {
     depthM: 24,
     columns: buildStructuralColumns(60, 24),
     rooms: [
-      { x: 0, y: 0, w: 12, h: 3.5, label: '茶水間、廁所' },
+      { x: 0, y: 11.2, w: 12, h: 3.6, label: '茶水間、廁所' },
       { x: 48, y: 0, w: 12, h: 12, label: '空調機房' },
       ...STANDARD_C_SOUTH_CORE,
       { x: 56, y: 20.5, w: 4, h: 3.5, label: '排煙管道' }

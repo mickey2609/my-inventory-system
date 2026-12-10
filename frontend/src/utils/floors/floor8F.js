@@ -28,7 +28,7 @@ function build8FARacks() {
     { x: 6.2, y: 12.6, w: 5.6, h: 4.0, label: '80R43001A~008A(落地儲位*8)', xCode: 'R43' }
   ];
 
-  // 由左(R42)至右(R11)的 X 座標與分段配置（避開 x=24m、x=36m 結構柱）
+  // 由左(R42)至右(R11)的 X 座標與分段配置（避開 x=24m、x=36m、x=48m 結構柱與空調機房虛線）
   const cols = [
     // R42 ~ R35（x = 15.6 ~ 23.2m）
     { n: 42, x: 15.6 }, { n: 41, x: 16.5 },
@@ -47,22 +47,22 @@ function build8FARacks() {
     { n: 24, x: 34.4 }, { n: 23, x: 35.3 },
 
     // R22 ~ R21（緊鄰 x = 36m 柱位右側、室外機下方，上下皆略短）
-    { n: 22, x: 36.5, topY: 2.6, topH: 8.4, topRange: '021~052A~B', botH: 7.4, botRange: '001~015A~B' },
-    { n: 21, x: 37.4, topY: 2.6, topH: 8.4, topRange: '021~052A~B', botH: 7.4, botRange: '001~015A~B' },
+    { n: 22, x: 36.4, topY: 2.6, topH: 8.4, topRange: '021~052A~B', botH: 7.4, botRange: '001~015A~B' },
+    { n: 21, x: 37.3, topY: 2.6, topH: 8.4, topRange: '021~052A~B', botH: 7.4, botRange: '001~015A~B' },
 
     // R20 ~ R13（室外機下方，北段由 y = 2.6m 起算）
-    { n: 20, x: 38.6, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
-    { n: 19, x: 39.5, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
-    { n: 18, x: 40.6, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
-    { n: 17, x: 41.5, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
-    { n: 16, x: 42.6, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
-    { n: 15, x: 43.5, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
-    { n: 14, x: 44.6, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
-    { n: 13, x: 45.5, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
+    { n: 20, x: 38.4, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
+    { n: 19, x: 39.3, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
+    { n: 18, x: 40.3, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
+    { n: 17, x: 41.2, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
+    { n: 16, x: 42.2, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
+    { n: 15, x: 43.1, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
+    { n: 14, x: 44.1, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
+    { n: 13, x: 45.0, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
 
-    // R12 ~ R11（北段為小藍格 A~L層 021~062，南段為小層架 A~B層 001~020）
-    { n: 12, x: 46.6, topY: 2.6, topH: 9.8, topRange: '021~062A~L(小藍格)' },
-    { n: 11, x: 47.5, topY: 2.6, topH: 9.8, topRange: '021~062A~L(小藍格)' }
+    // R12 ~ R11（緊鄰 x = 48m 柱位左側，不遮擋空調機房虛線）
+    { n: 12, x: 46.0, topY: 2.6, topH: 9.8, topRange: '021~062A~L(小藍格)' },
+    { n: 11, x: 46.9, topY: 2.6, topH: 9.8, topRange: '021~062A~L(小藍格)' }
   ];
 
   cols.forEach((c) => {
