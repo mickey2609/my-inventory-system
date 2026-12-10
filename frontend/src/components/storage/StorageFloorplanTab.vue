@@ -1479,7 +1479,6 @@ export default {
           const rY1 = Math.min(raw1, raw2)
           const rY2 = Math.max(raw1, raw2)
           if (rY2 - rY1 >= 900) return true
-          // 若同一排被切成多段（如 K05 三段），優先精準比對 yStart，避免鄰段重疊搶走
           if (rY1 === range.yStart && rY2 === range.yEnd) return true
           return range.yStart <= rY2 && range.yEnd >= rY1
         }
@@ -1509,7 +1508,6 @@ export default {
         const xStat = this.computeSegmentStats(xCode, rawLabel, hasSlot)
         const zRole = rule?.zone_role || zoneObj.defaultRole || 'PICK'
 
-        // 依目前著色視角過濾出該條件專屬異常
         const modeExceptions = this.filterRackExceptions({ xCode, label: rawLabel }, this.mapColorMode)
         const modeErrCnt = modeExceptions.length
 
@@ -2420,13 +2418,24 @@ export default {
       const isRoleSplitView = targetRole === 'PICK' || targetRole === 'STORAGE'
       const defaultRole = targetRole || 'PICK'
 
-      const singleRules = this.rules.filter(r =>
-        (r.floor === ruleFl || r.floor === this.selectedMapFloor) &&
-        r.x_start === xCode &&
-        r.x_end === xCode &&
-        (!isRoleSplitView || r.zone_role === targetRole || r.zone_role === 'BOTH')
-      )
+      // 依規則精準度排序：有指定 Y 區間 (<900) 的規則 > 最新建立/修改的規則 (id 較大者優先)
+      const singleRules = this.rules
+        .filter(r =>
+          (r.floor === ruleFl || r.floor === this.selectedMapFloor) &&
+          r.x_start === xCode &&
+          r.x_end === xCode &&
+          (!isRoleSplitView || r.zone_role === targetRole || r.zone_role === 'BOTH')
+        )
+        .sort((a, b) => {
+          const aSpan = Math.abs(parseInt(a.y_end || '999', 10) - parseInt(a.y_start || '0', 10))
+          const bSpan = Math.abs(parseInt(b.y_end || '999', 10) - parseInt(b.y_start || '0', 10))
+          const aSpec = aSpan < 900 ? 1 : 0
+          const bSpec = bSpan < 900 ? 1 : 0
+          if (bSpec !== aSpec) return bSpec - aSpec
+          return (b.id || 0) - (a.id || 0)
+        })
 
+      // 1. 優先完全吻合 Y 區間；2. 其次允許與原始底圖範圍有交集的既有限定規則（避免改了 y_start 就變 id: null 重複新增）
       const exactRule = singleRules.find(r => {
         if (!range.hasYRange) return true
         const raw1 = parseInt(r.y_start || '0', 10)
@@ -2438,7 +2447,11 @@ export default {
         const raw2 = parseInt(r.y_end || '999', 10)
         const rY1 = Math.min(raw1, raw2)
         const rY2 = Math.max(raw1, raw2)
-        return rY2 - rY1 < 900 && range.yStart <= rY2 && range.yEnd >= rY1
+        const sameRackSegments = (this.currentFloorCanvas.nodes || []).filter(n => n.isRack && n.xCode === xCode)
+        if (sameRackSegments.length <= 1) {
+          return rY2 - rY1 < 900 && range.yStart <= rY2 && range.yEnd >= rY1
+        }
+        return rY2 - rY1 < 900 && Math.abs(rY1 - range.yStart) <= 3 && Math.abs(rY2 - range.yEnd) <= 3
       }) || singleRules[0] || null
 
       if (exactRule) {
