@@ -142,10 +142,16 @@
             <tr
               v-for="item in paginatedRuleRows"
               :key="item.raw.id"
-              :class="{ 'closed-rule-row': item.raw.zone_role === 'CLOSED', 'selected-rule-row': selectedRuleIdSet.has(item.raw.id) }"
+              :class="{ 'closed-rule-row': item.raw.zone_role === 'CLOSED', 'selected-rule-row': selectedRuleIdSet.has(item.raw.id), 'locked-rule-row': item.isLocked }"
             >
               <td>
-                <input type="checkbox" :value="item.raw.id" v-model="selectedRuleIds" />
+                <input
+                  type="checkbox"
+                  :value="item.raw.id"
+                  v-model="selectedRuleIds"
+                  :disabled="item.isLocked"
+                  :title="item.isLocked ? '本區已於平面圖開啟防異動鎖定' : ''"
+                />
               </td>
               <td>
                 <span class="status-dot-txt" :class="item.raw.enabled ? 'text-green' : 'text-dim'">
@@ -243,9 +249,14 @@
                 <span v-else class="text-dim">不限</span>
               </td>
               <td style="white-space: nowrap;">
-                <button type="button" class="expand-rule-btn" @click="openEditRuleModal(item.raw)">編輯</button>
-                <button v-if="item.raw.x_start !== item.raw.x_end" type="button" class="expand-rule-btn" @click="expandSingleRangeRule(item.raw)">展開</button>
-                <button type="button" class="del-rule-btn" @click="deleteRule(item.raw)">刪除</button>
+                <span v-if="item.isLocked" class="locked-rule-badge" title="本區已於平面圖開啟防異動鎖定，欲修改請先至平面圖解鎖">
+                  🔒 已上鎖
+                </span>
+                <template v-else>
+                  <button type="button" class="expand-rule-btn" @click="openEditRuleModal(item.raw)">編輯</button>
+                  <button v-if="item.raw.x_start !== item.raw.x_end" type="button" class="expand-rule-btn" @click="expandSingleRangeRule(item.raw)">展開</button>
+                  <button type="button" class="del-rule-btn" @click="deleteRule(item.raw)">刪除</button>
+                </template>
               </td>
             </tr>
           </tbody>
@@ -269,7 +280,7 @@
       </div>
     </div>
 
-    <!-- Modal S: 該段存放商品明細視窗（支援點擊複製儲位/商品ID、庫齡、FIFO 混放狀態、全欄位排序與 Excel 匯出） -->
+    <!-- Modal S: 該段存放商品明細視窗 -->
     <el-dialog
       v-model="segmentItemsModal.visible"
       :title="`📦 儲位存放商品明細（${segmentItemsModal.title}｜共 ${segmentItemsModal.summary.itemCount} 筆）`"
@@ -430,7 +441,7 @@
           style="width: 240px;"
         />
         <el-button
-          v-if="targetInspectModal.rule"
+          v-if="targetInspectModal.rule && !isRuleLocked(targetInspectModal.rule)"
           size="mini"
           type="primary"
           @click="openEditFromInspect"
@@ -735,11 +746,11 @@
       </template>
     </el-dialog>
 
-    <!-- Modal 2: 規則總表勾選批次編輯 -->
+    <!-- Modal 2: 規則總表勾選批次編輯（選項動態顯示目前設定值） -->
     <el-dialog
       v-model="showTableBatchModal"
       :title="`⚡ 批次修改已勾選的 ${selectedRuleIds.length} 條規則`"
-      width="600px"
+      width="620px"
       top="3vh"
       append-to-body
       class="dark-dialog"
@@ -749,7 +760,7 @@
           <div>
             <label class="m-lbl">📍 所屬分區 (A~D)：</label>
             <el-select v-model="tableBatchForm.area" size="mini" style="width: 100%;">
-              <el-option label="（維持原分區）" value="KEEP" />
+              <el-option :label="`（維持原設定：${selectedTableRulesCurrentSummary.area}）`" value="KEEP" />
               <el-option label="A區" value="A" />
               <el-option label="B區" value="B" />
               <el-option label="C區" value="C" />
@@ -759,7 +770,7 @@
           <div>
             <label class="m-lbl">🗄️ 主儲位類型：</label>
             <el-select v-model="tableBatchForm.storage_type" filterable allow-create size="mini" style="width: 100%;">
-              <el-option label="（維持原設定）" value="KEEP" />
+              <el-option :label="`（維持原設定：${selectedTableRulesCurrentSummary.storage_type}）`" value="KEEP" />
               <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
             </el-select>
           </div>
@@ -798,7 +809,7 @@
         <div>
           <label class="m-lbl">🏷️ 區域用途屬性：</label>
           <el-select v-model="tableBatchForm.zone_role" size="mini" style="width: 100%;">
-            <el-option label="（維持原設定）" value="KEEP" />
+            <el-option :label="`（維持原設定：${selectedTableRulesCurrentSummary.zone_role}）`" value="KEEP" />
             <el-option label="🛒 撿貨區" value="PICK" />
             <el-option label="📦 庫區" value="STORAGE" />
             <el-option label="🔄 庫區+撿貨區" value="BOTH" />
@@ -807,7 +818,7 @@
         </div>
         <div v-if="!tableBatchForm.applyGridCounts">
           <div style="display: flex; justify-content: space-between; align-items: center;">
-            <label class="m-lbl">📐 手動設定存放才數上限（才）：</label>
+            <label class="m-lbl">📐 手動設定存放才數上限（目前：{{ selectedTableRulesCurrentSummary.max_cubic_feet }}）：</label>
             <el-checkbox v-model="tableBatchForm.applyMaxCubicFeet" size="mini">套用此才數</el-checkbox>
           </div>
           <el-input-number
@@ -824,7 +835,7 @@
         <div>
           <label class="m-lbl">① 第一順位｜允許借 / 採：</label>
           <el-select v-model="tableBatchForm.allowed_trade" size="mini" style="width: 100%;">
-            <el-option label="（維持原設定）" value="KEEP" />
+            <el-option :label="`（維持原設定：${selectedTableRulesCurrentSummary.allowed_trade}）`" value="KEEP" />
             <el-option label="借採皆可" value="ALL" />
             <el-option label="僅限「借」" value="借" />
             <el-option label="僅限「採」" value="採" />
@@ -838,7 +849,7 @@
             style="width: 100%;"
             @change="tableBatchForm.allowed_targets = []"
           >
-            <el-option label="（維持原設定）" value="KEEP" />
+            <el-option :label="`（維持原設定：${selectedTableRulesCurrentSummary.targets}）`" value="KEEP" />
             <el-option label="清除為不限" value="NONE" />
             <el-option label="① 商品ID**區（專區優先）" value="GROUP" />
             <el-option label="② 區名（帶區編）" value="ZONE" />
@@ -897,7 +908,7 @@
         </div>
         <div>
           <div style="display: flex; justify-content: space-between;">
-            <label class="m-lbl">③ 第三順位｜允許材積判斷：</label>
+            <label class="m-lbl">③ 第三順位｜允許材積判斷（目前：{{ selectedTableRulesCurrentSummary.volumes }}）：</label>
             <el-checkbox v-model="tableBatchForm.applyVolumes" size="mini">覆蓋材積設定</el-checkbox>
           </div>
           <el-select v-model="tableBatchForm.allowed_volumes" :disabled="!tableBatchForm.applyVolumes" multiple collapse-tags size="mini" style="width: 100%;">
@@ -906,7 +917,7 @@
         </div>
         <div>
           <div style="display: flex; justify-content: space-between;">
-            <label class="m-lbl">④ 第四順位｜允許月銷量級距：</label>
+            <label class="m-lbl">④ 第四順位｜允許月銷量級距（目前：{{ selectedTableRulesCurrentSummary.tiers }}）：</label>
             <el-checkbox v-model="tableBatchForm.applyTiers" size="mini">覆蓋月銷設定</el-checkbox>
           </div>
           <el-select v-model="tableBatchForm.allowed_sales_tiers" :disabled="!tableBatchForm.applyTiers" multiple collapse-tags size="mini" style="width: 100%;">
@@ -931,6 +942,7 @@
 import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
+import { FLOOR_MODULES } from '../../utils/floorLayoutData.js'
 
 export default {
   name: 'StorageRulesTab',
@@ -942,6 +954,7 @@ export default {
     modeSettings: { type: Object, required: true },
     lookupOptions: { type: Object, required: true },
     unitCfCatalog: { type: Object, default: () => ({ exactMap: {}, floorTypeMap: {}, globalTypeMap: {} }) },
+    zoneLocks: { type: Object, default: () => ({}) },
     adminHeaders: { type: Object, required: true }
   },
   emits: ['refresh'],
@@ -1037,6 +1050,30 @@ export default {
     }
   },
   computed: {
+    selectedTableRulesCurrentSummary() {
+      const summarize = (vals) => {
+        const uniq = Array.from(new Set(vals.map(v => String(v || '').trim()).filter(Boolean)))
+        if (uniq.length === 0) return '未設定'
+        if (uniq.length === 1) return uniq[0]
+        if (uniq.length <= 3) return `混有 ${uniq.join(' / ')}`
+        return `混有 ${uniq.slice(0, 3).join(' / ')} 等${uniq.length}種`
+      }
+      const idSet = this.selectedRuleIdSet
+      const list = this.rules.filter(r => idSet.has(r.id))
+      return {
+        area: summarize(list.map(r => {
+          const ar = this.resolveRuleArea(r)
+          return ar ? `${ar}區` : '未設分區'
+        })),
+        storage_type: summarize(list.map(r => r.storage_type || '未設定')),
+        zone_role: summarize(list.map(r => this.zoneRoleLabelMap[r.zone_role || 'PICK'] || '撿貨區')),
+        max_cubic_feet: summarize(list.map(r => Number(r.max_cubic_feet || 0) > 0 ? `${r.max_cubic_feet}才` : '未設定')),
+        allowed_trade: summarize(list.map(r => r.allowed_trade === 'ALL' ? '借採皆可' : `僅限「${r.allowed_trade}」`)),
+        targets: summarize(list.map(r => (r.allowed_targets && r.allowed_targets.length > 0) ? r.allowed_targets.map(this.formatTargetToken).join('、') : '不限')),
+        volumes: summarize(list.map(r => (r.allowed_volumes && r.allowed_volumes.length > 0) ? r.allowed_volumes.join('、') : '不限')),
+        tiers: summarize(list.map(r => (r.allowed_sales_tiers && r.allowed_sales_tiers.length > 0) ? r.allowed_sales_tiers.join('、') + '級' : '不限'))
+      }
+    },
     filteredSegmentItems() {
       const kw = (this.segmentItemsModal.keyword || '').trim().toLowerCase()
       const onlyFifo = Boolean(this.segmentItemsModal.onlyFifoMixed)
@@ -1117,6 +1154,7 @@ export default {
       return this.paginatedRules.map(r => ({
         raw: r,
         area: this.resolveRuleArea(r),
+        isLocked: this.isRuleLocked(r),
         metric: this.getRuleCubicMetric(r, hasSlot),
         prefixSummary: (r.allowed_targets && r.allowed_targets.length > 2)
           ? this.summarizeTargetPrefixes(r.allowed_targets)
@@ -1124,7 +1162,8 @@ export default {
       }))
     },
     isAllPageRulesSelected() {
-      return this.paginatedRules.length > 0 && this.paginatedRules.every(r => this.selectedRuleIdSet.has(r.id))
+      const unlockedPageRules = this.paginatedRules.filter(r => !this.isRuleLocked(r))
+      return unlockedPageRules.length > 0 && unlockedPageRules.every(r => this.selectedRuleIdSet.has(r.id))
     },
     groupedInspectTargets() {
       const kw = (this.targetInspectModal.keyword || '').trim().toLowerCase()
@@ -1158,6 +1197,34 @@ export default {
     }
   },
   methods: {
+    // 依據規則的樓層、分區(A~D)與區域用途(PICK/STORAGE/BOTH)，比對平面圖是否已開啟防異動鎖定
+    isRuleLocked(r) {
+      if (!r || !this.zoneLocks) return false
+      const fl = String(r.floor || '').trim()
+      const baseFl = fl.startsWith('2F') ? '2F' : fl
+      const mod = FLOOR_MODULES[baseFl]
+      if (!mod || !Array.isArray(mod.zones)) return false
+
+      const ruleArea = this.resolveRuleArea(r)
+      const role = r.zone_role || 'PICK'
+
+      const matchingZones = mod.zones.filter(z => {
+        if (z.ruleFloor && z.ruleFloor !== fl && z.ruleFloor !== baseFl) return false
+        const zParts = String(z.id || '').split('-')
+        const zArea = zParts.find(p => ['A', 'B', 'C', 'D'].includes(p)) || ''
+        if (zArea && ruleArea && zArea !== ruleArea) return false
+
+        if (z.defaultRole === 'PICK') {
+          return role === 'PICK' || role === 'BOTH'
+        }
+        if (z.defaultRole === 'STORAGE') {
+          return role === 'STORAGE' || role === 'BOTH'
+        }
+        return true
+      })
+
+      return matchingZones.some(z => Boolean(this.zoneLocks[z.id]))
+    },
     copyCellText(text, label) {
       const val = String(text || '').trim()
       if (!val) return
@@ -1393,7 +1460,7 @@ export default {
     openEditFromInspect() {
       const r = this.targetInspectModal.rule
       this.targetInspectModal.visible = false
-      if (r) this.openEditRuleModal(r)
+      if (r && !this.isRuleLocked(r)) this.openEditRuleModal(r)
     },
     getSubOptionsByType(targetType) {
       if (targetType === 'GROUP') {
@@ -1444,10 +1511,10 @@ export default {
     },
     toggleSelectAllPageRules(e) {
       const checked = e.target.checked
-      const pageIds = this.paginatedRules.map(r => r.id)
-      if (checked) this.selectedRuleIds = Array.from(new Set([...this.selectedRuleIds, ...pageIds]))
+      const unlockedPageIds = this.paginatedRules.filter(r => !this.isRuleLocked(r)).map(r => r.id)
+      if (checked) this.selectedRuleIds = Array.from(new Set([...this.selectedRuleIds, ...unlockedPageIds]))
       else {
-        const pageSet = new Set(pageIds)
+        const pageSet = new Set(unlockedPageIds)
         this.selectedRuleIds = this.selectedRuleIds.filter(id => !pageSet.has(id))
       }
     },
@@ -1481,6 +1548,9 @@ export default {
       this.showRuleModal = true
     },
     openEditRuleModal(r) {
+      if (this.isRuleLocked(r)) {
+        return ElMessage.warning('🔒 本區已於平面圖開啟「防異動鎖定」，若需修改請先至平面圖解鎖！')
+      }
       const targets = [...(r.allowed_targets || [])]
       const hasSub = Boolean(r.sub_storage_type && Number(r.sub_rack_grid_count || 0) > 0)
       this.ruleForm = {
@@ -1504,6 +1574,9 @@ export default {
     async submitRuleForm() {
       if (!this.isSysAdmin) return ElMessage.warning('僅限系統管理員可修改儲位規則')
       if (!this.ruleForm.zone_name || !this.ruleForm.x_start) return ElMessage.warning('請填寫區域名稱與 X 軸排號！')
+      if (this.isRuleLocked(this.ruleForm)) {
+        return ElMessage.warning('🔒 目標樓層分區已於平面圖開啟「防異動鎖定」，無法新增或修改！')
+      }
       const payload = {
         ...this.ruleForm,
         x_end: this.ruleForm.x_end || this.ruleForm.x_start,
@@ -1521,6 +1594,11 @@ export default {
       }
     },
     openTableBatchModal() {
+      const idSet = this.selectedRuleIdSet
+      const lockedCnt = this.rules.filter(r => idSet.has(r.id) && this.isRuleLocked(r)).length
+      if (lockedCnt > 0) {
+        return ElMessage.warning(`🔒 已勾選項目中包含 ${lockedCnt} 條已上鎖分區的規則，請先取消勾選或至平面圖解鎖！`)
+      }
       this.tableBatchForm = {
         area: 'KEEP',
         storage_type: 'KEEP',
@@ -1551,7 +1629,7 @@ export default {
       this.batchSaving = true
       try {
         const idSet = this.selectedRuleIdSet
-        const targets = this.rules.filter(r => idSet.has(r.id))
+        const targets = this.rules.filter(r => idSet.has(r.id) && !this.isRuleLocked(r))
         const payloads = targets.map(r => {
           const copy = { ...r }
           if (f.area !== 'KEEP') copy.area = f.area
@@ -1592,8 +1670,10 @@ export default {
     },
     batchDeleteSelectedRules() {
       if (!this.isSysAdmin) return ElMessage.warning('僅限系統管理員可批次刪除規則')
-      const count = this.selectedRuleIds.length
-      if (count === 0) return
+      const idSet = this.selectedRuleIdSet
+      const deletableIds = this.rules.filter(r => idSet.has(r.id) && !this.isRuleLocked(r)).map(r => r.id)
+      const count = deletableIds.length
+      if (count === 0) return ElMessage.warning('🔒 所選規則皆位於已上鎖保護分區，無法刪除！')
       ElMessageBox.confirm(`確定要永久刪除已勾選的 ${count} 條儲位規則嗎？此操作無法復原。`, '批次刪除規則確認', {
         confirmButtonText: `確定刪除 (${count} 條)`,
         cancelButtonText: '取消',
@@ -1601,7 +1681,7 @@ export default {
       }).then(async () => {
         this.batchSaving = true
         try {
-          const res = await axios.post('/api/storage-accuracy/rules/batch-delete', { ids: this.selectedRuleIds }, this.adminHeaders)
+          const res = await axios.post('/api/storage-accuracy/rules/batch-delete', { ids: deletableIds }, this.adminHeaders)
           if (res.data?.success) {
             this.selectedRuleIds = []
             this.$emit('refresh')
@@ -1616,6 +1696,7 @@ export default {
     },
     async expandSingleRangeRule(rule) {
       if (!this.isSysAdmin) return ElMessage.warning('僅限系統管理員可操作')
+      if (this.isRuleLocked(rule)) return ElMessage.warning('🔒 本區已於平面圖開啟防異動鎖定，無法展開！')
       try {
         const res = await axios.post('/api/storage-accuracy/rules/expand', { ruleId: rule.id }, this.adminHeaders)
         if (res.data?.success) {
@@ -1628,6 +1709,7 @@ export default {
     },
     deleteRule(rule) {
       if (!this.isSysAdmin) return ElMessage.warning('僅限系統管理員可刪除規則')
+      if (this.isRuleLocked(rule)) return ElMessage.warning('🔒 本區已於平面圖開啟防異動鎖定，無法刪除！')
       ElMessageBox.confirm(`確定要刪除「${rule.floor} - ${rule.zone_name} (${rule.x_start})」嗎？`, '刪除規則確認', {
         confirmButtonText: '確定刪除',
         cancelButtonText: '取消',
@@ -1718,7 +1800,7 @@ export default {
         const rows = XLSX.utils.sheet_to_json(ws, { defval: '' })
         if (rows.length === 0) throw new Error('Excel 檔案內容為空')
 
-        const payloads = rows
+        const allPayloads = rows
           .filter(row => row['樓層'] && row['X軸起點'])
           .map(row => {
             const volsRaw = String(row['第三順位材積判斷(逗號分隔)'] || '').trim()
@@ -1750,13 +1832,20 @@ export default {
             }
           })
 
+        const payloads = allPayloads.filter(p => !this.isRuleLocked(p))
+        const skippedLockedCount = allPayloads.length - payloads.length
+
         for (let i = 0; i < payloads.length; i += 10) {
           const chunk = payloads.slice(i, i + 10)
           await Promise.all(chunk.map(rule => axios.post('/api/storage-accuracy/rules/save', { rule }, this.adminHeaders)))
         }
 
         this.$emit('refresh')
-        ElMessage.success(`🎉 成功匯入並更新 ${payloads.length} 條儲位規則！`)
+        if (skippedLockedCount > 0) {
+          ElMessage.warning(`🎉 已更新 ${payloads.length} 條規則（另有 ${skippedLockedCount} 條因所屬分區已開啟「防異動鎖定」而自動略過保護）`)
+        } else {
+          ElMessage.success(`🎉 成功匯入並更新 ${payloads.length} 條儲位規則！`)
+        }
       } catch (err) {
         ElMessage.error('匯入規則 Excel 失敗：' + (err.response?.data?.message || err.message))
       } finally {
@@ -1791,6 +1880,17 @@ export default {
 
 .closed-rule-row td { background: rgba(239, 68, 68, 0.06) !important; }
 .selected-rule-row td { background: rgba(56, 189, 248, 0.12) !important; }
+.locked-rule-row td { background: rgba(148, 163, 184, 0.06) !important; }
+.locked-rule-badge {
+  display: inline-block;
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: bold;
+}
 .status-dot-txt { font-size: 11px; font-weight: bold; }
 
 .cf-inspect-btn {

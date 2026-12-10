@@ -118,6 +118,7 @@
         ref="activeTabRef"
         v-bind="activeTabProps"
         @refresh="handleSilentRefresh"
+        @toggle-zone-lock="handleToggleZoneLock"
         @apply-mode="applyModeFromSim"
         @save="saveModeSettings"
       />
@@ -157,6 +158,9 @@ export default {
         username: '',
         role: ''
       },
+
+      // 各樓層各分區（撿貨區／庫區獨立）防異動鎖定狀態表：{ '6F-B': true, '6F-B-STORAGE': false, ... }
+      zoneLocks: {},
 
       modeSettings: {
         mode: 'CAT_TRADE',
@@ -252,6 +256,7 @@ export default {
           modeSettings: this.modeSettings,
           lookupOptions: this.lookupOptions,
           unitCfCatalog: this.unitCfCatalog,
+          zoneLocks: this.zoneLocks,
           adminHeaders: this.getAdminHeaders()
         }
       }
@@ -360,6 +365,22 @@ export default {
     handleSilentRefresh() {
       this.refreshAll({ silent: true, force: false })
     },
+    async handleToggleZoneLock({ zoneId, zoneLabel, locked }) {
+      if (!this.isSysAdmin) return ElMessage.warning('僅限系統管理員可切換防異動鎖定')
+      const nextLocks = { ...this.zoneLocks }
+      if (locked) nextLocks[zoneId] = true
+      else delete nextLocks[zoneId]
+      this.zoneLocks = nextLocks
+      try {
+        await axios.post('/api/save-column-config', {
+          key: 'storage_floor_zone_locks',
+          config: nextLocks
+        }, this.getAdminHeaders())
+        ElMessage.success(locked ? `🔒 已鎖定【${zoneLabel}】，平面圖與儲位規則總表均無法異動！` : `🔓 已解除【${zoneLabel}】鎖定，現在可編輯規則`)
+      } catch (e) {
+        ElMessage.error('儲存防異動開關失敗：' + (e.response?.data?.message || e.message))
+      }
+    },
     async refreshAll(options = {}) {
       const isSilent = Boolean(options && options.silent)
       const isForce = Boolean(options && options.force)
@@ -377,13 +398,14 @@ export default {
         const needLookup = !isSilent || this.lookupOptions.skus.length === 0
         const reqs = [
           axios.get('/api/storage-accuracy/mode-settings'),
-          axios.get('/api/storage-accuracy/rules')
+          axios.get('/api/storage-accuracy/rules'),
+          axios.get('/api/get-column-config?key=storage_floor_zone_locks')
         ]
         if (needLookup) {
           reqs.push(axios.get(`/api/storage-accuracy/lookup-options${forceQuery}`))
         }
 
-        const [modeRes, ruleRes, lookupRes] = await Promise.all(reqs)
+        const [modeRes, ruleRes, lockRes, lookupRes] = await Promise.all(reqs)
 
         if (modeRes.data?.success && modeRes.data?.settings) {
           this.modeSettings = {
@@ -396,6 +418,9 @@ export default {
           if (ruleRes.data.unitCfCatalog) {
             this.unitCfCatalog = Object.freeze(ruleRes.data.unitCfCatalog)
           }
+        }
+        if (lockRes?.data?.success && lockRes.data?.data && typeof lockRes.data.data === 'object') {
+          this.zoneLocks = { ...lockRes.data.data }
         }
         if (lookupRes && lookupRes.data?.success) {
           this.lookupOptions = Object.freeze({

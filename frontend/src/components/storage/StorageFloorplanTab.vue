@@ -66,8 +66,27 @@
               :class="{ active: selectedZoneId === z.id }"
               @click="selectMapZone(z.id)"
             >
-              {{ selectedMapFloor }} {{ z.label }}
+              <span v-if="zoneLocks[z.id]" style="margin-right: 3px;">🔒</span>{{ selectedMapFloor }} {{ z.label }}
             </button>
+          </div>
+
+          <!-- 分區／撿貨區與庫區獨立防異動安全鎖（連動儲位規則總表） -->
+          <div
+            v-if="currentZoneObj"
+            class="zone-lock-box"
+            :class="isCurrentZoneLocked ? 'is-locked' : 'is-unlocked'"
+            title="開啟鎖定後，本區在平面圖與「儲位規則總表」均無法修改、刪除或匯入覆蓋"
+          >
+            <span style="font-size: 11.5px; font-weight: bold;">
+              {{ isCurrentZoneLocked ? '🔒 本區已防異動鎖定（總表同步保護）' : '🔓 本區可編輯' }}
+            </span>
+            <el-switch
+              v-if="isSysAdmin"
+              :model-value="isCurrentZoneLocked"
+              active-color="#ef4444"
+              inactive-color="#475569"
+              @change="onToggleCurrentZoneLock"
+            />
           </div>
         </div>
 
@@ -291,7 +310,7 @@
         <div class="panel-head row-between">
           <span>
             <template v-if="mapColorMode === 'PLANNING_SANDBOX'">📐 規劃模擬沙盤（大區＋FIFO才數）</template>
-            <template v-else>{{ selectedMapRacks.length > 1 ? `⚡ 批次設定已選取 (${selectedMapRacks.length} 段)` : (isSysAdmin ? '🔎 儲位屬性與規則設定' : '🔎 儲位屬性與規則檢視') }}</template>
+            <template v-else>{{ selectedMapRacks.length > 1 ? `⚡ 批次設定已選取 (${selectedMapRacks.length} 段)` : (canEditCurrentZone ? '🔎 儲位屬性與規則設定' : '🔒 儲位屬性與規則檢視（已鎖定）') }}</template>
           </span>
           <button
             type="button"
@@ -305,6 +324,9 @@
 
         <!-- ==================== A. 規劃模擬模式專屬沙盤面板 ==================== -->
         <div v-if="mapColorMode === 'PLANNING_SANDBOX'" class="fp-inspector-body">
+          <div v-if="isCurrentZoneLocked" class="locked-banner-tip">
+            🔒 本區目前處於「防異動鎖定」狀態，僅供沙盤試算，若要「套用為正式規則」請先於上方解除鎖定。
+          </div>
           <div class="insp-stat-card" style="border-color: #38bdf8;">
             <div class="row-between" style="margin-bottom: 6px;">
               <span class="insp-sub-title" style="margin: 0;">1️⃣ 選擇要規劃的大區／小區</span>
@@ -402,7 +424,7 @@
                 size="mini"
                 type="success"
                 style="flex: 1;"
-                :disabled="Object.keys(sandboxDraftMap).length === 0"
+                :disabled="Object.keys(sandboxDraftMap).length === 0 || isCurrentZoneLocked"
                 :loading="batchSaving"
                 @click="commitSandboxToRules"
               >
@@ -417,9 +439,12 @@
           <div v-if="selectedMapRacks.length === 0" class="fp-inspector-empty">
             <div style="font-size: 28px; margin-bottom: 8px;">👆</div>
             <div>目前檢視：<strong>{{ selectedMapFloor }} {{ currentZoneObj?.label }}</strong></div>
+            <div v-if="isCurrentZoneLocked" class="locked-banner-tip" style="margin-top: 10px; text-align: left;">
+              🔒 本區已開啟「防異動鎖定」，平面圖與規則總表皆鎖定保護中；若需修改請先於上方工具列關閉鎖定。
+            </div>
             <div class="text-dim" style="font-size: 12px; margin-top: 8px; line-height: 1.6;">
               • <strong>單段設定 / 存放健康度</strong>：點擊任一貨架，於右側檢視該排<strong>存放才數健康度</strong>或調整規則<br />
-              <template v-if="isSysAdmin">
+              <template v-if="canEditCurrentZone">
                 • <strong>拖曳框選多排</strong>：直接在平面圖上<strong>按住滑鼠左鍵圈選</strong>多段貨架，即可一次批次設定格數與規則！
               </template>
             </div>
@@ -453,7 +478,7 @@
                     type="danger"
                     @click="openRackExceptionDialog(selectedMapRacks[0])"
                   >
-                    🚨 {{ activeExceptionBadgeLabel }} ({{ selectedRackFilteredExceptions.length }})
+                    🚨 異常商品 ({{ selectedRackFilteredExceptions.length }})
                   </el-button>
                 </div>
               </div>
@@ -497,8 +522,8 @@
               </div>
             </div>
 
-            <!-- 系統管理員專屬：可編輯規則表單 -->
-            <div v-if="isSysAdmin" class="insp-rule-form">
+            <!-- 系統管理員且未鎖定：可編輯規則表單 -->
+            <div v-if="canEditCurrentZone" class="insp-rule-form">
               <div class="insp-sub-title">⚙️ 設定【{{ selectedMapRacks[0].label }}】屬性與規則</div>
 
               <div style="margin-bottom: 8px;">
@@ -708,9 +733,11 @@
               </el-button>
             </div>
 
-            <!-- 非系統管理員：唯讀規則檢視 -->
+            <!-- 非系統管理員或本區已鎖定：唯讀規則檢視 -->
             <div v-else class="insp-rule-form">
-              <div class="insp-sub-title">🔒 目前排號規則（唯讀檢視）</div>
+              <div class="insp-sub-title">
+                {{ isCurrentZoneLocked ? '🔒 目前排號規則（已防異動鎖定）' : '🔒 目前排號規則（唯讀檢視）' }}
+              </div>
               <div style="font-size: 12px; color: #cbd5e1; line-height: 1.8;">
                 <div>
                   • 儲位類型：
@@ -738,8 +765,8 @@
                   <strong>{{ mapEditRule.allowed_sales_tiers?.length ? mapEditRule.allowed_sales_tiers.join('、') + '級' : '不限' }}</strong>
                 </div>
               </div>
-              <div class="text-dim" style="font-size: 11px; margin-top: 8px;">
-                ※ 僅限系統管理員 (admin) 可修改儲位規則。
+              <div class="text-yellow" style="font-size: 11px; margin-top: 8px;">
+                {{ isCurrentZoneLocked ? '※ 本區已開啟「防異動鎖定」，若需修改請先至上方工具列關閉鎖定開關。' : '※ 僅限系統管理員 (admin) 可修改儲位規則。' }}
               </div>
             </div>
           </div>
@@ -757,7 +784,11 @@
               </div>
             </div>
 
-            <div class="insp-rule-form">
+            <div v-if="isCurrentZoneLocked" class="locked-banner-tip">
+              🔒 本區目前處於「防異動鎖定」狀態，無法批次套用修改；請先於上方工具列關閉防異動開關。
+            </div>
+
+            <div v-else class="insp-rule-form">
               <div class="insp-sub-title">⚡ 批次套用設定（僅更新有調整的欄位）</div>
 
               <label class="m-lbl">🗄️ 主儲位類型（實際層架規格）：</label>
@@ -768,7 +799,7 @@
                 size="mini"
                 style="width: 100%; margin-bottom: 8px;"
               >
-                <el-option label="（維持各排原設定）" value="KEEP" />
+                <el-option :label="`（維持原設定：${selectedRacksCurrentSummary.storage_type}）`" value="KEEP" />
                 <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
               </el-select>
 
@@ -798,7 +829,7 @@
 
               <label class="m-lbl">🏷️ 區域用途屬性：</label>
               <el-select v-model="mapBatchForm.zone_role" size="mini" style="width: 100%; margin-bottom: 8px;">
-                <el-option label="（維持各排原設定）" value="KEEP" />
+                <el-option :label="`（維持原設定：${selectedRacksCurrentSummary.zone_role}）`" value="KEEP" />
                 <el-option label="🛒 撿貨區" value="PICK" />
                 <el-option label="📦 庫區" value="STORAGE" />
                 <el-option label="🔄 庫區+撿貨區" value="BOTH" />
@@ -838,7 +869,7 @@
 
               <label class="m-lbl">① 第一順位｜允許借 / 採：</label>
               <el-select v-model="mapBatchForm.allowed_trade" size="mini" style="width: 100%; margin-bottom: 8px;">
-                <el-option label="（維持各排原設定）" value="KEEP" />
+                <el-option :label="`（維持原設定：${selectedRacksCurrentSummary.allowed_trade}）`" value="KEEP" />
                 <el-option label="借採皆可" value="ALL" />
                 <el-option label="僅限「借」" value="借" />
                 <el-option label="僅限「採」" value="採" />
@@ -851,7 +882,7 @@
                 style="width: 100%; margin-bottom: 6px;"
                 @change="mapBatchForm.allowed_targets = []"
               >
-                <el-option label="（維持各排原設定）" value="KEEP" />
+                <el-option :label="`（維持原設定：${selectedRacksCurrentSummary.targets}）`" value="KEEP" />
                 <el-option label="清除為不限" value="NONE" />
                 <el-option label="① 商品ID**區（專區優先）" value="GROUP" />
                 <el-option label="② 區名（帶區編）" value="ZONE" />
@@ -879,7 +910,7 @@
               </template>
 
               <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-                <label class="m-lbl" style="margin: 0;">③ 允許材積判斷：</label>
+                <label class="m-lbl" style="margin: 0;">③ 允許材積判斷（目前：{{ selectedRacksCurrentSummary.volumes }}）：</label>
                 <el-checkbox v-model="mapBatchForm.applyVolumes" size="mini">覆蓋材積</el-checkbox>
               </div>
               <el-select
@@ -895,7 +926,7 @@
               </el-select>
 
               <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-                <label class="m-lbl" style="margin: 0;">④ 允許月銷量級距：</label>
+                <label class="m-lbl" style="margin: 0;">④ 允許月銷量級距（目前：{{ selectedRacksCurrentSummary.tiers }}）：</label>
                 <el-checkbox v-model="mapBatchForm.applyTiers" size="mini">覆蓋月銷</el-checkbox>
               </div>
               <el-select
@@ -1066,10 +1097,10 @@
       </template>
     </el-dialog>
 
-    <!-- 點擊右側「🚨 異常」彈出的明細視窗（依目前著色視角過濾） -->
+    <!-- 點擊右側「🚨 異常商品」彈出的明細視窗（依目前著色視角過濾） -->
     <el-dialog
       v-model="showRackExceptionModal"
-      :title="`🚨 ${activeExceptionBadgeLabel}明細與層架配置建議（${rackExceptionTitle}｜共 ${rackExceptionList.length} 筆）`"
+      :title="`🚨 異常商品明細與層架配置建議（${rackExceptionTitle}｜${activeExceptionFilterHint}｜共 ${rackExceptionList.length} 筆）`"
       width="94%"
       top="5vh"
       append-to-body
@@ -1077,7 +1108,7 @@
     >
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
         <span class="text-dim" style="font-size: 12px;">
-          ※ 目前顯示「<strong>{{ activeExceptionBadgeLabel }}</strong>」篩選結果（切換上方「🎨 著色視角」可單獨檢視借/採、FIFO混放、專區/大區、材積或月銷異常）。
+          ※ 目前依著色視角篩選「<strong>{{ activeExceptionFilterHint }}</strong>」（切換上方「🎨 著色視角」可單獨檢視借/採、FIFO混放、專區/大區、材積或月銷異常）。
         </span>
         <el-button size="mini" type="warning" icon="el-icon-download" @click="exportRackExceptionsExcel">
           匯出本排異常清單 Excel
@@ -1108,7 +1139,7 @@
           </thead>
           <tbody>
             <tr v-if="rackExceptionList.length === 0">
-              <td colspan="16" class="empty-td">此段目前無符合【{{ activeExceptionBadgeLabel }}】的異常明細資料</td>
+              <td colspan="16" class="empty-td">此段目前無符合【{{ activeExceptionFilterHint }}】的異常明細資料</td>
             </tr>
             <tr v-for="(item, idx) in rackExceptionList" :key="idx">
               <td class="text-blue font-bold clickable-sku" @click="$copySkuId(item.sku_id)">{{ item.sku_id }}</td>
@@ -1162,9 +1193,10 @@ export default {
     modeSettings: { type: Object, required: true },
     lookupOptions: { type: Object, required: true },
     unitCfCatalog: { type: Object, default: () => ({ exactMap: {}, floorTypeMap: {}, globalTypeMap: {} }) },
+    zoneLocks: { type: Object, default: () => ({}) },
     adminHeaders: { type: Object, required: true }
   },
-  emits: ['refresh'],
+  emits: ['refresh', 'toggle-zone-lock'],
   data() {
     return {
       batchSaving: false,
@@ -1265,7 +1297,14 @@ export default {
     }
   },
   computed: {
-    activeExceptionBadgeLabel() {
+    isCurrentZoneLocked() {
+      const zId = this.currentZoneObj?.id || ''
+      return Boolean(zId && this.zoneLocks?.[zId])
+    },
+    canEditCurrentZone() {
+      return Boolean(this.isSysAdmin && !this.isCurrentZoneLocked)
+    },
+    activeExceptionFilterHint() {
       const map = {
         TRADE_TYPE: '借/採異常',
         FIFO_MIXED: 'FIFO混放異常',
@@ -1274,7 +1313,26 @@ export default {
         SALES_TIER: '月銷級距異常',
         ZONE_ROLE: '關閉區違規異常'
       }
-      return map[this.mapColorMode] || '異常'
+      return map[this.mapColorMode] || '全部異常'
+    },
+    selectedRacksCurrentSummary() {
+      const summarize = (vals) => {
+        const uniq = Array.from(new Set(vals.map(v => String(v || '').trim()).filter(Boolean)))
+        if (uniq.length === 0) return '未設定'
+        if (uniq.length === 1) return uniq[0]
+        if (uniq.length <= 3) return `混有 ${uniq.join(' / ')}`
+        return `混有 ${uniq.slice(0, 3).join(' / ')} 等${uniq.length}種`
+      }
+
+      const payloads = this.selectedMapRacks.map(rk => this.buildRulePayloadForX(rk))
+      return {
+        storage_type: summarize(payloads.map(p => p.storage_type || '未設定')),
+        zone_role: summarize(payloads.map(p => this.zoneRoleLabelMap[p.zone_role || 'PICK'] || '撿貨區')),
+        allowed_trade: summarize(payloads.map(p => p.allowed_trade === 'ALL' ? '借採皆可' : `僅限「${p.allowed_trade}」`)),
+        targets: summarize(payloads.map(p => (p.allowed_targets && p.allowed_targets.length > 0) ? p.allowed_targets.map(this.formatTargetToken).join('、') : '不限')),
+        volumes: summarize(payloads.map(p => (p.allowed_volumes && p.allowed_volumes.length > 0) ? p.allowed_volumes.join('、') : '不限')),
+        tiers: summarize(payloads.map(p => (p.allowed_sales_tiers && p.allowed_sales_tiers.length > 0) ? p.allowed_sales_tiers.join('、') + '級' : '不限'))
+      }
     },
     sandboxActiveLabel() {
       if (!this.sandboxActiveToken) return ''
@@ -1582,7 +1640,7 @@ export default {
         const ruleText = rule
           ? `用途：【${roleLabel}】${layerText}${stTypeText}｜借採：${rule.allowed_trade === 'ALL' ? '皆可' : '僅限' + rule.allowed_trade}${targetText}${volText}${rule.allowed_sales_tiers?.length ? '｜月銷：' + rule.allowed_sales_tiers.join('/') + '級' : ''}`
           : `預設用途：【${roleLabel}】（尚未建立獨立規則）${targetText}`
-        const statText = xStat ? `\n現況：共 ${xStat.total} 筆（${this.activeExceptionBadgeLabel}：${modeErrCnt} 筆）${cfText}` : cfText
+        const statText = xStat ? `\n現況：共 ${xStat.total} 筆（${this.activeExceptionFilterHint}：${modeErrCnt} 筆）${cfText}` : cfText
 
         const isCustomizedLabel = effectiveLabel !== rawLabel
         const m = String(effectiveLabel).match(/80([A-Z0-9]{2,4}\d{2,3})/)
@@ -1810,6 +1868,14 @@ export default {
     window.removeEventListener('mouseup', this.onCanvasMouseUp)
   },
   methods: {
+    onToggleCurrentZoneLock(val) {
+      if (!this.currentZoneObj) return
+      this.$emit('toggle-zone-lock', {
+        zoneId: this.currentZoneObj.id,
+        zoneLabel: `${this.selectedMapFloor} ${this.currentZoneObj.label}`,
+        locked: Boolean(val)
+      })
+    },
     matchesColorModeException(ex, mode = this.mapColorMode) {
       if (!mode || mode === 'DEFAULT' || mode === 'CUBIC_HEALTH' || mode === 'PLANNING_SANDBOX') return true
       const reason = ex.reason || ''
@@ -1940,6 +2006,7 @@ export default {
       ElMessage.info('已重置沙盤推演草稿')
     },
     commitSandboxToRules() {
+      if (this.isCurrentZoneLocked) return ElMessage.warning('🔒 本區已開啟防異動鎖定，無法套用為正式規則！')
       const entries = Object.values(this.sandboxDraftMap)
       if (entries.length === 0) return
       ElMessageBox.confirm(`確定要將沙盤調整的 ${entries.length} 段儲位大區配置正式寫入系統規則嗎？`, '套用沙盤規劃確認', {
@@ -2363,7 +2430,7 @@ export default {
       const ws = XLSX.utils.aoa_to_sheet(rows)
       const wb = XLSX.utils.book_new()
       XLSX.utils.book_append_sheet(wb, ws, '排號異常明細')
-      XLSX.writeFile(wb, `${this.activeExceptionBadgeLabel}明細_${this.rackExceptionTitle}_${new Date().toISOString().slice(0, 10)}.xlsx`)
+      XLSX.writeFile(wb, `異常商品明細_${this.rackExceptionTitle}_${new Date().toISOString().slice(0, 10)}.xlsx`)
       ElMessage.success('🎉 已匯出本排異常清單 Excel！')
     },
     handleRackClick(node, event) {
@@ -2418,7 +2485,6 @@ export default {
       const isRoleSplitView = targetRole === 'PICK' || targetRole === 'STORAGE'
       const defaultRole = targetRole || 'PICK'
 
-      // 依規則精準度排序：有指定 Y 區間 (<900) 的規則 > 最新建立/修改的規則 (id 較大者優先)
       const singleRules = this.rules
         .filter(r =>
           (r.floor === ruleFl || r.floor === this.selectedMapFloor) &&
@@ -2435,7 +2501,6 @@ export default {
           return (b.id || 0) - (a.id || 0)
         })
 
-      // 1. 優先完全吻合 Y 區間；2. 其次允許與原始底圖範圍有交集的既有限定規則（避免改了 y_start 就變 id: null 重複新增）
       const exactRule = singleRules.find(r => {
         if (!range.hasYRange) return true
         const raw1 = parseInt(r.y_start || '0', 10)
@@ -2529,7 +2594,7 @@ export default {
       this.mapEditRule = this.buildRulePayloadForX(node)
     },
     async saveMapRackRule() {
-      if (!this.isSysAdmin) return ElMessage.warning('僅限系統管理員可修改儲位規則')
+      if (!this.canEditCurrentZone) return ElMessage.warning('🔒 本區已鎖定或無系統管理員權限，無法儲存修改')
       this.batchSaving = true
       try {
         const payload = {
@@ -2551,7 +2616,7 @@ export default {
       }
     },
     async saveMapBatchRules() {
-      if (!this.isSysAdmin) return ElMessage.warning('僅限系統管理員可修改儲位規則')
+      if (!this.canEditCurrentZone) return ElMessage.warning('🔒 本區已鎖定或無系統管理員權限，無法批次修改')
       const f = this.mapBatchForm
       if (f.storage_type === 'KEEP' && f.zone_role === 'KEEP' && !f.applyGridCounts && !f.applyMaxCubicFeet && !f.applyLength && f.allowed_trade === 'KEEP' && f.target_type === 'KEEP' && !f.applyVolumes && !f.applyTiers) {
         return ElMessage.warning('請至少選擇一項要批次套用的屬性！')
@@ -2603,6 +2668,32 @@ export default {
 .panel-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
 .panel-head { background: #0f172a; padding: 7px 12px; font-size: 13px; font-weight: bold; border-bottom: 1px solid #334155; flex-shrink: 0; }
 .row-between { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+
+.zone-lock-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px;
+  border-radius: 6px;
+  border: 1px solid #475569;
+  background: #1e293b;
+  color: #cbd5e1;
+}
+.zone-lock-box.is-locked {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #fca5a5;
+}
+.locked-banner-tip {
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.5);
+  color: #fca5a5;
+  font-size: 11.5px;
+  font-weight: bold;
+  padding: 8px 10px;
+  border-radius: 6px;
+  line-height: 1.5;
+}
 
 .sortable-th { cursor: pointer; user-select: none; }
 .sortable-th:hover { background: #1e293b !important; color: #38bdf8 !important; }
