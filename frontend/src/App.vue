@@ -335,14 +335,18 @@ export default {
   },
   setup() {
     const { sendLog, getDeviceType, setupAxiosInterceptor } = useSystemLogs();
-    
+
+    let authSession = null;
     const onAutoLogout = () => {
-      authSession.clearSession();
-      authSession.stopTimers();
+      if (authSession) {
+        authSession.clearSession();
+        authSession.stopTimers();
+      }
+      window.location.hash = '#/';
       window.location.reload();
     };
 
-    const authSession = useAuthSession(onAutoLogout);
+    authSession = useAuthSession(onAutoLogout);
     const sendCurrentLogFunc = (feat, act) => sendLog('system', feat, act);
     const userManagement = useUserManagement(sendCurrentLogFunc);
     const locSummaryHook = useLocSummary(sendCurrentLogFunc);
@@ -458,6 +462,7 @@ export default {
 
     const savedSessionStr = localStorage.getItem('auth_session');
     let hasValidSession = false;
+    let isSessionExpired = false;
 
     if (savedSessionStr) {
       try {
@@ -483,6 +488,7 @@ export default {
           this.fetchLogs();
         } else {
           this.clearSession();
+          isSessionExpired = true;
           this.timeoutMessage = '系統閒置已超過 1 小時，請重新登入！';
         }
       } catch (e) {
@@ -491,15 +497,14 @@ export default {
     }
 
     if (!hasValidSession) {
-      if (initialMatchedTab && initialMatchedTab !== 'home') {
-        let allowGuestEntry = true;
-        if (initialMatchedTab === 'general_affairs') {
-          try {
-            const cfgRes = await axios.get('/api/get-column-config?key=ga_quick_entry_config');
-            allowGuestEntry = Boolean(cfgRes.data?.success && cfgRes.data?.data?.enabled);
-          } catch (e) {
-            allowGuestEntry = false;
-          }
+      // 僅限「總務文具快速入口」在未逾時且後台啟用時允許訪客免登直達，其餘一律強制回到登入畫面
+      if (!isSessionExpired && initialMatchedTab === 'general_affairs') {
+        let allowGuestEntry = false;
+        try {
+          const cfgRes = await axios.get('/api/get-column-config?key=ga_quick_entry_config');
+          allowGuestEntry = Boolean(cfgRes.data?.success && cfgRes.data?.data?.enabled);
+        } catch (e) {
+          allowGuestEntry = false;
         }
         if (allowGuestEntry) {
           this.isLoggedIn = true;
@@ -507,9 +512,9 @@ export default {
           this.currentUsername = 'guest';
           this.currentUser = '訪客 (免登直達)';
           this.currentUserRole = 'guest';
-          this.currentUserPermissions = initialMatchedTab === 'general_affairs' ? 'general_affairs' : 'all';
-          this.openedTabs = [initialMatchedTab];
-          this.switchTab(initialMatchedTab);
+          this.currentUserPermissions = 'general_affairs';
+          this.openedTabs = ['general_affairs'];
+          this.switchTab('general_affairs');
           this.startHeartbeat();
         } else {
           this.isLoggedIn = false;
@@ -517,6 +522,9 @@ export default {
         }
       } else {
         this.isLoggedIn = false;
+        if (window.location.hash && window.location.hash !== '#/') {
+          window.location.hash = '#/';
+        }
       }
     } else {
       if (initialMatchedTab && initialMatchedTab !== 'home') {
@@ -545,10 +553,7 @@ export default {
     },
     hasModulePermission(tabKey) {
       if (this.isGuestMode) {
-        if (this.currentTab === 'general_affairs' || this.currentUserPermissions === 'general_affairs') {
-          return tabKey === 'general_affairs';
-        }
-        return true;
+        return tabKey === 'general_affairs';
       }
       if (this.isSysAdmin || tabKey === 'home' || tabKey === 'settings_perm' || tabKey === 'settings_log' || tabKey === 'item_sales_history') return true;
       const perms = this.currentUserPermissions;
@@ -575,29 +580,29 @@ export default {
       const targetTab = PATH_TAB_MAP['/' + hashClean] || PATH_TAB_MAP[hashClean];
 
       if (!this.isLoggedIn && targetTab && targetTab !== 'home') {
-        let allowGuestEntry = true;
         if (targetTab === 'general_affairs') {
+          let allowGuestEntry = false;
           try {
             const cfgRes = await axios.get('/api/get-column-config?key=ga_quick_entry_config');
             allowGuestEntry = Boolean(cfgRes.data?.success && cfgRes.data?.data?.enabled);
           } catch (e) {
             allowGuestEntry = false;
           }
+          if (allowGuestEntry) {
+            this.isLoggedIn = true;
+            this.isGuestMode = true;
+            this.currentUsername = 'guest';
+            this.currentUser = '訪客 (免登直達)';
+            this.currentUserRole = 'guest';
+            this.currentUserPermissions = 'general_affairs';
+            this.openedTabs = ['general_affairs'];
+            this.switchTab('general_affairs');
+            this.startHeartbeat();
+            return;
+          }
         }
-        if (allowGuestEntry) {
-          this.isLoggedIn = true;
-          this.isGuestMode = true;
-          this.currentUsername = 'guest';
-          this.currentUser = '訪客 (免登直達)';
-          this.currentUserRole = 'guest';
-          this.currentUserPermissions = targetTab === 'general_affairs' ? 'general_affairs' : 'all';
-          this.openedTabs = [targetTab];
-          this.switchTab(targetTab);
-          this.startHeartbeat();
-        } else {
-          ElMessage.warning('🔒 現場文具領用快速入口目前已關閉，請先登入系統！');
-          window.location.hash = '#/';
-        }
+        ElMessage.warning('🔒 請先登入系統後再存取此功能！');
+        window.location.hash = '#/';
         return;
       }
 
