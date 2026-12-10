@@ -785,8 +785,8 @@
             </div>
           </div>
 
-          <!-- 多段批次設定 -->
-          <div v-else-if="isSysAdmin" class="fp-inspector-body">
+          <!-- 多段批次設定（含已選取多段品項數與總 PCS 數即時加總） -->
+          <div v-else class="fp-inspector-body">
             <div class="insp-title-box">
               <div class="text-yellow font-bold" style="font-size: 14px;">
                 已選取 {{ selectedMapRacks.length }} 段貨架
@@ -798,170 +798,183 @@
               </div>
             </div>
 
-            <div v-if="isCurrentZoneLocked" class="locked-banner-tip">
-              🔒 本區目前處於「防異動鎖定」狀態，無法批次套用修改；請先於上方工具列關閉防異動開關。
+            <!-- 多段選取庫存加總統計卡 -->
+            <div class="insp-stat-card" style="border-color: #38bdf8;">
+              <div class="insp-sub-title" style="margin-bottom: 6px;">📊 已選 {{ selectedMapRacks.length }} 段庫存加總（去重統計）</div>
+              <div class="insp-stat-grid">
+                <div>品項數：<strong class="text-blue" style="font-size: 13px;">{{ selectedMultiRacksSummary.skuCount.toLocaleString() }} 項</strong></div>
+                <div>總庫存：<strong class="text-yellow" style="font-size: 13px;">{{ selectedMultiRacksSummary.totalPcs.toLocaleString() }} PCS</strong></div>
+                <div>儲位筆數：<strong>{{ selectedMultiRacksSummary.binRows.toLocaleString() }} 筆</strong></div>
+                <div>總佔用才數：<strong class="text-green">{{ selectedMultiRacksSummary.usedCf }} 才</strong></div>
+              </div>
             </div>
 
-            <div v-else class="insp-rule-form">
-              <div class="insp-sub-title">⚡ 批次套用設定（僅更新有調整的欄位）</div>
-
-              <label class="m-lbl">🗄️ 主儲位類型（實際層架規格）：</label>
-              <el-select
-                v-model="mapBatchForm.storage_type"
-                filterable
-                allow-create
-                size="mini"
-                style="width: 100%; margin-bottom: 8px;"
-              >
-                <el-option :label="`（維持原設定：${selectedRacksCurrentSummary.storage_type}）`" value="KEEP" />
-                <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
-              </el-select>
-
-              <!-- 批次格數自動換算才數 -->
-              <div class="rack-calc-box" style="margin-bottom: 8px;">
-                <div class="row-between" style="margin-bottom: 6px;">
-                  <el-checkbox v-model="mapBatchForm.applyGridCounts" size="mini">
-                    <strong>📐 依格數自動換算才數</strong>
-                  </el-checkbox>
-                  <el-checkbox v-if="mapBatchForm.applyGridCounts" v-model="mapBatchForm.hasSubRack" size="mini">
-                    ＋混合副層架
-                  </el-checkbox>
-                </div>
-                <div v-if="mapBatchForm.applyGridCounts">
-                  <label class="m-lbl">主層架格數 (板)：</label>
-                  <el-input-number v-model="mapBatchForm.rack_grid_count" :min="0" :max="9999" size="mini" style="width: 100%; margin-bottom: 6px;" />
-                  <template v-if="mapBatchForm.hasSubRack">
-                    <label class="m-lbl">副儲位類型（如紙抽）：</label>
-                    <el-select v-model="mapBatchForm.sub_storage_type" filterable allow-create size="mini" style="width: 100%; margin-bottom: 6px;">
-                      <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
-                    </el-select>
-                    <label class="m-lbl">副層架格數 (板)：</label>
-                    <el-input-number v-model="mapBatchForm.sub_rack_grid_count" :min="0" :max="9999" size="mini" style="width: 100%;" />
-                  </template>
-                </div>
+            <template v-if="isSysAdmin">
+              <div v-if="isCurrentZoneLocked" class="locked-banner-tip">
+                🔒 本區目前處於「防異動鎖定」狀態，無法批次套用修改；請先於上方工具列關閉防異動開關。
               </div>
 
-              <label class="m-lbl">🏷️ 區域用途屬性：</label>
-              <el-select v-model="mapBatchForm.zone_role" size="mini" style="width: 100%; margin-bottom: 8px;">
-                <el-option :label="`（維持原設定：${selectedRacksCurrentSummary.zone_role}）`" value="KEEP" />
-                <el-option label="🛒 撿貨區" value="PICK" />
-                <el-option label="📦 庫區" value="STORAGE" />
-                <el-option label="🔄 庫區+撿貨區" value="BOTH" />
-                <el-option label="🚫 關閉中" value="CLOSED" />
-              </el-select>
+              <div v-else class="insp-rule-form">
+                <div class="insp-sub-title">⚡ 批次套用設定（僅更新有調整的欄位）</div>
 
-              <div v-if="!mapBatchForm.applyGridCounts">
+                <label class="m-lbl">🗄️ 主儲位類型（實際層架規格）：</label>
+                <el-select
+                  v-model="mapBatchForm.storage_type"
+                  filterable
+                  allow-create
+                  size="mini"
+                  style="width: 100%; margin-bottom: 8px;"
+                >
+                  <el-option :label="`（維持原設定：${selectedRacksCurrentSummary.storage_type}）`" value="KEEP" />
+                  <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
+                </el-select>
+
+                <!-- 批次格數自動換算才數 -->
+                <div class="rack-calc-box" style="margin-bottom: 8px;">
+                  <div class="row-between" style="margin-bottom: 6px;">
+                    <el-checkbox v-model="mapBatchForm.applyGridCounts" size="mini">
+                      <strong>📐 依格數自動換算才數</strong>
+                    </el-checkbox>
+                    <el-checkbox v-if="mapBatchForm.applyGridCounts" v-model="mapBatchForm.hasSubRack" size="mini">
+                      ＋混合副層架
+                    </el-checkbox>
+                  </div>
+                  <div v-if="mapBatchForm.applyGridCounts">
+                    <label class="m-lbl">主層架格數 (板)：</label>
+                    <el-input-number v-model="mapBatchForm.rack_grid_count" :min="0" :max="9999" size="mini" style="width: 100%; margin-bottom: 6px;" />
+                    <template v-if="mapBatchForm.hasSubRack">
+                      <label class="m-lbl">副儲位類型（如紙抽）：</label>
+                      <el-select v-model="mapBatchForm.sub_storage_type" filterable allow-create size="mini" style="width: 100%; margin-bottom: 6px;">
+                        <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
+                      </el-select>
+                      <label class="m-lbl">副層架格數 (板)：</label>
+                      <el-input-number v-model="mapBatchForm.sub_rack_grid_count" :min="0" :max="9999" size="mini" style="width: 100%;" />
+                    </template>
+                  </div>
+                </div>
+
+                <label class="m-lbl">🏷️ 區域用途屬性：</label>
+                <el-select v-model="mapBatchForm.zone_role" size="mini" style="width: 100%; margin-bottom: 8px;">
+                  <el-option :label="`（維持原設定：${selectedRacksCurrentSummary.zone_role}）`" value="KEEP" />
+                  <el-option label="🛒 撿貨區" value="PICK" />
+                  <el-option label="📦 庫區" value="STORAGE" />
+                  <el-option label="🔄 庫區+撿貨區" value="BOTH" />
+                  <el-option label="🚫 關閉中" value="CLOSED" />
+                </el-select>
+
+                <div v-if="!mapBatchForm.applyGridCounts">
+                  <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
+                    <label class="m-lbl" style="margin: 0;">📐 手動才數上限（才）：</label>
+                    <el-checkbox v-model="mapBatchForm.applyMaxCubicFeet" size="mini">套用此才數</el-checkbox>
+                  </div>
+                  <el-input-number
+                    v-model="mapBatchForm.max_cubic_feet"
+                    :disabled="!mapBatchForm.applyMaxCubicFeet"
+                    :min="0"
+                    :max="99999"
+                    :step="5"
+                    :precision="1"
+                    size="mini"
+                    style="width: 100%; margin-bottom: 8px;"
+                  />
+                </div>
+
                 <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-                  <label class="m-lbl" style="margin: 0;">📐 手動才數上限（才）：</label>
-                  <el-checkbox v-model="mapBatchForm.applyMaxCubicFeet" size="mini">套用此才數</el-checkbox>
+                  <label class="m-lbl" style="margin: 0;">📏 層架長度（公尺）：</label>
+                  <el-checkbox v-model="mapBatchForm.applyLength" size="mini">套用此長度</el-checkbox>
                 </div>
                 <el-input-number
-                  v-model="mapBatchForm.max_cubic_feet"
-                  :disabled="!mapBatchForm.applyMaxCubicFeet"
-                  :min="0"
-                  :max="99999"
-                  :step="5"
-                  :precision="1"
+                  v-model="mapBatchForm.rack_length_m"
+                  :disabled="!mapBatchForm.applyLength"
+                  :min="0.5"
+                  :max="200"
+                  :step="0.5"
                   size="mini"
                   style="width: 100%; margin-bottom: 8px;"
                 />
-              </div>
 
-              <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-                <label class="m-lbl" style="margin: 0;">📏 層架長度（公尺）：</label>
-                <el-checkbox v-model="mapBatchForm.applyLength" size="mini">套用此長度</el-checkbox>
-              </div>
-              <el-input-number
-                v-model="mapBatchForm.rack_length_m"
-                :disabled="!mapBatchForm.applyLength"
-                :min="0.5"
-                :max="200"
-                :step="0.5"
-                size="mini"
-                style="width: 100%; margin-bottom: 8px;"
-              />
+                <label class="m-lbl">① 第一順位｜允許借 / 採：</label>
+                <el-select v-model="mapBatchForm.allowed_trade" size="mini" style="width: 100%; margin-bottom: 8px;">
+                  <el-option :label="`（維持原設定：${selectedRacksCurrentSummary.allowed_trade}）`" value="KEEP" />
+                  <el-option label="借採皆可" value="ALL" />
+                  <el-option label="僅限「借」" value="借" />
+                  <el-option label="僅限「採」" value="採" />
+                </el-select>
 
-              <label class="m-lbl">① 第一順位｜允許借 / 採：</label>
-              <el-select v-model="mapBatchForm.allowed_trade" size="mini" style="width: 100%; margin-bottom: 8px;">
-                <el-option :label="`（維持原設定：${selectedRacksCurrentSummary.allowed_trade}）`" value="KEEP" />
-                <el-option label="借採皆可" value="ALL" />
-                <el-option label="僅限「借」" value="借" />
-                <el-option label="僅限「採」" value="採" />
-              </el-select>
-
-              <label class="m-lbl">② 第二順位｜主條件類別：</label>
-              <el-select
-                v-model="mapBatchForm.target_type"
-                size="mini"
-                style="width: 100%; margin-bottom: 6px;"
-                @change="mapBatchForm.allowed_targets = []"
-              >
-                <el-option :label="`（維持原設定：${selectedRacksCurrentSummary.targets}）`" value="KEEP" />
-                <el-option label="清除為不限" value="NONE" />
-                <el-option label="① 商品ID**區（專區優先）" value="GROUP" />
-                <el-option label="② 區名（帶區編）" value="ZONE" />
-                <el-option label="③ 大區名（帶大區編）" value="CAT" />
-              </el-select>
-
-              <template v-if="['GROUP', 'ZONE', 'CAT'].includes(mapBatchForm.target_type)">
-                <label class="m-lbl">② 第二順位｜子條件明細（可多選）：</label>
+                <label class="m-lbl">② 第二順位｜主條件類別：</label>
                 <el-select
-                  v-model="mapBatchForm.allowed_targets"
+                  v-model="mapBatchForm.target_type"
+                  size="mini"
+                  style="width: 100%; margin-bottom: 6px;"
+                  @change="mapBatchForm.allowed_targets = []"
+                >
+                  <el-option :label="`（維持原設定：${selectedRacksCurrentSummary.targets}）`" value="KEEP" />
+                  <el-option label="清除為不限" value="NONE" />
+                  <el-option label="① 商品ID**區（專區優先）" value="GROUP" />
+                  <el-option label="② 區名（帶區編）" value="ZONE" />
+                  <el-option label="③ 大區名（帶大區編）" value="CAT" />
+                </el-select>
+
+                <template v-if="['GROUP', 'ZONE', 'CAT'].includes(mapBatchForm.target_type)">
+                  <label class="m-lbl">② 第二順位｜子條件明細（可多選）：</label>
+                  <el-select
+                    v-model="mapBatchForm.allowed_targets"
+                    multiple
+                    collapse-tags
+                    filterable
+                    size="mini"
+                    :placeholder="`請搜尋並多選${targetTypeLabelMap[mapBatchForm.target_type]}...`"
+                    style="width: 100%; margin-bottom: 8px;"
+                  >
+                    <el-option
+                      v-for="opt in getSubOptionsByType(mapBatchForm.target_type)"
+                      :key="opt.value"
+                      :label="opt.label"
+                      :value="opt.value"
+                    />
+                  </el-select>
+                </template>
+
+                <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
+                  <label class="m-lbl" style="margin: 0;">③ 允許材積判斷（目前：{{ selectedRacksCurrentSummary.volumes }}）：</label>
+                  <el-checkbox v-model="mapBatchForm.applyVolumes" size="mini">覆蓋材積</el-checkbox>
+                </div>
+                <el-select
+                  v-model="mapBatchForm.allowed_volumes"
+                  :disabled="!mapBatchForm.applyVolumes"
                   multiple
                   collapse-tags
-                  filterable
                   size="mini"
-                  :placeholder="`請搜尋並多選${targetTypeLabelMap[mapBatchForm.target_type]}...`"
+                  placeholder="勾選右側後選擇材積（留空=不限）"
                   style="width: 100%; margin-bottom: 8px;"
                 >
-                  <el-option
-                    v-for="opt in getSubOptionsByType(mapBatchForm.target_type)"
-                    :key="opt.value"
-                    :label="opt.label"
-                    :value="opt.value"
-                  />
+                  <el-option v-for="v in volumeTypeOptions" :key="v" :label="v" :value="v" />
                 </el-select>
-              </template>
 
-              <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-                <label class="m-lbl" style="margin: 0;">③ 允許材積判斷（目前：{{ selectedRacksCurrentSummary.volumes }}）：</label>
-                <el-checkbox v-model="mapBatchForm.applyVolumes" size="mini">覆蓋材積</el-checkbox>
+                <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
+                  <label class="m-lbl" style="margin: 0;">④ 允許月銷量級距（目前：{{ selectedRacksCurrentSummary.tiers }}）：</label>
+                  <el-checkbox v-model="mapBatchForm.applyTiers" size="mini">覆蓋月銷</el-checkbox>
+                </div>
+                <el-select
+                  v-model="mapBatchForm.allowed_sales_tiers"
+                  :disabled="!mapBatchForm.applyTiers"
+                  multiple
+                  collapse-tags
+                  size="mini"
+                  placeholder="勾選右側後選擇級距（留空=不限）"
+                  style="width: 100%; margin-bottom: 10px;"
+                >
+                  <el-option :label="`A級爆品 (≥${modeSettings.tierA_min})`" value="A" />
+                  <el-option :label="`B級常銷 (${modeSettings.tierB_min}~${modeSettings.tierA_min - 1})`" value="B" />
+                  <el-option :label="`C級慢銷 (${modeSettings.tierC_min}~${modeSettings.tierB_min - 1})`" value="C" />
+                  <el-option label="D級滯銷 (0)" value="D" />
+                </el-select>
+
+                <el-button type="success" size="mini" style="width: 100%;" :loading="batchSaving" @click="saveMapBatchRules">
+                  ⚡ 批次套用至這 {{ selectedMapRacks.length }} 段並重算
+                </el-button>
               </div>
-              <el-select
-                v-model="mapBatchForm.allowed_volumes"
-                :disabled="!mapBatchForm.applyVolumes"
-                multiple
-                collapse-tags
-                size="mini"
-                placeholder="勾選右側後選擇材積（留空=不限）"
-                style="width: 100%; margin-bottom: 8px;"
-              >
-                <el-option v-for="v in volumeTypeOptions" :key="v" :label="v" :value="v" />
-              </el-select>
-
-              <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-                <label class="m-lbl" style="margin: 0;">④ 允許月銷量級距（目前：{{ selectedRacksCurrentSummary.tiers }}）：</label>
-                <el-checkbox v-model="mapBatchForm.applyTiers" size="mini">覆蓋月銷</el-checkbox>
-              </div>
-              <el-select
-                v-model="mapBatchForm.allowed_sales_tiers"
-                :disabled="!mapBatchForm.applyTiers"
-                multiple
-                collapse-tags
-                size="mini"
-                placeholder="勾選右側後選擇級距（留空=不限）"
-                style="width: 100%; margin-bottom: 10px;"
-              >
-                <el-option :label="`A級爆品 (≥${modeSettings.tierA_min})`" value="A" />
-                <el-option :label="`B級常銷 (${modeSettings.tierB_min}~${modeSettings.tierA_min - 1})`" value="B" />
-                <el-option :label="`C級慢銷 (${modeSettings.tierC_min}~${modeSettings.tierB_min - 1})`" value="C" />
-                <el-option label="D級滯銷 (0)" value="D" />
-              </el-select>
-
-              <el-button type="success" size="mini" style="width: 100%;" :loading="batchSaving" @click="saveMapBatchRules">
-                ⚡ 批次套用至這 {{ selectedMapRacks.length }} 段並重算
-              </el-button>
-            </div>
+            </template>
           </div>
         </template>
       </div>
@@ -1311,7 +1324,7 @@ export default {
     }
   },
   computed: {
-    // 計算目前平面圖分區的「不重複品項數」與「總庫存 PCS」（撿貨區與庫區嚴格分開）
+    // 目前平面圖區域「每一段貨架」的嚴格加總對帳統計（完全等於畫面上每一段的加總，撿貨區與庫區嚴格分開）
     currentZoneReconcileStats() {
       const zoneObj = this.currentZoneObj
       const role = zoneObj?.defaultRole
@@ -1321,109 +1334,11 @@ export default {
         : (role === 'PICK' && this.currentRuleFloorKey !== '4F' ? '僅計算撿貨區層別 (A~B層)' : '計算該區全部有效層別')
 
       const nodes = (this.currentFloorCanvas?.nodes || []).filter(n => n.isRack && n.xCode)
-      if (nodes.length === 0) {
-        return { skuCount: 0, totalPcs: 0, binRows: 0, roleShort, roleHint }
-      }
-
-      const fl = this.selectedMapFloor
-      const ruleFl = this.currentRuleFloorKey
-      const bySlot = this.report.bySlot || {}
-      const byXRow = this.report.byXRow || {}
-      const hasSlot = this.hasSlotReport
-
-      const skuSet = new Set()
-      let totalPcs = 0
-      let binRows = 0
-      const countedSlots = new Set()
-      const countedXRows = new Set()
-
-      nodes.forEach(rk => {
-        const xCode = rk.xCode
-        const rawLbl = rk.rawLabel || rk.label
-        const range = this.parseRackYRange(rawLbl, xCode)
-        const matchedRule = this.findMatchedRuleForRack({ xCode, label: rawLbl })
-        const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds({ xCode, label: rawLbl })
-
-        const effYStart = range.hasYRange
-          ? range.yStart
-          : (matchedRule ? Math.min(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 0)
-        const effYEnd = range.hasYRange
-          ? range.yEnd
-          : (matchedRule ? Math.max(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 999)
-        const hasEffectiveY = range.hasYRange || (effYEnd - effYStart < 900)
-
-        if (hasEffectiveY && hasSlot) {
-          const yMin = Math.max(1, effYStart)
-          const yMax = Math.min(200, effYEnd)
-          for (let y = yMin; y <= yMax; y++) {
-            const slotDedupeKey = `${xCode}|${y}|${hasLayer ? `${layerStart}~${layerEnd}` : 'ALL'}`
-            if (countedSlots.has(slotDedupeKey)) continue
-            countedSlots.add(slotDedupeKey)
-
-            const st = bySlot[`${fl}|${xCode}|${y}`] || bySlot[`${ruleFl}|${xCode}|${y}`]
-            if (!st) continue
-
-            if (hasLayer && st.layerPcs) {
-              Object.entries(st.layerPcs).forEach(([lc, lpcs]) => {
-                if (lc >= layerStart && lc <= layerEnd) {
-                  totalPcs += Number(lpcs || 0)
-                }
-              })
-              if (st.layerSkus) {
-                Object.entries(st.layerSkus).forEach(([lc, skuArr]) => {
-                  if (lc >= layerStart && lc <= layerEnd && Array.isArray(skuArr)) {
-                    skuArr.forEach(s => skuSet.add(s))
-                  }
-                })
-              }
-              binRows += st.total || 0
-            } else {
-              totalPcs += Number(st.pcs || 0)
-              binRows += st.total || 0
-              if (Array.isArray(st.skus)) {
-                st.skus.forEach(s => skuSet.add(s))
-              }
-            }
-          }
-        } else {
-          const xDedupeKey = `${xCode}|${hasLayer ? `${layerStart}~${layerEnd}` : 'ALL'}`
-          if (countedXRows.has(xDedupeKey)) return
-          countedXRows.add(xDedupeKey)
-
-          const st = byXRow[`${fl}|${xCode}`] || byXRow[`${ruleFl}|${xCode}`]
-          if (!st) return
-
-          if (hasLayer && st.layerPcs) {
-            Object.entries(st.layerPcs).forEach(([lc, lpcs]) => {
-              if (lc >= layerStart && lc <= layerEnd) {
-                totalPcs += Number(lpcs || 0)
-              }
-            })
-            if (st.layerSkus) {
-              Object.entries(st.layerSkus).forEach(([lc, skuArr]) => {
-                if (lc >= layerStart && lc <= layerEnd && Array.isArray(skuArr)) {
-                  skuArr.forEach(s => skuSet.add(s))
-                }
-              })
-            }
-            binRows += st.total || 0
-          } else {
-            totalPcs += Number(st.pcs || 0)
-            binRows += st.total || 0
-            if (Array.isArray(st.skus)) {
-              st.skus.forEach(s => skuSet.add(s))
-            }
-          }
-        }
-      })
-
-      return {
-        skuCount: skuSet.size,
-        totalPcs: Math.round(totalPcs),
-        binRows,
-        roleShort,
-        roleHint
-      }
+      return this.aggregateRacksReconcile(nodes, roleShort, roleHint)
+    },
+    // 多段選取時的即時彙總統計（不重複品項數、總 PCS、儲位筆數、總才數）
+    selectedMultiRacksSummary() {
+      return this.aggregateRacksReconcile(this.selectedMapRacks, '', '')
     },
     isCurrentZoneLocked() {
       const zId = this.currentZoneObj?.id || ''
@@ -1955,6 +1870,122 @@ export default {
     window.removeEventListener('mouseup', this.onCanvasMouseUp)
   },
   methods: {
+    // 計算指定一組貨架節點的嚴格加總統計（與單段點選結果 100% 一致，並自動去重）
+    aggregateRacksReconcile(rackNodes, roleShort = '', roleHint = '') {
+      const nodes = (rackNodes || []).filter(n => n && n.isRack && n.xCode)
+      if (nodes.length === 0) {
+        return { skuCount: 0, totalPcs: 0, binRows: 0, usedCf: 0, roleShort, roleHint }
+      }
+
+      const fl = this.selectedMapFloor
+      const ruleFl = this.currentRuleFloorKey
+      const bySlot = this.report.bySlot || {}
+      const byXRow = this.report.byXRow || {}
+      const hasSlot = this.hasSlotReport
+
+      const skuSet = new Set()
+      let totalPcs = 0
+      let binRows = 0
+      let usedCf = 0
+      const countedSlots = new Set()
+      const countedXRows = new Set()
+
+      nodes.forEach(rk => {
+        const xCode = rk.xCode
+        const rawLbl = rk.rawLabel || rk.label
+        const bounds = this.getEffectiveYBounds({ xCode, label: rawLbl })
+        const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds({ xCode, label: rawLbl })
+
+        if (bounds.hasEffectiveY && hasSlot) {
+          const yMin = Math.max(1, bounds.effYStart)
+          const yMax = Math.min(200, bounds.effYEnd)
+          for (let y = yMin; y <= yMax; y++) {
+            const slotDedupeKey = `${xCode}|${y}|${hasLayer ? `${layerStart}~${layerEnd}` : 'ALL'}`
+            if (countedSlots.has(slotDedupeKey)) continue
+            countedSlots.add(slotDedupeKey)
+
+            const st = bySlot[`${fl}|${xCode}|${y}`] || bySlot[`${ruleFl}|${xCode}|${y}`]
+            if (!st) continue
+
+            if (hasLayer && st.layerPcs) {
+              Object.entries(st.layerPcs).forEach(([lc, lpcs]) => {
+                if (lc >= layerStart && lc <= layerEnd) {
+                  totalPcs += Number(lpcs || 0)
+                }
+              })
+              if (st.layerCf) {
+                Object.entries(st.layerCf).forEach(([lc, lcf]) => {
+                  if (lc >= layerStart && lc <= layerEnd) {
+                    usedCf += Number(lcf || 0)
+                  }
+                })
+              }
+              if (st.layerSkus) {
+                Object.entries(st.layerSkus).forEach(([lc, skuArr]) => {
+                  if (lc >= layerStart && lc <= layerEnd && Array.isArray(skuArr)) {
+                    skuArr.forEach(s => skuSet.add(s))
+                  }
+                })
+              }
+              binRows += st.total || 0
+            } else {
+              totalPcs += Number(st.pcs || 0)
+              usedCf += Number(st.usedCf || 0)
+              binRows += st.total || 0
+              if (Array.isArray(st.skus)) {
+                st.skus.forEach(s => skuSet.add(s))
+              }
+            }
+          }
+        } else {
+          const xDedupeKey = `${xCode}|${hasLayer ? `${layerStart}~${layerEnd}` : 'ALL'}`
+          if (countedXRows.has(xDedupeKey)) return
+          countedXRows.add(xDedupeKey)
+
+          const st = byXRow[`${fl}|${xCode}`] || byXRow[`${ruleFl}|${xCode}`]
+          if (!st) return
+
+          if (hasLayer && st.layerPcs) {
+            Object.entries(st.layerPcs).forEach(([lc, lpcs]) => {
+              if (lc >= layerStart && lc <= layerEnd) {
+                totalPcs += Number(lpcs || 0)
+              }
+            })
+            if (st.layerCf) {
+              Object.entries(st.layerCf).forEach(([lc, lcf]) => {
+                if (lc >= layerStart && lc <= layerEnd) {
+                  usedCf += Number(lcf || 0)
+                }
+              })
+            }
+            if (st.layerSkus) {
+              Object.entries(st.layerSkus).forEach(([lc, skuArr]) => {
+                if (lc >= layerStart && lc <= layerEnd && Array.isArray(skuArr)) {
+                  skuArr.forEach(s => skuSet.add(s))
+                }
+              })
+            }
+            binRows += st.total || 0
+          } else {
+            totalPcs += Number(st.pcs || 0)
+            usedCf += Number(st.usedCf || 0)
+            binRows += st.total || 0
+            if (Array.isArray(st.skus)) {
+              st.skus.forEach(s => skuSet.add(s))
+            }
+          }
+        }
+      })
+
+      return {
+        skuCount: skuSet.size,
+        totalPcs: Math.round(totalPcs),
+        binRows,
+        usedCf: Number(usedCf.toFixed(2)),
+        roleShort,
+        roleHint
+      }
+    },
     onToggleCurrentZoneLock(val) {
       if (!this.currentZoneObj) return
       this.$emit('toggle-zone-lock', {
@@ -2034,10 +2065,9 @@ export default {
       }
     },
     getSandboxKeyForRack(rk) {
-      const range = this.parseRackYRange(rk.rawLabel || rk.label, rk.xCode)
-      const matchedRule = this.findMatchedRuleForRack(rk)
-      const y1 = range.hasYRange ? String(range.yStart).padStart(3, '0') : (matchedRule?.y_start || '001')
-      const y2 = range.hasYRange ? String(range.yEnd).padStart(3, '0') : (matchedRule?.y_end || '999')
+      const bounds = this.getEffectiveYBounds({ xCode: rk.xCode, label: rk.rawLabel || rk.label })
+      const y1 = bounds.hasEffectiveY ? String(bounds.effYStart).padStart(3, '0') : '001'
+      const y2 = bounds.hasEffectiveY ? String(bounds.effYEnd).padStart(3, '0') : '999'
       return `${this.currentRuleFloorKey}|${rk.xCode}|${y1}~${y2}`
     },
     assignSandboxTargetToSelected() {
@@ -2138,21 +2168,12 @@ export default {
     },
     async openSegmentItemsModal(rackObj) {
       const rawLbl = rackObj.rawLabel || rackObj.label
-      const range = this.parseRackYRange(rawLbl, rackObj.xCode)
+      const bounds = this.getEffectiveYBounds({ xCode: rackObj.xCode, label: rawLbl })
       const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds({ ...rackObj, label: rawLbl })
       const matchedRule = this.findMatchedRuleForRack(rackObj)
 
-      // 若該排已有明確的單排規則且設定了 Y 軸區間（<900），優先採用規則的 Y 軸起訖（例如從 017 改成 014）
-      const ruleY1 = matchedRule ? Math.min(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 0
-      const ruleY2 = matchedRule ? Math.max(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 999
-      const hasSpecificSingleRuleY = Boolean(matchedRule && matchedRule.x_start === matchedRule.x_end && (ruleY2 - ruleY1 < 900))
-
-      const y1 = hasSpecificSingleRuleY
-        ? String(ruleY1).padStart(3, '0')
-        : (range.hasYRange ? String(range.yStart).padStart(3, '0') : '001')
-      const y2 = hasSpecificSingleRuleY
-        ? String(ruleY2).padStart(3, '0')
-        : (range.hasYRange ? String(range.yEnd).padStart(3, '0') : '999')
+      const y1 = bounds.hasEffectiveY ? String(bounds.effYStart).padStart(3, '0') : '001'
+      const y2 = bounds.hasEffectiveY ? String(bounds.effYEnd).padStart(3, '0') : '999'
       const l1 = hasLayer ? layerStart : (matchedRule?.layer_start || 'A')
       const l2 = hasLayer ? layerEnd : (matchedRule?.layer_end || 'Z')
 
@@ -2329,6 +2350,61 @@ export default {
       const box = this.dragBoxRect
       return node.left <= box.right && (node.left + node.width) >= box.left && node.top <= box.bottom && (node.top + node.height) >= box.top
     },
+    // 判斷目前分區底圖裡，同一個 xCode 是否被切成多段（例如 3F E07 分左右兩段、6F K05 分三段）
+    getSegmentCountForXCode(xCode) {
+      const zoneObj = this.currentZoneObj
+      const floorData = this.currentFloorModule
+      if (!zoneObj || !floorData || !xCode) return 1
+      if (zoneObj.meterMode && zoneObj.shell) {
+        const racks = floorData.zoneRacks?.[zoneObj.id] || []
+        return racks.filter(r => r.xCode === xCode).length || 1
+      }
+      if (Array.isArray(zoneObj.crop) && Array.isArray(floorData.i)) {
+        const [rMin, rMax, cMin, cMax] = zoneObj.crop
+        return floorData.i.filter(([r, c, sr, sc, , code]) =>
+          code === xCode && (r + sr) >= rMin && r <= rMax && (c + sc) >= cMin && c <= cMax
+        ).length || 1
+      }
+      return 1
+    },
+    // 取得該段貨架最終有效的 Y 軸起訖（解決多段切割排號如 E07 左右段互相搶規則或漏算問題）
+    getEffectiveYBounds(rackObj) {
+      const xCode = rackObj.xCode
+      const rawLbl = rackObj.rawLabel || rackObj.label
+      const range = this.parseRackYRange(rawLbl, xCode)
+      const matchedRule = this.findMatchedRuleForRack({ xCode, label: rawLbl })
+
+      const ruleY1 = matchedRule ? Math.min(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 0
+      const ruleY2 = matchedRule ? Math.max(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 999
+      const hasSpecificSingleRuleY = Boolean(matchedRule && matchedRule.x_start === matchedRule.x_end && (ruleY2 - ruleY1 < 900))
+      const segCount = this.getSegmentCountForXCode(xCode)
+
+      // 1. 若該排在平面圖上只有 1 段，只要有單排規則就直接採用規則的 Y 軸區間
+      if (segCount <= 1 && hasSpecificSingleRuleY) {
+        return { hasEffectiveY: true, effYStart: ruleY1, effYEnd: ruleY2 }
+      }
+
+      // 2. 若該排被切成多段（例如 3F E07 左右兩段），若規則也是針對該段的（有交集且不是橫跨整排），則採用規則微調後的區間；否則嚴格維持該段原本的 range
+      if (segCount > 1 && range.hasYRange) {
+        if (hasSpecificSingleRuleY) {
+          const overlapStart = Math.max(range.yStart, ruleY1)
+          const overlapEnd = Math.min(range.yEnd, ruleY2)
+          const isRuleForThisSegment = overlapStart <= overlapEnd && (ruleY2 - ruleY1) <= (range.yEnd - range.yStart + 6)
+          if (isRuleForThisSegment) {
+            return { hasEffectiveY: true, effYStart: ruleY1, effYEnd: ruleY2 }
+          }
+        }
+        return { hasEffectiveY: true, effYStart: range.yStart, effYEnd: range.yEnd }
+      }
+
+      if (range.hasYRange) {
+        return { hasEffectiveY: true, effYStart: range.yStart, effYEnd: range.yEnd }
+      }
+      if (hasSpecificSingleRuleY) {
+        return { hasEffectiveY: true, effYStart: ruleY1, effYEnd: ruleY2 }
+      }
+      return { hasEffectiveY: false, effYStart: 0, effYEnd: 999 }
+    },
     findMatchedRuleForRack(rackObj) {
       const xCode = rackObj.xCode
       if (!xCode) return null
@@ -2344,11 +2420,19 @@ export default {
           const aSingle = a.x_start === a.x_end ? 1 : 0
           const bSingle = b.x_start === b.x_end ? 1 : 0
           if (bSingle !== aSingle) return bSingle - aSingle
-          const aSpan = Math.abs(parseInt(a.y_end || '999', 10) - parseInt(a.y_start || '0', 10))
-          const bSpan = Math.abs(parseInt(b.y_end || '999', 10) - parseInt(b.y_start || '0', 10))
-          const aSpec = aSpan < 900 ? 1 : 0
-          const bSpec = bSpan < 900 ? 1 : 0
-          if (bSpec !== aSpec) return bSpec - aSpec
+          // 若同排有兩條單排規則，優先挑選 Y 軸區間與該段最吻合者
+          if (range.hasYRange) {
+            const aY1 = Math.min(parseInt(a.y_start || '0', 10), parseInt(a.y_end || '999', 10))
+            const aY2 = Math.max(parseInt(a.y_start || '0', 10), parseInt(a.y_end || '999', 10))
+            const bY1 = Math.min(parseInt(b.y_start || '0', 10), parseInt(b.y_end || '999', 10))
+            const bY2 = Math.max(parseInt(b.y_start || '0', 10), parseInt(b.y_end || '999', 10))
+            const aExact = (aY1 === range.yStart && aY2 === range.yEnd) ? 1 : 0
+            const bExact = (bY1 === range.yStart && bY2 === range.yEnd) ? 1 : 0
+            if (bExact !== aExact) return bExact - aExact
+            const aDist = Math.abs(aY1 - range.yStart) + Math.abs(aY2 - range.yEnd)
+            const bDist = Math.abs(bY1 - range.yStart) + Math.abs(bY2 - range.yEnd)
+            if (aDist !== bDist) return aDist - bDist
+          }
           return (b.id || 0) - (a.id || 0)
         })
 
@@ -2457,25 +2541,16 @@ export default {
     filterRackExceptions(rackObj, mode = this.mapColorMode) {
       const xCode = rackObj.xCode
       const rawLbl = rackObj.rawLabel || rackObj.label
-      const range = this.parseRackYRange(rawLbl, xCode)
-      const matchedRule = this.findMatchedRuleForRack({ ...rackObj, label: rawLbl })
+      const bounds = this.getEffectiveYBounds({ xCode, label: rawLbl })
       const fl = this.selectedMapFloor
       const ruleFl = this.currentRuleFloorKey
       const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds({ ...rackObj, label: rawLbl })
-
-      const ruleY1 = matchedRule ? Math.min(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 0
-      const ruleY2 = matchedRule ? Math.max(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 999
-      const hasSpecificSingleRuleY = Boolean(matchedRule && matchedRule.x_start === matchedRule.x_end && (ruleY2 - ruleY1 < 900))
-
-      const effYStart = hasSpecificSingleRuleY ? ruleY1 : (range.hasYRange ? range.yStart : 0)
-      const effYEnd = hasSpecificSingleRuleY ? ruleY2 : (range.hasYRange ? range.yEnd : 999)
-      const hasEffectiveY = hasSpecificSingleRuleY || range.hasYRange
 
       return this.indexedExceptions
         .filter(ex => {
           const floorMatch = ex.floor === fl || ex.floor === ruleFl || (fl === '2F' && ex.floor.startsWith('2F'))
           if (!floorMatch || (ex.xCode !== xCode && ex.subXCode !== xCode)) return false
-          if (hasEffectiveY && ex.yCode > 0 && (ex.yCode < effYStart || ex.yCode > effYEnd)) return false
+          if (bounds.hasEffectiveY && ex.yCode > 0 && (ex.yCode < bounds.effYStart || ex.yCode > bounds.effYEnd)) return false
           if (hasLayer && ex.layerCode && (ex.layerCode < layerStart || ex.layerCode > layerEnd)) return false
           return this.matchesColorModeException(ex, mode)
         })
@@ -2484,24 +2559,15 @@ export default {
     computeSegmentStats(xCode, label, hasSlot = this.hasSlotReport) {
       const fl = this.selectedMapFloor
       const ruleFl = this.currentRuleFloorKey
-      const range = this.parseRackYRange(label, xCode)
-      const matchedRule = this.findMatchedRuleForRack({ xCode, label })
+      const bounds = this.getEffectiveYBounds({ xCode, label })
       const { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds({ xCode, label })
       const bySlot = this.report.bySlot || {}
 
-      const ruleY1 = matchedRule ? Math.min(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 0
-      const ruleY2 = matchedRule ? Math.max(parseInt(matchedRule.y_start || '0', 10), parseInt(matchedRule.y_end || '999', 10)) : 999
-      const hasSpecificSingleRuleY = Boolean(matchedRule && matchedRule.x_start === matchedRule.x_end && (ruleY2 - ruleY1 < 900))
-
-      const effYStart = hasSpecificSingleRuleY ? ruleY1 : (range.hasYRange ? range.yStart : 0)
-      const effYEnd = hasSpecificSingleRuleY ? ruleY2 : (range.hasYRange ? range.yEnd : 999)
-      const hasEffectiveY = hasSpecificSingleRuleY || range.hasYRange
-
-      if (hasEffectiveY && hasSlot) {
+      if (bounds.hasEffectiveY && hasSlot) {
         const skuSet = new Set()
         const agg = { total: 0, passed: 0, failed: 0, borrowCnt: 0, buyCnt: 0, pcs: 0, skuCount: 0, usedCf: 0, cats: {}, tiers: { A: 0, B: 0, C: 0, D: 0 } }
-        const yMin = Math.max(1, effYStart)
-        const yMax = Math.min(200, effYEnd)
+        const yMin = Math.max(1, bounds.effYStart)
+        const yMax = Math.min(200, bounds.effYEnd)
         for (let y = yMin; y <= yMax; y++) {
           const st = bySlot[`${fl}|${xCode}|${y}`] || bySlot[`${ruleFl}|${xCode}|${y}`]
           if (!st) continue
@@ -2713,6 +2779,7 @@ export default {
       const targetRole = this.currentZoneObj?.defaultRole
       const isRoleSplitView = targetRole === 'PICK' || targetRole === 'STORAGE'
       const defaultRole = targetRole || 'PICK'
+      const segCount = this.getSegmentCountForXCode(xCode)
 
       const singleRules = this.rules
         .filter(r =>
@@ -2741,12 +2808,11 @@ export default {
         const raw2 = parseInt(r.y_end || '999', 10)
         const rY1 = Math.min(raw1, raw2)
         const rY2 = Math.max(raw1, raw2)
-        const sameRackSegments = (this.currentFloorCanvas.nodes || []).filter(n => n.isRack && n.xCode === xCode)
-        if (sameRackSegments.length <= 1) {
+        if (segCount <= 1) {
           return rY2 - rY1 < 900 && range.yStart <= rY2 && range.yEnd >= rY1
         }
-        return rY2 - rY1 < 900 && Math.abs(rY1 - range.yStart) <= 3 && Math.abs(rY2 - range.yEnd) <= 3
-      }) || singleRules[0] || null
+        return rY2 - rY1 < 900 && Math.abs(rY1 - range.yStart) <= 4 && Math.abs(rY2 - range.yEnd) <= 4
+      }) || (segCount <= 1 ? (singleRules[0] || null) : null)
 
       if (exactRule) {
         const targets = [...(exactRule.allowed_targets || [])]
