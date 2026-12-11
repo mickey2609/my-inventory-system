@@ -1972,7 +1972,7 @@ export default {
             }
           } else {
             const xRowKey = `${xCode}|ALL`
-            if (countedWholeXRows.has(xRowKey)) continue
+            if (countedWholeXRows.has(xRowKey)) return
             countedWholeXRows.add(xRowKey)
 
             totalPcs += Number(st.pcs || 0)
