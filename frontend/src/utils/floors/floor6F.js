@@ -73,10 +73,10 @@ export const FLOOR_6F = {
     ],
     '6F-C-STORAGE': RACKS_6F_C_K,
     '6F-D': [
-      ...buildVerticalRows(30, 21, 13.4, 0.98, 0.8, 12.2, '021A~050F'),
-      ...buildVerticalRows(20, 9, 24.4, 0.94, 0.8, 12.2, '021A~050C'),
-      ...buildVerticalRows(8, 7, 36.6, 0.96, 0.8, 10.2, '021A~050C'),
-      ...buildVerticalRows(6, 1, 38.6, 0.96, 0.8, 12.2, '021A~050C'),
+      ...buildVerticalRows(30, 21, 13.4, 0.98, 0.8, 12.2, '021A~060F'),
+      ...buildVerticalRows(20, 9, 24.4, 0.94, 0.8, 12.2, '021A~060C'),
+      ...buildVerticalRows(8, 7, 36.6, 0.96, 0.8, 10.2, '021A~060C'),
+      ...buildVerticalRows(6, 1, 38.6, 0.96, 0.8, 12.2, '021A~060C'),
       ...buildVerticalRows(30, 21, 13.4, 0.98, 15.6, 8.0, '001A~020C'),
       ...buildVerticalRows(20, 9, 24.4, 0.94, 15.6, 8.0, '001A~020C'),
       ...buildVerticalRows(8, 3, 36.6, 0.92, 15.6, 4.5, '001A~020C')
