@@ -1870,7 +1870,7 @@ export default {
     window.removeEventListener('mouseup', this.onCanvasMouseUp)
   },
   methods: {
-    // 計算指定一組貨架節點的嚴格加總統計（與單段點選結果 100% 一致，並自動去重）
+    // 計算指定一組貨架節點的嚴格加總統計（以「排號|Y座|層別」為最小粒度去重，確保全圈選與逐條點選加總 100% 一致）
     aggregateRacksReconcile(rackNodes, roleShort = '', roleHint = '') {
       const nodes = (rackNodes || []).filter(n => n && n.isRack && n.xCode)
       if (nodes.length === 0) {
@@ -1887,8 +1887,10 @@ export default {
       let totalPcs = 0
       let binRows = 0
       let usedCf = 0
-      const countedSlots = new Set()
-      const countedXRows = new Set()
+      // 以「xCode|y|layer」精準去重，避免重疊座號重複計算，也絕不漏算任何一層
+      const countedBinLayers = new Set()
+      const countedWholeSlots = new Set()
+      const countedWholeXRows = new Set()
 
       nodes.forEach(rk => {
         const xCode = rk.xCode
@@ -1900,78 +1902,84 @@ export default {
           const yMin = Math.max(1, bounds.effYStart)
           const yMax = Math.min(200, bounds.effYEnd)
           for (let y = yMin; y <= yMax; y++) {
-            const slotDedupeKey = `${xCode}|${y}|${hasLayer ? `${layerStart}~${layerEnd}` : 'ALL'}`
-            if (countedSlots.has(slotDedupeKey)) continue
-            countedSlots.add(slotDedupeKey)
-
             const st = bySlot[`${fl}|${xCode}|${y}`] || bySlot[`${ruleFl}|${xCode}|${y}`]
             if (!st) continue
 
             if (hasLayer && st.layerPcs) {
-              Object.entries(st.layerPcs).forEach(([lc, lpcs]) => {
-                if (lc >= layerStart && lc <= layerEnd) {
-                  totalPcs += Number(lpcs || 0)
+              const allLayers = new Set([
+                ...Object.keys(st.layerPcs || {}),
+                ...Object.keys(st.layerCf || {}),
+                ...Object.keys(st.layerSkus || {})
+              ])
+              allLayers.forEach(lc => {
+                if (lc < layerStart || lc > layerEnd) return
+                const cellKey = `${xCode}|${y}|${lc}`
+                if (countedBinLayers.has(cellKey)) return
+                countedBinLayers.add(cellKey)
+
+                totalPcs += Number(st.layerPcs?.[lc] || 0)
+                usedCf += Number(st.layerCf?.[lc] || 0)
+                const skuArr = st.layerSkus?.[lc]
+                if (Array.isArray(skuArr)) {
+                  skuArr.forEach(s => { if (s) skuSet.add(String(s)) })
                 }
               })
-              if (st.layerCf) {
-                Object.entries(st.layerCf).forEach(([lc, lcf]) => {
-                  if (lc >= layerStart && lc <= layerEnd) {
-                    usedCf += Number(lcf || 0)
-                  }
-                })
+              const slotRowKey = `${xCode}|${y}|${layerStart}~${layerEnd}`
+              if (!countedWholeSlots.has(slotRowKey)) {
+                countedWholeSlots.add(slotRowKey)
+                binRows += st.total || 0
               }
-              if (st.layerSkus) {
-                Object.entries(st.layerSkus).forEach(([lc, skuArr]) => {
-                  if (lc >= layerStart && lc <= layerEnd && Array.isArray(skuArr)) {
-                    skuArr.forEach(s => skuSet.add(s))
-                  }
-                })
-              }
-              binRows += st.total || 0
             } else {
+              const slotKey = `${xCode}|${y}|ALL`
+              if (countedWholeSlots.has(slotKey)) continue
+              countedWholeSlots.add(slotKey)
+
               totalPcs += Number(st.pcs || 0)
               usedCf += Number(st.usedCf || 0)
               binRows += st.total || 0
               if (Array.isArray(st.skus)) {
-                st.skus.forEach(s => skuSet.add(s))
+                st.skus.forEach(s => { if (s) skuSet.add(String(s)) })
               }
             }
           }
         } else {
-          const xDedupeKey = `${xCode}|${hasLayer ? `${layerStart}~${layerEnd}` : 'ALL'}`
-          if (countedXRows.has(xDedupeKey)) return
-          countedXRows.add(xDedupeKey)
-
           const st = byXRow[`${fl}|${xCode}`] || byXRow[`${ruleFl}|${xCode}`]
           if (!st) return
 
           if (hasLayer && st.layerPcs) {
-            Object.entries(st.layerPcs).forEach(([lc, lpcs]) => {
-              if (lc >= layerStart && lc <= layerEnd) {
-                totalPcs += Number(lpcs || 0)
+            const allLayers = new Set([
+              ...Object.keys(st.layerPcs || {}),
+              ...Object.keys(st.layerCf || {}),
+              ...Object.keys(st.layerSkus || {})
+            ])
+            allLayers.forEach(lc => {
+              if (lc < layerStart || lc > layerEnd) return
+              const xLayerKey = `${xCode}|ALL|${lc}`
+              if (countedBinLayers.has(xLayerKey)) return
+              countedBinLayers.add(xLayerKey)
+
+              totalPcs += Number(st.layerPcs?.[lc] || 0)
+              usedCf += Number(st.layerCf?.[lc] || 0)
+              const skuArr = st.layerSkus?.[lc]
+              if (Array.isArray(skuArr)) {
+                skuArr.forEach(s => { if (s) skuSet.add(String(s)) })
               }
             })
-            if (st.layerCf) {
-              Object.entries(st.layerCf).forEach(([lc, lcf]) => {
-                if (lc >= layerStart && lc <= layerEnd) {
-                  usedCf += Number(lcf || 0)
-                }
-              })
+            const xRowKey = `${xCode}|${layerStart}~${layerEnd}`
+            if (!countedWholeXRows.has(xRowKey)) {
+              countedWholeXRows.add(xRowKey)
+              binRows += st.total || 0
             }
-            if (st.layerSkus) {
-              Object.entries(st.layerSkus).forEach(([lc, skuArr]) => {
-                if (lc >= layerStart && lc <= layerEnd && Array.isArray(skuArr)) {
-                  skuArr.forEach(s => skuSet.add(s))
-                }
-              })
-            }
-            binRows += st.total || 0
           } else {
+            const xRowKey = `${xCode}|ALL`
+            if (countedWholeXRows.has(xRowKey)) continue
+            countedWholeXRows.add(xRowKey)
+
             totalPcs += Number(st.pcs || 0)
             usedCf += Number(st.usedCf || 0)
             binRows += st.total || 0
             if (Array.isArray(st.skus)) {
-              st.skus.forEach(s => skuSet.add(s))
+              st.skus.forEach(s => { if (s) skuSet.add(String(s)) })
             }
           }
         }
@@ -2367,7 +2375,7 @@ export default {
       }
       return 1
     },
-    // 取得該段貨架最終有效的 Y 軸起訖（解決多段切割排號如 E07 左右段互相搶規則或漏算問題）
+    // 取得該段貨架最終有效的 Y 軸起訖（優先採用該段專屬區間，確保多段切割排號如 L03~L30 上下段各自獨立計算）
     getEffectiveYBounds(rackObj) {
       const xCode = rackObj.xCode
       const rawLbl = rackObj.rawLabel || rackObj.label
@@ -2379,17 +2387,19 @@ export default {
       const hasSpecificSingleRuleY = Boolean(matchedRule && matchedRule.x_start === matchedRule.x_end && (ruleY2 - ruleY1 < 900))
       const segCount = this.getSegmentCountForXCode(xCode)
 
-      // 1. 若該排在平面圖上只有 1 段，只要有單排規則就直接採用規則的 Y 軸區間
+      // 1. 單段整排：只要有單排規則就直接採用規則的 Y 軸區間
       if (segCount <= 1 && hasSpecificSingleRuleY) {
         return { hasEffectiveY: true, effYStart: ruleY1, effYEnd: ruleY2 }
       }
 
-      // 2. 若該排被切成多段（例如 3F E07 左右兩段），若規則也是針對該段的（有交集且不是橫跨整排），則採用規則微調後的區間；否則嚴格維持該段原本的 range
+      // 2. 多段切割排號（如 6F-D 的 L03~L30 分上下兩段）：嚴格限制規則必須屬於該段（span 差距 <= 12），絕不讓跨段規則覆蓋
       if (segCount > 1 && range.hasYRange) {
         if (hasSpecificSingleRuleY) {
           const overlapStart = Math.max(range.yStart, ruleY1)
           const overlapEnd = Math.min(range.yEnd, ruleY2)
-          const isRuleForThisSegment = overlapStart <= overlapEnd && (ruleY2 - ruleY1) <= (range.yEnd - range.yStart + 6)
+          const baseSpan = range.yEnd - range.yStart
+          const ruleSpan = ruleY2 - ruleY1
+          const isRuleForThisSegment = overlapStart <= overlapEnd && Math.abs(ruleSpan - baseSpan) <= 12
           if (isRuleForThisSegment) {
             return { hasEffectiveY: true, effYStart: ruleY1, effYEnd: ruleY2 }
           }
