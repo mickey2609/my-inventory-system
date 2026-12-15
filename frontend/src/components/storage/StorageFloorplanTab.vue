@@ -2821,7 +2821,8 @@ export default {
         if (segCount <= 1) {
           return rY2 - rY1 < 900 && range.yStart <= rY2 && range.yEnd >= rY1
         }
-        return rY2 - rY1 < 900 && Math.abs(rY1 - range.yStart) <= 4 && Math.abs(rY2 - range.yEnd) <= 4
+        // 允許該段 Y 軸起點或終點微調（例如底圖 052~075 調整為規則 052~070，誤差 5 座）仍能精準抓到同一條規則
+        return rY2 - rY1 < 900 && Math.abs(rY1 - range.yStart) <= 10 && Math.abs(rY2 - range.yEnd) <= 10
       }) || (segCount <= 1 ? (singleRules[0] || null) : null)
 
       if (exactRule) {
