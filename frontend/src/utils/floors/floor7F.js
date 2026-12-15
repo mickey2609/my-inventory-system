@@ -110,10 +110,10 @@ const RACK_7F_A_O01 = {
   xCode: 'O01'
 };
 
-// A區西側重型層架（N70落地 + N69~N55）：N70 位於 N69 對面靠北側牆壁（y=12.6m，不擋住 y=0~12m 電梯口）
+// A區西側重型層架（N70落地 + N69~N55）：N70 右端切齊從左邊數來第3支柱子（x=12.0m），完全不擋電梯口
 const build7FAHeavy = (layerSuffix) => {
   const layout = [
-    { num: 70, y: 12.6, range: '052~072', w: 23.0, eastX: 24.0, floorOnlyA: true, tag: '落地 ' },
+    { num: 70, y: 12.6, range: '052~072', w: 11.0, eastX: 12.0, floorOnlyA: true, tag: '落地 ' },
     { num: 69, y: 16.9, range: '052~072' },
     { num: 68, y: 18.1, range: '052~072' },
     { num: 67, y: 22.1, range: '052~072' },
