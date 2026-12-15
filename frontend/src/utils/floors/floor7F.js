@@ -110,9 +110,10 @@ const RACK_7F_A_O01 = {
   xCode: 'O01'
 };
 
-// A區西側重型層架（N69~N55）：N55 右端縮短切齊 x=24m 結構柱線
+// A區西側重型層架（N70落地 + N69~N55）：N70 位於 N69 對面靠北側牆壁（y=12.6m，不擋住 y=0~12m 電梯口）
 const build7FAHeavy = (layerSuffix) => {
   const layout = [
+    { num: 70, y: 12.6, range: '052~072', w: 23.0, eastX: 24.0, floorOnlyA: true, tag: '落地 ' },
     { num: 69, y: 16.9, range: '052~072' },
     { num: 68, y: 18.1, range: '052~072' },
     { num: 67, y: 22.1, range: '052~072' },
@@ -133,19 +134,23 @@ const build7FAHeavy = (layerSuffix) => {
     { num: 55, y: 57.2, range: '055~069', w: 17.5, eastX: 24.0 }
   ];
 
-  return layout.map((item) => {
-    const code = `N${String(item.num).padStart(2, '0')}`;
-    const rowW = item.w ?? 27.5;
-    const eastX = item.eastX ?? 28.5;
-    return {
-      x: Number((eastX - rowW).toFixed(2)),
-      y: item.y,
-      w: rowW,
-      h: 1.05,
-      label: `80${code}${item.range}${layerSuffix}`,
-      xCode: code
-    };
-  });
+  return layout
+    .filter((item) => !(item.floorOnlyA && layerSuffix === 'C~E'))
+    .map((item) => {
+      const code = `N${String(item.num).padStart(2, '0')}`;
+      const rowW = item.w ?? 27.5;
+      const eastX = item.eastX ?? 28.5;
+      const statusTag = item.tag || '';
+      const layers = item.floorOnlyA ? 'A(落地)' : layerSuffix;
+      return {
+        x: Number((eastX - rowW).toFixed(2)),
+        y: item.y,
+        w: rowW,
+        h: 1.05,
+        label: `${statusTag}80${code}${item.range}${layers}`,
+        xCode: code
+      };
+    });
 };
 
 // ==================== 7F B區貨架（N53~N35｜分為 027~051 前半段 與 052~075 天橋+後半段，切齊 x=30m） ====================
@@ -330,7 +335,7 @@ export const FLOOR_7F = {
   title: '7F 全層儲區（東側朝右橫向｜A～D區｜柱距12m）',
   orientation: 'east-right',
   zones: [
-    { id: '7F-A', label: 'A區 (撿貨區｜M01~53 + N55~69 A~B + O01 A~L)', ruleFloor: '7F', defaultRole: 'PICK', meterMode: true, pxPerM: 9.5, shell: SHELL_7F['7F-A'] },
+    { id: '7F-A', label: 'A區 (撿貨區｜M01~53 + N55~70 A~B + O01 A~L)', ruleFloor: '7F', defaultRole: 'PICK', meterMode: true, pxPerM: 9.5, shell: SHELL_7F['7F-A'] },
     { id: '7F-A-STORAGE', label: 'A區 (庫區｜N55~69 C~E)', ruleFloor: '7F', defaultRole: 'STORAGE', meterMode: true, pxPerM: 9.5, shell: SHELL_7F['7F-A'] },
     { id: '7F-B', label: 'B區 (撿貨區｜N35~53 A~B)', ruleFloor: '7F', defaultRole: 'PICK', meterMode: true, pxPerM: 9.5, shell: SHELL_7F['7F-B'] },
     { id: '7F-B-STORAGE', label: 'B區 (庫區｜N35~53 C~E)', ruleFloor: '7F', defaultRole: 'STORAGE', meterMode: true, pxPerM: 9.5, shell: SHELL_7F['7F-B'] },
