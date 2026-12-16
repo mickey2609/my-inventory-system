@@ -161,6 +161,77 @@
           <span class="leg-item"><i class="leg-dot dot-err"></i> 含任一異常庫存</span>
         </div>
       </div>
+
+      <!-- 🚩 動線節點（出發地/出貨區/集貨場地）與 ✏️ 平面圖手繪撿貨路線工具列 -->
+      <div v-if="isSysAdmin" class="fp-route-tool-bar">
+        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+          <span class="zone-bar-title">🧭 動線與點位編輯：</span>
+          <el-radio-group v-model="mapToolMode" size="mini" @change="onMapToolModeChange">
+            <el-radio-button label="SELECT">🖱️ 選取貨架</el-radio-button>
+            <el-radio-button label="PLACE_NODE">📍 放置出發/出貨/集貨點</el-radio-button>
+            <el-radio-button label="DRAW_ROUTE">✏️ 繪製撿貨路線</el-radio-button>
+          </el-radio-group>
+
+          <!-- 放置動線節點子選項 -->
+          <template v-if="mapToolMode === 'PLACE_NODE'">
+            <el-select v-model="newNodeDraft.type" size="mini" style="width: 132px;" @change="onMapToolModeChange('PLACE_NODE')">
+              <el-option label="🚩 撿貨出發地" value="START" />
+              <el-option label="🏁 小線出貨區" value="PACK_SMALL" />
+              <el-option label="📦 大線出貨區" value="PACK_LARGE" />
+              <el-option label="📥 集貨場地" value="STAGING" />
+              <el-option label="🛗 電梯接駁點" value="ELEVATOR" />
+            </el-select>
+            <el-input v-model="newNodeDraft.name" size="mini" placeholder="輸入點位名稱（如：7F-A小線出貨口）" style="width: 195px;" />
+            <span class="text-yellow" style="font-size: 11.5px; font-weight: bold;">👆 請直接在下方平面圖點擊要放置的位置</span>
+          </template>
+
+          <!-- 繪製撿貨路線子選項 -->
+          <template v-else-if="mapToolMode === 'DRAW_ROUTE'">
+            <el-select v-model="drawingRouteDraft.routeType" size="mini" style="width: 122px;">
+              <el-option label="小線撿貨路線" value="SMALL" />
+              <el-option label="大線撿貨路線" value="LARGE" />
+              <el-option label="補貨上架路線" value="REPLENISH" />
+              <el-option label="通用動線" value="GENERAL" />
+            </el-select>
+            <el-input v-model="drawingRouteDraft.name" size="mini" placeholder="路線名稱（如：7F-A小線主幹道）" style="width: 185px;" />
+            <span class="text-yellow" style="font-size: 11.5px; font-weight: bold;">
+              👆 依序點擊走道轉角（已點 {{ drawingRouteDraft.points.length }} 點）
+            </span>
+            <el-button
+              size="mini"
+              type="success"
+              :disabled="drawingRouteDraft.points.length < 2"
+              @click="finishDrawingRoute"
+            >
+              ✔ 完成路線
+            </el-button>
+            <el-button
+              v-if="drawingRouteDraft.points.length > 0"
+              size="mini"
+              plain
+              @click="drawingRouteDraft.points.pop()"
+            >
+              ↩ 退回一點
+            </el-button>
+            <el-button size="mini" type="danger" plain @click="cancelDrawingRoute">取消</el-button>
+          </template>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <span class="text-dim" style="font-size: 11.5px;">
+            本區已設：點位 <strong class="text-green">{{ currentZoneWaypoints.length }}</strong> 個 ／ 路線 <strong class="text-blue">{{ currentZoneRoutes.length }}</strong> 條
+          </span>
+          <el-button
+            v-if="currentZoneRoutes.length > 0"
+            size="mini"
+            type="danger"
+            plain
+            @click="clearCurrentZoneRoutes"
+          >
+            🗑️ 清除本區路線
+          </el-button>
+        </div>
+      </div>
     </div>
 
     <div class="fp-workspace" :class="{ 'inspector-hidden': !showInspector, 'sandbox-wide': mapColorMode === 'PLANNING_SANDBOX' && showInspector }">
@@ -212,7 +283,7 @@
             <div
               ref="fpScaleInner"
               class="fp-scale-inner"
-              :class="{ 'is-lasso-active': dragSelect.isDraggingBox }"
+              :class="{ 'is-lasso-active': dragSelect.isDraggingBox || mapToolMode !== 'SELECT' }"
               :style="{
                 width: `${currentFloorCanvas.width}px`,
                 height: `${currentFloorCanvas.height}px`,
@@ -294,7 +365,7 @@
                   background: node.customBg || undefined
                 }"
                 :title="node.tooltip"
-                @click="node.isRack && handleRackClick(node, $event)"
+                @click="node.isRack && mapToolMode === 'SELECT' && handleRackClick(node, $event)"
               >
                 <span class="fp-node-txt" :class="{ 'fp-vertical-txt': node.isVertical }">
                   {{ node.shortLabel }}
@@ -312,6 +383,98 @@
                     }"
                   ></div>
                 </div>
+              </div>
+
+              <!-- ✏️ 本區手繪撿貨路線折線層（帶方向箭頭） -->
+              <svg
+                v-if="currentZoneRoutes.length > 0 || drawingRouteDraft.points.length > 0"
+                class="fp-route-svg-layer"
+                :style="{ width: `${currentFloorCanvas.width}px`, height: `${currentFloorCanvas.height}px` }"
+                :viewBox="`0 0 ${currentFloorCanvas.width} ${currentFloorCanvas.height}`"
+              >
+                <defs>
+                  <marker id="fpRouteArrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#38bdf8" />
+                  </marker>
+                  <marker id="fpRouteArrowSmall" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#facc15" />
+                  </marker>
+                  <marker id="fpRouteArrowLarge" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#fb923c" />
+                  </marker>
+                </defs>
+
+                <!-- 已儲存的撿貨路線 -->
+                <g v-for="rt in currentZoneRoutes" :key="rt.id">
+                  <polyline
+                    :points="formatRouteSvgPoints(rt.points)"
+                    fill="none"
+                    :stroke="getRouteStrokeColor(rt.routeType)"
+                    stroke-width="3.2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    :marker-end="rt.routeType === 'SMALL' ? 'url(#fpRouteArrowSmall)' : (rt.routeType === 'LARGE' ? 'url(#fpRouteArrowLarge)' : 'url(#fpRouteArrow)')"
+                  />
+                  <circle
+                    v-for="(pt, pIdx) in rt.points"
+                    :key="`${rt.id}-p-${pIdx}`"
+                    :cx="36 + pt.x * (currentZoneObj?.pxPerM || 20)"
+                    :cy="36 + pt.y * (currentZoneObj?.pxPerM || 20)"
+                    r="3.5"
+                    :fill="getRouteStrokeColor(rt.routeType)"
+                    stroke="#0f172a"
+                    stroke-width="1.2"
+                  />
+                  <text
+                    v-if="rt.points.length >= 2"
+                    :x="36 + ((rt.points[0].x + rt.points[1].x) / 2) * (currentZoneObj?.pxPerM || 20)"
+                    :y="30 + ((rt.points[0].y + rt.points[1].y) / 2) * (currentZoneObj?.pxPerM || 20)"
+                    :fill="getRouteStrokeColor(rt.routeType)"
+                    font-size="11"
+                    font-weight="bold"
+                    text-anchor="middle"
+                  >
+                    {{ rt.name }}
+                  </text>
+                </g>
+
+                <!-- 正在繪製中的路線預覽 -->
+                <g v-if="drawingRouteDraft.points.length > 0">
+                  <polyline
+                    :points="formatRouteSvgPoints(drawingRouteDraft.points)"
+                    fill="none"
+                    stroke="#4ade80"
+                    stroke-width="3"
+                    stroke-dasharray="6,4"
+                    marker-end="url(#fpRouteArrow)"
+                  />
+                  <circle
+                    v-for="(pt, pIdx) in drawingRouteDraft.points"
+                    :key="`draft-p-${pIdx}`"
+                    :cx="36 + pt.x * (currentZoneObj?.pxPerM || 20)"
+                    :cy="36 + pt.y * (currentZoneObj?.pxPerM || 20)"
+                    r="4.5"
+                    fill="#4ade80"
+                    stroke="#0f172a"
+                    stroke-width="1.5"
+                  />
+                </g>
+              </svg>
+
+              <!-- 📍 本區動線節點標記（出發地 / 小線出貨區 / 大線出貨區 / 集貨場地 / 電梯口） -->
+              <div
+                v-for="wp in currentZoneWaypoints"
+                :key="wp.id"
+                class="fp-waypoint-pin"
+                :class="`wp-type-${wp.type}`"
+                :style="{
+                  left: `${36 + wp.x * (currentZoneObj?.pxPerM || 20)}px`,
+                  top: `${36 + wp.y * (currentZoneObj?.pxPerM || 20)}px`
+                }"
+                :title="`${getWaypointIcon(wp.type)} ${wp.name} (${wp.x}m, ${wp.y}m)｜點擊可移除`"
+                @click.stop="onClickWaypointPin(wp)"
+              >
+                <span>{{ getWaypointIcon(wp.type) }} {{ wp.name }}</span>
               </div>
 
               <div
@@ -477,7 +640,7 @@
               </div>
               <div class="text-dim" style="font-size: 11px;">完整標示：{{ selectedMapRacks[0].label }}</div>
               <div style="font-size: 11.5px; color: #fde047; margin-top: 3px; font-weight: bold;">
-                🚶 往返距離：{{ selectedRackMotion.roundTripM }} m ｜ ⏱️ 往返時間：{{ selectedRackMotion.roundTripSec }} 秒（{{ selectedRackMotion.tier }}）
+                🚶 動線距離：{{ selectedRackMotion.roundTripM }} m ｜ ⏱️ 預估時間：{{ selectedRackMotion.roundTripSec }} 秒（{{ selectedRackMotion.tier }}）
               </div>
             </div>
 
@@ -685,10 +848,10 @@
                 </div>
               </div>
 
-              <!-- 🚶 往返行走距離與往返時間手動微調（0 = 依平面圖座標＋系統參數自動計算） -->
+              <!-- 🚶 動線距離與預估時間手動微調（0 = 依平面圖點位/手繪路線自動計算） -->
               <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
                 <div>
-                  <label class="m-lbl" title="填 0 代表依平面圖座標自動計算">🚶 往返距離 (m｜0=自動)：</label>
+                  <label class="m-lbl" title="填 0 代表依出發地/出貨區/手繪路線自動計算">🚶 動線距離 (m｜0=自動)：</label>
                   <el-input-number
                     v-model="mapEditRule.walk_distance_m"
                     :min="0"
@@ -700,7 +863,7 @@
                   />
                 </div>
                 <div>
-                  <label class="m-lbl" title="填 0 代表依距離÷步速＋電梯秒數自動計算">⏱️ 往返時間 (秒｜0=自動)：</label>
+                  <label class="m-lbl" title="填 0 代表依距離÷步速＋電梯秒數自動計算">⏱️ 預估時間 (秒｜0=自動)：</label>
                   <el-input-number
                     v-model="mapEditRule.round_trip_sec"
                     :min="0"
@@ -799,7 +962,7 @@
                   </strong>
                 </div>
                 <div>• 設定存放才數：<strong>{{ Number(mapEditRule.max_cubic_feet || 0) > 0 ? `${mapEditRule.max_cubic_feet} 才` : '未設定' }}</strong></div>
-                <div>• 往返動線預估：<strong>{{ selectedRackMotion.roundTripM }}m / {{ selectedRackMotion.roundTripSec }}秒（{{ selectedRackMotion.tier }}）</strong></div>
+                <div>• 動線距離預估：<strong>{{ selectedRackMotion.roundTripM }}m / {{ selectedRackMotion.roundTripSec }}秒（{{ selectedRackMotion.tier }}）</strong></div>
                 <div>• 格號範圍：<strong>{{ mapEditRule.y_start }} ~ {{ mapEditRule.y_end }}</strong></div>
                 <div>• 層別範圍：<strong>{{ mapEditRule.layer_start }} ~ {{ mapEditRule.layer_end }}</strong></div>
                 <div>• 區域用途：<strong>{{ zoneRoleLabelMap[mapEditRule.zone_role] || '撿貨區' }}</strong></div>
@@ -935,7 +1098,7 @@
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
                   <div>
                     <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-                      <label class="m-lbl" style="margin: 0;">🚶 往返距離(m)：</label>
+                      <label class="m-lbl" style="margin: 0;">🚶 動線距離(m)：</label>
                       <el-checkbox v-model="mapBatchForm.applyWalkDist" size="mini">套用</el-checkbox>
                     </div>
                     <el-input-number
@@ -951,7 +1114,7 @@
                   </div>
                   <div>
                     <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
-                      <label class="m-lbl" style="margin: 0;">⏱️ 往返秒數：</label>
+                      <label class="m-lbl" style="margin: 0;">⏱️ 預估秒數：</label>
                       <el-checkbox v-model="mapBatchForm.applyRoundTripSec" size="mini">套用</el-checkbox>
                     </div>
                     <el-input-number
@@ -1309,6 +1472,17 @@ export default {
       selectedMapRacks: [],
       showInspector: true,
 
+      mapToolMode: 'SELECT',
+      newNodeDraft: {
+        type: 'START',
+        name: ''
+      },
+      drawingRouteDraft: {
+        name: '',
+        routeType: 'GENERAL',
+        points: []
+      },
+
       sandboxLevel: 'CAT',
       sandboxKeyword: '',
       sandboxActiveToken: '',
@@ -1403,7 +1577,16 @@ export default {
     }
   },
   computed: {
-    // 目前平面圖區域「每一段貨架」的嚴格加總對帳統計（完全等於畫面上每一段的加總，撿貨區與庫區嚴格分開）
+    currentZoneWaypoints() {
+      const zId = this.currentZoneObj?.id || ''
+      const baseZId = zId.replace(/-STORAGE$/, '')
+      return (this.modeSettings.waypoint_nodes || []).filter(w => w.zoneId === baseZId || w.zoneId === zId)
+    },
+    currentZoneRoutes() {
+      const zId = this.currentZoneObj?.id || ''
+      const baseZId = zId.replace(/-STORAGE$/, '')
+      return (this.modeSettings.picking_routes || []).filter(rt => rt.zoneId === baseZId || rt.zoneId === zId)
+    },
     currentZoneReconcileStats() {
       const zoneObj = this.currentZoneObj
       const role = zoneObj?.defaultRole
@@ -1415,7 +1598,6 @@ export default {
       const nodes = (this.currentFloorCanvas?.nodes || []).filter(n => n.isRack && n.xCode)
       return this.aggregateRacksReconcile(nodes, roleShort, roleHint)
     },
-    // 多段選取時的即時彙總統計（不重複品項數、總 PCS、儲位筆數、總才數）
     selectedMultiRacksSummary() {
       return this.aggregateRacksReconcile(this.selectedMapRacks, '', '')
     },
@@ -1723,7 +1905,7 @@ export default {
         const layerText = rule ? `（${rule.y_start || '001'}~${rule.y_end || '999'}座 ${rule.layer_start || 'A'}~${rule.layer_end || 'Z'}層）` : ''
         const targetText = targets.length ? `｜${draft ? '[沙盤]' : ''}限定：${targets.map(this.formatTargetToken).join('、')}` : ''
         const volText = vols.length ? `｜材積：${vols.join('/')}` : ''
-        const motionText = `\n🚶 往返動線：${motion.roundTripM}m / ${motion.roundTripSec}秒（${motion.tier}）`
+        const motionText = `\n🚶 動線預估：${motion.roundTripM}m / ${motion.roundTripSec}秒（${motion.tier}）`
         const cfText = `\n存放才數：${usedCf} / ${maxCf > 0 ? maxCf + ' 才' : '未設定'}（${health.label}）`
         const ruleText = rule
           ? `用途：【${roleLabel}】${layerText}${stTypeText}｜借採：${rule.allowed_trade === 'ALL' ? '皆可' : '僅限' + rule.allowed_trade}${targetText}${volText}${rule.allowed_sales_tiers?.length ? '｜月銷：' + rule.allowed_sales_tiers.join('/') + '級' : ''}`
@@ -1928,7 +2110,8 @@ export default {
       const rk = this.selectedMapRacks[0]
       const draftRule = {
         walk_distance_m: Number(this.mapEditRule.walk_distance_m || 0),
-        round_trip_sec: Math.round(Number(this.mapEditRule.round_trip_sec || 0))
+        round_trip_sec: Math.round(Number(this.mapEditRule.round_trip_sec || 0)),
+        allowed_volumes: this.mapEditRule.allowed_volumes || []
       }
       return this.calcNodeMotionMetrics(rk.rawGeom, draftRule)
     },
@@ -1972,10 +2155,96 @@ export default {
     window.removeEventListener('mouseup', this.onCanvasMouseUp)
   },
   methods: {
-    // 計算單段儲位的往返行走距離(m)與往返秒數（若有手動設定則優先採用，否則依平面圖座標＋系統自由參數自動精算）
+    onMapToolModeChange(val) {
+      if (val === 'DRAW_ROUTE') {
+        this.drawingRouteDraft = {
+          name: `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'A'} 撿貨路線`,
+          routeType: this.currentZoneAreaCode === 'A' ? 'SMALL' : 'LARGE',
+          points: []
+        }
+      } else if (val === 'PLACE_NODE') {
+        const defaultNames = {
+          START: `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'B'} 撿貨出發地`,
+          PACK_SMALL: `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'A'} 小線出貨區`,
+          PACK_LARGE: `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'B'} 大線出貨區`,
+          STAGING: `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'B'} 集貨場地`,
+          ELEVATOR: `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'B'} 電梯接駁點`
+        }
+        this.newNodeDraft.name = defaultNames[this.newNodeDraft.type] || '新動線點位'
+      }
+    },
+    getWaypointIcon(type) {
+      const map = { START: '🚩', PACK_SMALL: '🏁', PACK_LARGE: '📦', STAGING: '📥', ELEVATOR: '🛗' }
+      return map[type] || '📍'
+    },
+    getRouteStrokeColor(routeType) {
+      if (routeType === 'SMALL') return '#facc15'
+      if (routeType === 'LARGE') return '#fb923c'
+      if (routeType === 'REPLENISH') return '#c084fc'
+      return '#38bdf8'
+    },
+    formatRouteSvgPoints(points) {
+      const px = this.currentZoneObj?.pxPerM || 20
+      return (points || []).map(p => `${36 + p.x * px},${36 + p.y * px}`).join(' ')
+    },
+    async persistMotionSettings(successMsg) {
+      try {
+        await axios.post('/api/storage-accuracy/mode-settings/save', { settings: this.modeSettings }, this.adminHeaders)
+        if (successMsg) ElMessage.success(successMsg)
+      } catch (e) {
+        ElMessage.error('儲存動線設定失敗：' + (e.response?.data?.message || e.message))
+      }
+    },
+    async onClickWaypointPin(wp) {
+      if (!this.isSysAdmin) return
+      ElMessageBox.confirm(`要移除動線點位「${wp.name}」嗎？`, '動線點位管理', {
+        confirmButtonText: '移除此點位',
+        cancelButtonText: '保留',
+        type: 'warning'
+      }).then(async () => {
+        this.modeSettings.waypoint_nodes = (this.modeSettings.waypoint_nodes || []).filter(item => item.id !== wp.id)
+        await this.persistMotionSettings(`🗑️ 已移除點位【${wp.name}】`)
+      }).catch(() => {})
+    },
+    async finishDrawingRoute() {
+      if (this.drawingRouteDraft.points.length < 2) return
+      const zId = (this.currentZoneObj?.id || '7F-A').replace(/-STORAGE$/, '')
+      if (!Array.isArray(this.modeSettings.picking_routes)) this.modeSettings.picking_routes = []
+      const routeName = String(this.drawingRouteDraft.name || `${zId} 撿貨路線`).trim()
+      this.modeSettings.picking_routes.push({
+        id: `rt_${Date.now()}`,
+        name: routeName,
+        floor: this.currentRuleFloorKey,
+        zoneId: zId,
+        routeType: this.drawingRouteDraft.routeType,
+        color: this.getRouteStrokeColor(this.drawingRouteDraft.routeType),
+        oneWay: true,
+        points: [...this.drawingRouteDraft.points]
+      })
+      this.drawingRouteDraft.points = []
+      this.mapToolMode = 'SELECT'
+      await this.persistMotionSettings(`🎉 已儲存撿貨路線【${routeName}】並自動重算距離！`)
+    },
+    cancelDrawingRoute() {
+      this.drawingRouteDraft.points = []
+      this.mapToolMode = 'SELECT'
+    },
+    async clearCurrentZoneRoutes() {
+      const zId = (this.currentZoneObj?.id || '').replace(/-STORAGE$/, '')
+      ElMessageBox.confirm('確定要清除本區所有手繪撿貨路線嗎？', '清除路線確認', {
+        confirmButtonText: '確定清除',
+        cancelButtonText: '取消',
+        type: 'warning'
+      }).then(async () => {
+        this.modeSettings.picking_routes = (this.modeSettings.picking_routes || []).filter(rt => rt.zoneId !== zId && rt.zoneId !== this.currentZoneObj?.id)
+        await this.persistMotionSettings('🧹 已清除本區手繪路線')
+      }).catch(() => {})
+    },
+    // 計算單段儲位的動線行走距離(m)與預估秒數（優先採用手動微調值，其次吸附手繪撿貨路線，否則計算 出發地➔儲位➔對應出貨區）
     calcNodeMotionMetrics(rawGeom, rule) {
       const fl = String(this.currentRuleFloorKey || this.selectedMapFloor || '7F').trim()
       const speed = Math.max(0.2, Number(this.modeSettings.walk_speed_mps ?? 1.1))
+      const isLoopMode = this.modeSettings.route_calc_mode === 'LOOP'
       const getElev = (f) => {
         if (f.startsWith('7F')) return Number(this.modeSettings.elev_sec_7F ?? 0)
         if (f.startsWith('6F')) return Number(this.modeSettings.elev_sec_6F ?? 45)
@@ -1995,25 +2264,77 @@ export default {
         roundTripM = customDist > 0 ? Number(customDist.toFixed(1)) : Number((Math.max(0, customSec - elevSec) * speed).toFixed(1))
         roundTripSec = customSec > 0 ? customSec : Math.round(roundTripM / speed + elevSec)
       } else {
-        const zId = String(this.currentZoneObj?.id || '')
-        const zoneOffset = zId.includes('-B') ? 35 : (zId.includes('-C') ? 70 : (zId.includes('-D') ? 105 : 0))
+        const zId = String(this.currentZoneObj?.id || '').replace(/-STORAGE$/, '')
         const rx = Number(rawGeom?.x ?? 15)
         const ry = Number(rawGeom?.y ?? 15)
         const rw = Number(rawGeom?.w ?? 1)
         const rh = Number(rawGeom?.h ?? 1)
-        const lenM = Math.max(rw, rh)
-        const oneWayM = fl.startsWith('7F')
-          ? (Math.abs(86 - (rx + rw)) + Math.abs(30 - (zoneOffset + ry)) + lenM * 0.4)
-          : (38 + zoneOffset * 0.35 + Math.abs(rx - 8) + Math.abs(ry - 12) + lenM * 0.4)
-        roundTripM = Number((oneWayM * 2).toFixed(1))
-        roundTripSec = Math.round(roundTripM / speed + elevSec)
+        const targetX = rx + rw / 2
+        const targetY = ry + rh / 2
+
+        const allWps = this.modeSettings.waypoint_nodes || []
+        const startWp = allWps.find(w => w.type === 'START' && w.zoneId === zId) ||
+                        allWps.find(w => w.type === 'START' && w.floor === fl) ||
+                        allWps.find(w => w.type === 'START') ||
+                        { zoneId: '7F-B', x: 52, y: 30 }
+
+        const vols = rule?.allowed_volumes || []
+        const preferSmall = vols.includes('小材積') && !vols.includes('大材積') && !vols.includes('超大材')
+        const packType = preferSmall ? 'PACK_SMALL' : 'PACK_LARGE'
+        const packWp = allWps.find(w => w.type === packType && w.zoneId === zId) ||
+                       allWps.find(w => w.type === 'STAGING' && w.zoneId === zId) ||
+                       allWps.find(w => w.type === packType && w.floor === fl) ||
+                       allWps.find(w => w.type === packType) ||
+                       { zoneId: '7F-A', x: 24, y: 12, dwellSec: 10 }
+
+        const zoneRoutes = this.currentZoneRoutes
+        let totalWalkM = 0
+        if (zoneRoutes.length > 0) {
+          const rt = zoneRoutes[0]
+          let bestIdx = 0
+          let minSnapDist = Infinity
+          rt.points.forEach((p, idx) => {
+            const d = Math.abs(p.x - targetX) + Math.abs(p.y - targetY)
+            if (d < minSnapDist) {
+              minSnapDist = d
+              bestIdx = idx
+            }
+          })
+          let pathBefore = 0
+          for (let i = 1; i <= bestIdx; i++) {
+            pathBefore += Math.abs(rt.points[i].x - rt.points[i - 1].x) + Math.abs(rt.points[i].y - rt.points[i - 1].y)
+          }
+          let pathAfter = 0
+          for (let i = bestIdx + 1; i < rt.points.length; i++) {
+            pathAfter += Math.abs(rt.points[i].x - rt.points[i - 1].x) + Math.abs(rt.points[i].y - rt.points[i - 1].y)
+          }
+          totalWalkM = pathBefore + minSnapDist * 2 + pathAfter
+          if (isLoopMode && rt.points.length >= 2) {
+            const firstPt = rt.points[0]
+            const lastPt = rt.points[rt.points.length - 1]
+            totalWalkM += Math.abs(lastPt.x - firstPt.x) + Math.abs(lastPt.y - firstPt.y)
+          }
+        } else {
+          const zonePenalty = (z) => (z.includes('-B') ? 35 : (z.includes('-C') ? 70 : (z.includes('-D') ? 105 : 0)))
+          const curOffset = zonePenalty(zId)
+          const startOffset = zonePenalty(String(startWp.zoneId || ''))
+          const packOffset = zonePenalty(String(packWp.zoneId || ''))
+
+          const leg1 = Math.abs(curOffset - startOffset) + Math.abs(targetX - startWp.x) + Math.abs(targetY - startWp.y)
+          const leg2 = Math.abs(packOffset - curOffset) + Math.abs(packWp.x - targetX) + Math.abs(packWp.y - targetY)
+          const leg3 = isLoopMode ? (Math.abs(startOffset - packOffset) + Math.abs(startWp.x - packWp.x) + Math.abs(startWp.y - packWp.y)) : 0
+          totalWalkM = leg1 + leg2 + leg3
+        }
+
+        roundTripM = Number(totalWalkM.toFixed(1))
+        roundTripSec = Math.round(roundTripM / speed + elevSec * (fl.startsWith('7F') ? 0 : 2) + Number(packWp.dwellSec || 0))
       }
+
       const tier = roundTripSec < 60
         ? '🥇 T1頂級黃金'
         : (roundTripSec < 120 ? '🥈 T2次級黃金' : (roundTripSec < 180 ? '🥉 T3一般區' : '📦 T4遠端區'))
       return { roundTripM, roundTripSec, tier }
     },
-    // 計算指定一組貨架節點的嚴格加總統計（以「排號|Y座|層別」為最小粒度去重，確保全圈選與逐條點選加總 100% 一致）
     aggregateRacksReconcile(rackNodes, roleShort = '', roleHint = '') {
       const nodes = (rackNodes || []).filter(n => n && n.isRack && n.xCode)
       if (nodes.length === 0) {
@@ -2432,9 +2753,40 @@ export default {
       const zoom = this.mapZoom || 1
       return { x: (event.clientX - rect.left) / zoom, y: (event.clientY - rect.top) / zoom }
     },
-    onCanvasMouseDown(event) {
+    async onCanvasMouseDown(event) {
       if (!this.isSysAdmin || event.button !== 0) return
       const pt = this.getCanvasUnscaledPoint(event)
+      const px = this.currentZoneObj?.pxPerM || 20
+      const meterX = Number(Math.max(0, (pt.x - 36) / px).toFixed(2))
+      const meterY = Number(Math.max(0, (pt.y - 36) / px).toFixed(2))
+
+      // 1. 放置動線節點（出發地 / 小線出貨區 / 大線出貨區 / 集貨場地 / 電梯口）
+      if (this.mapToolMode === 'PLACE_NODE') {
+        const zId = (this.currentZoneObj?.id || '7F-B').replace(/-STORAGE$/, '')
+        if (!Array.isArray(this.modeSettings.waypoint_nodes)) this.modeSettings.waypoint_nodes = []
+        const nodeName = String(this.newNodeDraft.name || '').trim() || `${zId} 新點位`
+        this.modeSettings.waypoint_nodes.push({
+          id: `wp_${Date.now()}`,
+          type: this.newNodeDraft.type,
+          name: nodeName,
+          floor: this.currentRuleFloorKey,
+          zoneId: zId,
+          x: meterX,
+          y: meterY,
+          dwellSec: this.newNodeDraft.type === 'START' ? 0 : 10
+        })
+        this.mapToolMode = 'SELECT'
+        await this.persistMotionSettings(`📍 已於 (${meterX}m, ${meterY}m) 設定【${nodeName}】！`)
+        return
+      }
+
+      // 2. 繪製撿貨路線轉角點擊
+      if (this.mapToolMode === 'DRAW_ROUTE') {
+        this.drawingRouteDraft.points.push({ x: meterX, y: meterY })
+        return
+      }
+
+      // 3. 預設：框選貨架
       this.dragSelect.active = true
       this.dragSelect.isDraggingBox = false
       this.dragSelect.startX = pt.x
@@ -2828,10 +3180,12 @@ export default {
       const zones = FLOOR_MODULES[fl]?.zones || []
       this.selectedZoneId = zones[0]?.id || ''
       this.mapZoom = 1.15
+      this.mapToolMode = 'SELECT'
     },
     selectMapZone(zoneId) {
       this.selectedZoneId = zoneId
       this.selectedMapRacks = []
+      this.mapToolMode = 'SELECT'
     },
     clearMapSelection() {
       this.selectedMapRacks = []
@@ -3134,6 +3488,47 @@ export default {
 .panel-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
 .panel-head { background: #0f172a; padding: 7px 12px; font-size: 13px; font-weight: bold; border-bottom: 1px solid #334155; flex-shrink: 0; }
 .row-between { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+
+.fp-route-tool-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: rgba(15, 23, 42, 0.92);
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px dashed #38bdf8;
+}
+.fp-route-svg-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  z-index: 15;
+}
+.fp-waypoint-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  z-index: 30;
+  padding: 3px 8px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: bold;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
+  transition: transform 0.12s ease;
+}
+.fp-waypoint-pin:hover {
+  transform: translate(-50%, -50%) scale(1.1);
+  z-index: 35;
+}
+.wp-type-START { background: #15803d; border: 1.5px solid #4ade80; color: #ffffff; }
+.wp-type-PACK_SMALL { background: #b45309; border: 1.5px solid #facc15; color: #ffffff; }
+.wp-type-PACK_LARGE { background: #c2410c; border: 1.5px solid #fb923c; color: #ffffff; }
+.wp-type-STAGING { background: #0369a1; border: 1.5px solid #38bdf8; color: #ffffff; }
+.wp-type-ELEVATOR { background: #6d28d9; border: 1.5px solid #c084fc; color: #ffffff; }
 
 .zone-reconcile-pill {
   display: inline-flex;

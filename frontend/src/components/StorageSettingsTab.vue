@@ -10,13 +10,64 @@
     />
 
     <div class="settings-split-grid">
-      <!-- 左側：動線電梯參數 ＋ 儲位格數規則 ＋ 月銷與健康度門檻 -->
+      <!-- 左側：動線電梯參數 ＋ 出發/出貨/集貨節點 ＋ 儲位格數規則 ＋ 月銷與健康度門檻 -->
       <div class="panel-card" style="overflow-y: auto;">
         <div class="panel-head row-between">
           <span>⚙️ 稽核、動線時間與儲位格數參數</span>
           <el-button size="mini" type="success" @click="$emit('save')">💾 儲存所有參數並重算</el-button>
         </div>
         <div style="padding: 12px; display: flex; flex-direction: column; gap: 11px;">
+          <!-- 🚩 出發地、大線/小線出貨區、集貨場地管理 -->
+          <div class="section-box" style="border-color: #4ade80;">
+            <div class="row-between" style="margin-bottom: 8px;">
+              <span class="text-green font-bold" style="font-size: 13px;">
+                🚩 撿貨出發地 ＆ 🏁 出貨區／集貨場地 ({{ (modeSettings.waypoint_nodes || []).length }})
+              </span>
+              <el-button size="mini" type="primary" plain icon="el-icon-plus" @click="addWaypointNode">
+                新增點位
+              </el-button>
+            </div>
+
+            <div style="margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px;">
+              <span>動線計算口徑：</span>
+              <el-radio-group v-model="modeSettings.route_calc_mode" size="mini">
+                <el-radio-button label="TRIP">出發➔儲位➔出貨</el-radio-button>
+                <el-radio-button label="LOOP">含返回出發地一圈</el-radio-button>
+              </el-radio-group>
+            </div>
+
+            <div class="wp-list-scroll">
+              <div
+                v-for="(wp, wIdx) in (modeSettings.waypoint_nodes || [])"
+                :key="wp.id || wIdx"
+                class="wp-item-card"
+              >
+                <div class="row-between" style="margin-bottom: 5px; gap: 4px;">
+                  <el-select v-model="wp.type" size="mini" style="width: 128px;">
+                    <el-option label="🚩 撿貨出發地" value="START" />
+                    <el-option label="🏁 小線出貨區" value="PACK_SMALL" />
+                    <el-option label="📦 大線出貨區" value="PACK_LARGE" />
+                    <el-option label="📥 集貨場地" value="STAGING" />
+                    <el-option label="🛗 電梯接駁點" value="ELEVATOR" />
+                  </el-select>
+                  <el-input v-model="wp.name" size="mini" placeholder="點位名稱" style="flex: 1;" />
+                  <button type="button" class="del-rule-btn" @click="removeWaypointNode(wIdx)">刪除</button>
+                </div>
+                <div style="display: grid; grid-template-columns: 1.2fr 0.9fr 0.9fr 0.9fr; gap: 5px; align-items: center; font-size: 11px;">
+                  <el-select v-model="wp.zoneId" size="mini" placeholder="分區" @change="onWaypointZoneChange(wp)">
+                    <el-option v-for="z in allZoneOptions" :key="z.zoneId" :label="z.label" :value="z.zoneId" />
+                  </el-select>
+                  <el-input-number v-model="wp.x" :min="0" :max="250" :step="1" :precision="1" size="mini" controls-position="right" title="X座標(m)" />
+                  <el-input-number v-model="wp.y" :min="0" :max="250" :step="1" :precision="1" size="mini" controls-position="right" title="Y座標(m)" />
+                  <el-input-number v-model="wp.dwellSec" :min="0" :max="600" :step="5" size="mini" controls-position="right" title="停留作業秒數" />
+                </div>
+              </div>
+            </div>
+            <div class="text-dim" style="font-size: 11px; margin-top: 6px; line-height: 1.45;">
+              💡 亦可直接前往「🗺️ 樓層儲位平面配置圖」工具列，用滑鼠在平面圖上直接點擊放置出發地、出貨區與繪製撿貨路線！
+            </div>
+          </div>
+
           <!-- 🚶 步行速度與各樓層電梯時間自由參數設定 -->
           <div class="section-box" style="border-color: #38bdf8;">
             <div class="row-between" style="margin-bottom: 8px;">
@@ -63,9 +114,6 @@
                 <span class="mf-lbl">1F 單趟電梯 (秒)：</span>
                 <el-input-number v-model="modeSettings.elev_sec_1F" :min="0" :max="300" :step="5" size="mini" style="width: 105px;" />
               </div>
-            </div>
-            <div class="text-dim" style="font-size: 11px; margin-top: 6px; line-height: 1.45;">
-              ※ 此參數會同步套用至「平面圖行走距離／往返時間熱區」、「三模式步行時間」與「動態路線模擬」。
             </div>
           </div>
 
@@ -296,6 +344,7 @@
 <script>
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
+import { FLOOR_MODULES } from '../utils/floorLayoutData.js'
 
 export default {
   name: 'StorageSettingsTab',
@@ -318,6 +367,17 @@ export default {
     }
   },
   computed: {
+    allZoneOptions() {
+      const list = []
+      Object.entries(FLOOR_MODULES).forEach(([fl, mod]) => {
+        ;(mod.zones || []).forEach(z => {
+          if (!z.id.endsWith('-STORAGE')) {
+            list.push({ zoneId: z.id, floor: z.ruleFloor || fl, label: `${fl} ${z.label.replace(/\s*\(.*?\)/, '')}` })
+          }
+        })
+      })
+      return list
+    },
     currentSkuGroup() {
       const list = this.modeSettings.sku_groups || []
       return list[this.activeSkuGroupIdx] || list[0] || null
@@ -341,6 +401,26 @@ export default {
     }
   },
   methods: {
+    addWaypointNode() {
+      if (!Array.isArray(this.modeSettings.waypoint_nodes)) this.modeSettings.waypoint_nodes = []
+      this.modeSettings.waypoint_nodes.push({
+        id: `wp_${Date.now()}`,
+        type: 'STAGING',
+        name: `集貨場地 #${this.modeSettings.waypoint_nodes.length + 1}`,
+        floor: '7F',
+        zoneId: '7F-B',
+        x: 30.0,
+        y: 30.0,
+        dwellSec: 10
+      })
+    },
+    removeWaypointNode(idx) {
+      this.modeSettings.waypoint_nodes.splice(idx, 1)
+    },
+    onWaypointZoneChange(wp) {
+      const found = this.allZoneOptions.find(z => z.zoneId === wp.zoneId)
+      if (found) wp.floor = found.floor
+    },
     resetMotionDefaults() {
       this.modeSettings.walk_speed_mps = 1.1
       this.modeSettings.pick_sec_per_item = 12
@@ -496,7 +576,7 @@ export default {
 
 <style scoped>
 .tab-content { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
-.settings-split-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 455px 1fr; gap: 10px; }
+.settings-split-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 475px 1fr; gap: 10px; }
 
 .panel-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
 .panel-head { background: #0f172a; padding: 7px 12px; font-size: 13px; font-weight: bold; border-bottom: 1px solid #334155; flex-shrink: 0; }
@@ -507,6 +587,20 @@ export default {
   border: 1px solid #334155;
   border-radius: 6px;
   padding: 10px 12px;
+}
+
+.wp-list-scroll {
+  max-height: 195px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wp-item-card {
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 5px;
+  padding: 6px 8px;
 }
 
 .motion-grid-2 {
@@ -594,6 +688,7 @@ export default {
 .tier-D { background: rgba(148, 163, 184, 0.2); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.4); }
 
 .text-blue { color: #38bdf8; }
+.text-green { color: #4ade80; }
 .text-red { color: #f87171; }
 .text-dim { color: #94a3b8; }
 .font-bold { font-weight: bold; }

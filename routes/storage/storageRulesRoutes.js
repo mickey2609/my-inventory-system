@@ -20,6 +20,40 @@ module.exports = function mountRulesRoutes(router, db, h) {
           }))
       : h.DEFAULT_SKU_GROUPS;
 
+    const validWpTypes = ['START', 'PACK_SMALL', 'PACK_LARGE', 'STAGING', 'ELEVATOR'];
+    const cleanWaypoints = Array.isArray(incoming.waypoint_nodes)
+      ? incoming.waypoint_nodes
+          .filter(w => w && String(w.name || '').trim())
+          .map((w, idx) => ({
+            id: String(w.id || `wp_${Date.now()}_${idx}`),
+            type: validWpTypes.includes(w.type) ? w.type : 'STAGING',
+            name: String(w.name).trim(),
+            floor: String(w.floor || '7F').trim(),
+            zoneId: String(w.zoneId || '7F-B').trim(),
+            x: Number(Number(w.x || 0).toFixed(2)),
+            y: Number(Number(w.y || 0).toFixed(2)),
+            dwellSec: Math.max(0, Math.round(Number(w.dwellSec || 0)))
+          }))
+      : [];
+
+    const cleanRoutes = Array.isArray(incoming.picking_routes)
+      ? incoming.picking_routes
+          .filter(rt => rt && Array.isArray(rt.points) && rt.points.length >= 2)
+          .map((rt, idx) => ({
+            id: String(rt.id || `rt_${Date.now()}_${idx}`),
+            name: String(rt.name || `撿貨路線 #${idx + 1}`).trim(),
+            floor: String(rt.floor || '7F').trim(),
+            zoneId: String(rt.zoneId || '7F-A').trim(),
+            routeType: ['SMALL', 'LARGE', 'REPLENISH', 'GENERAL'].includes(rt.routeType) ? rt.routeType : 'GENERAL',
+            color: String(rt.color || '#38bdf8'),
+            oneWay: rt.oneWay !== false,
+            points: rt.points.map(p => ({
+              x: Number(Number(p.x || 0).toFixed(2)),
+              y: Number(Number(p.y || 0).toFixed(2))
+            }))
+          }))
+      : [];
+
     const lowMax = Math.max(1, Math.min(99, Number(incoming.health_low_max ?? 40)));
     const tightMin = Math.max(lowMax + 1, Math.min(100, Number(incoming.health_tight_min ?? 85)));
     const overloadMin = Math.max(tightMin, Number(incoming.health_overload_min ?? 100));
@@ -41,6 +75,9 @@ module.exports = function mountRulesRoutes(router, db, h) {
       elev_sec_3F: Math.max(0, Number(incoming.elev_sec_3F ?? 90)),
       elev_sec_2F: Math.max(0, Number(incoming.elev_sec_2F ?? 110)),
       elev_sec_1F: Math.max(0, Number(incoming.elev_sec_1F ?? 130)),
+      route_calc_mode: incoming.route_calc_mode === 'LOOP' ? 'LOOP' : 'TRIP',
+      waypoint_nodes: cleanWaypoints,
+      picking_routes: cleanRoutes,
       agv_single_sku_per_slot: incoming.agv_single_sku_per_slot !== false,
       agv_slot_cf: Math.max(0.5, Number(incoming.agv_slot_cf ?? 7.1)),
       drawer_slot_cf: Math.max(0.2, Number(incoming.drawer_slot_cf ?? 1.8)),
@@ -55,7 +92,7 @@ module.exports = function mountRulesRoutes(router, db, h) {
       (err) => {
         if (err) return res.status(500).json({ success: false, message: err.message });
         h.invalidateCache('REPORT');
-        res.json({ success: true, settings: clean, message: '🎉 參數設定（月銷門檻、動線電梯時間、儲位格數規則與專區）已儲存！' });
+        res.json({ success: true, settings: clean, message: '🎉 參數設定（動線點位/路線、電梯時間、儲位格數規則與專區）已儲存！' });
       }
     );
   });

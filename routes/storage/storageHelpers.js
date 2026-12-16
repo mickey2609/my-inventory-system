@@ -116,6 +116,12 @@ module.exports = function createStorageHelpers(db) {
     { name: '商品ID清倉區', skus: [] }
   ];
 
+  const DEFAULT_WAYPOINT_NODES = [
+    { id: 'wp_start_7fb', type: 'START', name: '7F-B 撿貨出發地', floor: '7F', zoneId: '7F-B', x: 52.0, y: 30.0, dwellSec: 0 },
+    { id: 'wp_small_7fa', type: 'PACK_SMALL', name: '7F-A 小線出貨區', floor: '7F', zoneId: '7F-A', x: 24.0, y: 12.0, dwellSec: 10 },
+    { id: 'wp_large_7fb', type: 'PACK_LARGE', name: '7F-B 大線出貨區', floor: '7F', zoneId: '7F-B', x: 41.0, y: 30.0, dwellSec: 10 }
+  ];
+
   const DEFAULT_MODE_SETTINGS = {
     mode: 'CAT_TRADE',
     tierA_min: 50,
@@ -134,6 +140,12 @@ module.exports = function createStorageHelpers(db) {
     elev_sec_3F: 90,
     elev_sec_2F: 110,
     elev_sec_1F: 130,
+    // 動線計算口徑：'TRIP' = 出發地 ➔ 儲位 ➔ 出貨地；'LOOP' = 含返回出發地完整一圈
+    route_calc_mode: 'TRIP',
+    // 📍 動線節點（出發地 / 小線出貨區 / 大線出貨區 / 集貨場地 / 電梯接駁點）
+    waypoint_nodes: DEFAULT_WAYPOINT_NODES,
+    // ✏️ 平面圖手繪撿貨路線折線清單
+    picking_routes: [],
     // 儲位格數換算參數：僅純 AGV層架 禁前後並放（1格1品），紙抽/中型層架(格)/小藍格/重型架除外
     agv_single_sku_per_slot: true,
     agv_slot_cf: 7.1,
@@ -552,6 +564,11 @@ module.exports = function createStorageHelpers(db) {
             elev_sec_3F: Math.max(0, Number(parsed.elev_sec_3F ?? 90)),
             elev_sec_2F: Math.max(0, Number(parsed.elev_sec_2F ?? 110)),
             elev_sec_1F: Math.max(0, Number(parsed.elev_sec_1F ?? 130)),
+            route_calc_mode: parsed.route_calc_mode === 'LOOP' ? 'LOOP' : 'TRIP',
+            waypoint_nodes: Array.isArray(parsed.waypoint_nodes) && parsed.waypoint_nodes.length > 0
+              ? parsed.waypoint_nodes
+              : DEFAULT_WAYPOINT_NODES,
+            picking_routes: Array.isArray(parsed.picking_routes) ? parsed.picking_routes : [],
             agv_single_sku_per_slot: parsed.agv_single_sku_per_slot !== false,
             agv_slot_cf: Math.max(0.5, Number(parsed.agv_slot_cf ?? 7.1)),
             drawer_slot_cf: Math.max(0.2, Number(parsed.drawer_slot_cf ?? 1.8)),
@@ -563,7 +580,12 @@ module.exports = function createStorageHelpers(db) {
           });
         } catch (e) {}
       }
-      cb({ ...DEFAULT_MODE_SETTINGS, sku_groups: DEFAULT_SKU_GROUPS });
+      cb({
+        ...DEFAULT_MODE_SETTINGS,
+        waypoint_nodes: DEFAULT_WAYPOINT_NODES,
+        picking_routes: [],
+        sku_groups: DEFAULT_SKU_GROUPS
+      });
     });
   }
 
