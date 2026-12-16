@@ -294,6 +294,13 @@ const build7FDHeavy = (layerSuffix) => {
     { prefix: 'S', num: 1, y: 57.5, x: 36.0, w: 59.0, closed: true }
   ];
 
+  // N14 排左側避讓排煙管道，只到 070 座（052~070）；N01~N13 則為 052~075
+  const n14Splits = [
+    { range: '052~070', x1: 1.0, x2: 30.0 },
+    { range: '030~051', x1: 30.0, x2: 59.0 },
+    { range: '001~029', x1: 59.0, x2: 95.0 }
+  ];
+
   const nSplits = [
     { range: '052~075', x1: 1.0, x2: 30.0 },
     { range: '030~051', x1: 30.0, x2: 59.0 },
@@ -314,7 +321,9 @@ const build7FDHeavy = (layerSuffix) => {
       const layers = item.floorOnlyA ? 'A(落地)' : layerSuffix;
       const startX = item.x ?? 1.0;
       const endX = startX + (item.w ?? 94.0);
-      const splits = item.prefix === 'S' ? sSplits : nSplits;
+      const splits = item.prefix === 'S'
+        ? sSplits
+        : (item.prefix === 'N' && item.num === 14 ? n14Splits : nSplits);
 
       splitRowSegments(startX, endX, splits).forEach((seg) => {
         result.push({
