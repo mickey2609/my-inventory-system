@@ -41,11 +41,13 @@ if (-not $url) {
     exit
 }
 
-# 2. 先推送 routes 資料夾下所有檔案
+# 2. 推送 routes 資料夾下所有檔案（包含 routes/storage 等子資料夾）
 if (Test-Path "routes") {
-    $routeFiles = Get-ChildItem -Path "routes" -Filter "*.js"
+    $routesRoot = (Resolve-Path "routes").Path
+    $routeFiles = Get-ChildItem -Path $routesRoot -Filter "*.js" -Recurse
     foreach ($file in $routeFiles) {
-        $relPath = "routes/$($file.Name)"
+        $subPath = $file.FullName.Substring($routesRoot.Length + 1).Replace("\", "/")
+        $relPath = "routes/$subPath"
         $routeCode = [System.IO.File]::ReadAllText($file.FullName, [System.Text.Encoding]::UTF8)
         $routePayload = @{ filename = $relPath; code = $routeCode } | ConvertTo-Json -Compress
         
