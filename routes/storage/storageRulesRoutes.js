@@ -36,6 +36,7 @@ module.exports = function mountRulesRoutes(router, db, h) {
           }))
       : [];
 
+    const validRouteTypes = ['SMALL', 'LARGE', 'SHORTCUT', 'REPLENISH', 'GENERAL'];
     const cleanRoutes = Array.isArray(incoming.picking_routes)
       ? incoming.picking_routes
           .filter(rt => rt && Array.isArray(rt.points) && rt.points.length >= 2)
@@ -44,9 +45,9 @@ module.exports = function mountRulesRoutes(router, db, h) {
             name: String(rt.name || `撿貨路線 #${idx + 1}`).trim(),
             floor: String(rt.floor || '7F').trim(),
             zoneId: String(rt.zoneId || '7F-A').trim(),
-            routeType: ['SMALL', 'LARGE', 'REPLENISH', 'GENERAL'].includes(rt.routeType) ? rt.routeType : 'GENERAL',
+            routeType: validRouteTypes.includes(rt.routeType) ? rt.routeType : 'GENERAL',
             color: String(rt.color || '#38bdf8'),
-            oneWay: rt.oneWay !== false,
+            oneWay: rt.routeType === 'SHORTCUT' ? false : rt.oneWay !== false,
             points: rt.points.map(p => ({
               x: Number(Number(p.x || 0).toFixed(2)),
               y: Number(Number(p.y || 0).toFixed(2))

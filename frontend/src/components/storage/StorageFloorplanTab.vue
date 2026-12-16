@@ -110,20 +110,24 @@
 
         <template v-else-if="mapToolMode === 'DRAW_ROUTE'">
           <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-            <el-select v-model="drawingRouteDraft.routeType" size="mini" style="width: 122px;">
-              <el-option label="小線撿貨路線" value="SMALL" />
-              <el-option label="大線撿貨路線" value="LARGE" />
+            <el-select v-model="drawingRouteDraft.routeType" size="mini" style="width: 138px;" @change="onDrawingRouteTypeChange">
+              <el-option label="小線撿貨主路線" value="SMALL" />
+              <el-option label="大線撿貨主路線" value="LARGE" />
+              <el-option label="✂️ 橫向穿越通道" value="SHORTCUT" />
               <el-option label="補貨上架路線" value="REPLENISH" />
-              <el-option label="通用動線" value="GENERAL" />
+              <el-option label="通用主路線" value="GENERAL" />
             </el-select>
-            <el-input v-model="drawingRouteDraft.name" size="mini" placeholder="路線名稱..." style="width: 175px;" />
+            <el-input v-model="drawingRouteDraft.name" size="mini" placeholder="路線或通道名稱..." style="width: 155px;" />
+            <el-checkbox v-model="orthoSnapEnabled" size="mini" border title="開啟後自動對齊水平與垂直，畫出90度筆直線段（按住Shift可畫斜線）">
+              📐 正交拉直
+            </el-checkbox>
             <span class="text-yellow" style="font-size: 11.5px; font-weight: bold;">
-              👆 點擊走道轉角（已點 {{ drawingRouteDraft.points.length }} 點）
+              👆 點擊轉角（已點 {{ drawingRouteDraft.points.length }} 點）
             </span>
             <el-button size="mini" type="success" :disabled="drawingRouteDraft.points.length < 2" @click="finishDrawingRoute">
               ✔ 完成路線
             </el-button>
-            <el-button v-if="drawingRouteDraft.points.length > 0" size="mini" plain @click="drawingRouteDraft.points.pop()">
+            <el-button v-if="drawingRouteDraft.points.length > 0" size="mini" plain @click="undoLastRoutePoint">
               ↩ 退回一點
             </el-button>
             <el-button size="mini" type="danger" plain @click="cancelDrawingRoute">取消</el-button>
@@ -292,7 +296,7 @@
                 </div>
               </div>
 
-              <!-- ✏️ 本區手繪撿貨路線折線層（帶方向箭頭） -->
+              <!-- ✏️ 本區手繪撿貨路線折線層（含方向箭頭與橫向穿越通道） -->
               <svg
                 v-if="currentZoneRoutes.length > 0 || drawingRouteDraft.points.length > 0"
                 class="fp-route-svg-layer"
@@ -311,16 +315,17 @@
                   </marker>
                 </defs>
 
-                <!-- 已儲存的撿貨路線 -->
+                <!-- 已儲存的撿貨路線與橫向穿越通道 -->
                 <g v-for="rt in currentZoneRoutes" :key="rt.id">
                   <polyline
                     :points="formatRouteSvgPoints(rt.points)"
                     fill="none"
                     :stroke="getRouteStrokeColor(rt.routeType)"
-                    stroke-width="3.2"
+                    :stroke-width="rt.routeType === 'SHORTCUT' ? 3.5 : 3.2"
+                    :stroke-dasharray="rt.routeType === 'SHORTCUT' ? '5,4' : undefined"
                     stroke-linecap="round"
                     stroke-linejoin="round"
-                    :marker-end="rt.routeType === 'SMALL' ? 'url(#fpRouteArrowSmall)' : (rt.routeType === 'LARGE' ? 'url(#fpRouteArrowLarge)' : 'url(#fpRouteArrow)')"
+                    :marker-end="rt.routeType === 'SHORTCUT' ? undefined : (rt.routeType === 'SMALL' ? 'url(#fpRouteArrowSmall)' : (rt.routeType === 'LARGE' ? 'url(#fpRouteArrowLarge)' : 'url(#fpRouteArrow)'))"
                   />
                   <circle
                     v-for="(pt, pIdx) in rt.points"
@@ -345,15 +350,15 @@
                   </text>
                 </g>
 
-                <!-- 正在繪製中的路線預覽 -->
+                <!-- 正在繪製中的路線預覽（含即時正交拉直預覽線與公尺數） -->
                 <g v-if="drawingRouteDraft.points.length > 0">
                   <polyline
-                    :points="formatRouteSvgPoints(drawingRouteDraft.points)"
+                    :points="formatRouteSvgPoints(drawingPreviewPoints)"
                     fill="none"
-                    stroke="#4ade80"
+                    :stroke="drawingRouteDraft.routeType === 'SHORTCUT' ? '#e879f9' : '#4ade80'"
                     stroke-width="3"
                     stroke-dasharray="6,4"
-                    marker-end="url(#fpRouteArrow)"
+                    :marker-end="drawingRouteDraft.routeType === 'SHORTCUT' ? undefined : 'url(#fpRouteArrow)'"
                   />
                   <circle
                     v-for="(pt, pIdx) in drawingRouteDraft.points"
@@ -361,10 +366,20 @@
                     :cx="36 + pt.x * (currentZoneObj?.pxPerM || 20)"
                     :cy="36 + pt.y * (currentZoneObj?.pxPerM || 20)"
                     r="4.5"
-                    fill="#4ade80"
+                    :fill="drawingRouteDraft.routeType === 'SHORTCUT' ? '#e879f9' : '#4ade80'"
                     stroke="#0f172a"
                     stroke-width="1.5"
                   />
+                  <text
+                    v-if="drawingHoverSegmentLabel && drawingHoverPoint"
+                    :x="36 + drawingHoverPoint.x * (currentZoneObj?.pxPerM || 20) + 10"
+                    :y="36 + drawingHoverPoint.y * (currentZoneObj?.pxPerM || 20) - 8"
+                    fill="#fde047"
+                    font-size="11"
+                    font-weight="bold"
+                  >
+                    {{ drawingHoverSegmentLabel }}
+                  </text>
                 </g>
               </svg>
 
@@ -1380,6 +1395,8 @@ export default {
       showInspector: true,
 
       mapToolMode: 'SELECT',
+      orthoSnapEnabled: true,
+      drawingHoverPoint: null,
       newNodeDraft: {
         type: 'START',
         name: ''
@@ -1484,6 +1501,19 @@ export default {
     }
   },
   computed: {
+    drawingPreviewPoints() {
+      const pts = this.drawingRouteDraft.points || []
+      if (pts.length === 0) return []
+      if (this.drawingHoverPoint) return [...pts, this.drawingHoverPoint]
+      return pts
+    },
+    drawingHoverSegmentLabel() {
+      const pts = this.drawingRouteDraft.points || []
+      if (pts.length === 0 || !this.drawingHoverPoint) return ''
+      const last = pts[pts.length - 1]
+      const dist = Math.hypot(this.drawingHoverPoint.x - last.x, this.drawingHoverPoint.y - last.y)
+      return dist > 0.1 ? `${dist.toFixed(1)} m` : ''
+    },
     currentZoneWaypoints() {
       const zId = this.currentZoneObj?.id || ''
       const baseZId = zId.replace(/-STORAGE$/, '')
@@ -2076,6 +2106,7 @@ export default {
   },
   methods: {
     onMapToolModeChange(val) {
+      this.drawingHoverPoint = null
       if (val === 'DRAW_ROUTE') {
         this.drawingRouteDraft = {
           name: `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'A'} 撿貨路線`,
@@ -2093,6 +2124,37 @@ export default {
         this.newNodeDraft.name = defaultNames[this.newNodeDraft.type] || '新動線點位'
       }
     },
+    onDrawingRouteTypeChange(val) {
+      const zPrefix = `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'A'}`
+      if (val === 'SHORTCUT') {
+        this.drawingRouteDraft.name = `${zPrefix} 橫向穿越通道`
+      } else if (val === 'SMALL') {
+        this.drawingRouteDraft.name = `${zPrefix} 小線撿貨路線`
+      } else if (val === 'LARGE') {
+        this.drawingRouteDraft.name = `${zPrefix} 大線撿貨路線`
+      } else {
+        this.drawingRouteDraft.name = `${zPrefix} 撿貨路線`
+      }
+    },
+    undoLastRoutePoint() {
+      this.drawingRouteDraft.points.pop()
+      if (this.drawingRouteDraft.points.length === 0) {
+        this.drawingHoverPoint = null
+      }
+    },
+    // 正交拉直演算法：自動對齊上一點的 X 或 Y 軸，確保線段 100% 水平或垂直（按住 Shift 可畫斜線）
+    snapOrthoPoint(rawX, rawY, prevPt, shiftPressed = false) {
+      const useOrtho = shiftPressed ? !this.orthoSnapEnabled : this.orthoSnapEnabled
+      if (!useOrtho || !prevPt) {
+        return { x: Number(rawX.toFixed(2)), y: Number(rawY.toFixed(2)) }
+      }
+      const dx = Math.abs(rawX - prevPt.x)
+      const dy = Math.abs(rawY - prevPt.y)
+      if (dx >= dy) {
+        return { x: Number(rawX.toFixed(2)), y: prevPt.y }
+      }
+      return { x: prevPt.x, y: Number(rawY.toFixed(2)) }
+    },
     getWaypointIcon(type) {
       const map = { START: '🚩', PACK_SMALL: '🏁', PACK_LARGE: '📦', STAGING: '📥', ELEVATOR: '🛗' }
       return map[type] || '📍'
@@ -2100,6 +2162,7 @@ export default {
     getRouteStrokeColor(routeType) {
       if (routeType === 'SMALL') return '#facc15'
       if (routeType === 'LARGE') return '#fb923c'
+      if (routeType === 'SHORTCUT') return '#e879f9'
       if (routeType === 'REPLENISH') return '#c084fc'
       return '#38bdf8'
     },
@@ -2131,6 +2194,7 @@ export default {
       const zId = (this.currentZoneObj?.id || '7F-A').replace(/-STORAGE$/, '')
       if (!Array.isArray(this.modeSettings.picking_routes)) this.modeSettings.picking_routes = []
       const routeName = String(this.drawingRouteDraft.name || `${zId} 撿貨路線`).trim()
+      const isShortcut = this.drawingRouteDraft.routeType === 'SHORTCUT'
       this.modeSettings.picking_routes.push({
         id: `rt_${Date.now()}`,
         name: routeName,
@@ -2138,20 +2202,22 @@ export default {
         zoneId: zId,
         routeType: this.drawingRouteDraft.routeType,
         color: this.getRouteStrokeColor(this.drawingRouteDraft.routeType),
-        oneWay: true,
+        oneWay: !isShortcut,
         points: [...this.drawingRouteDraft.points]
       })
       this.drawingRouteDraft.points = []
+      this.drawingHoverPoint = null
       this.mapToolMode = 'SELECT'
-      await this.persistMotionSettings(`🎉 已儲存撿貨路線【${routeName}】並自動重算距離！`)
+      await this.persistMotionSettings(`🎉 已儲存【${routeName}】並自動重算動線距離！`)
     },
     cancelDrawingRoute() {
       this.drawingRouteDraft.points = []
+      this.drawingHoverPoint = null
       this.mapToolMode = 'SELECT'
     },
     async clearCurrentZoneRoutes() {
       const zId = (this.currentZoneObj?.id || '').replace(/-STORAGE$/, '')
-      ElMessageBox.confirm('確定要清除本區所有手繪撿貨路線嗎？', '清除路線確認', {
+      ElMessageBox.confirm('確定要清除本區所有手繪撿貨路線與穿越通道嗎？', '清除路線確認', {
         confirmButtonText: '確定清除',
         cancelButtonText: '取消',
         type: 'warning'
@@ -2160,6 +2226,7 @@ export default {
         await this.persistMotionSettings('🧹 已清除本區手繪路線')
       }).catch(() => {})
     },
+    // 計算單段儲位的動線行走距離(m)與預估秒數（支援主路線＋橫向穿越捷徑通道自動縮短距離）
     calcNodeMotionMetrics(rawGeom, rule) {
       const fl = String(this.currentRuleFloorKey || this.selectedMapFloor || '7F').trim()
       const speed = Math.max(0.2, Number(this.modeSettings.walk_speed_mps ?? 1.1))
@@ -2206,10 +2273,13 @@ export default {
                        allWps.find(w => w.type === packType) ||
                        { zoneId: '7F-A', x: 24, y: 12, dwellSec: 10 }
 
-        const zoneRoutes = this.currentZoneRoutes
+        const mainRoutes = this.currentZoneRoutes.filter(r => r.routeType !== 'SHORTCUT')
+        const shortcutRoutes = this.currentZoneRoutes.filter(r => r.routeType === 'SHORTCUT')
         let totalWalkM = 0
-        if (zoneRoutes.length > 0) {
-          const rt = zoneRoutes[0]
+
+        if (mainRoutes.length > 0) {
+          const rt = mainRoutes[0]
+          // 計算沿主路線走以及透過橫向穿越捷徑通道的最短路徑
           let bestIdx = 0
           let minSnapDist = Infinity
           rt.points.forEach((p, idx) => {
@@ -2228,6 +2298,21 @@ export default {
             pathAfter += Math.abs(rt.points[i].x - rt.points[i - 1].x) + Math.abs(rt.points[i].y - rt.points[i - 1].y)
           }
           totalWalkM = pathBefore + minSnapDist * 2 + pathAfter
+
+          // 若有設定橫向穿越通道，評估從起點經捷徑切入儲位再切出至終點的距離，取較短者
+          shortcutRoutes.forEach(sc => {
+            if (sc.points.length >= 2) {
+              const sA = sc.points[0]
+              const sB = sc.points[sc.points.length - 1]
+              const scLen = Math.abs(sB.x - sA.x) + Math.abs(sB.y - sA.y)
+              const startPt = rt.points[0]
+              const endPt = rt.points[rt.points.length - 1]
+              const viaAtoB = Math.abs(startPt.x - sA.x) + Math.abs(startPt.y - sA.y) + scLen + Math.abs(sB.x - targetX) + Math.abs(sB.y - targetY) + Math.abs(endPt.x - targetX) + Math.abs(endPt.y - targetY)
+              const viaBtoA = Math.abs(startPt.x - sB.x) + Math.abs(startPt.y - sB.y) + scLen + Math.abs(sA.x - targetX) + Math.abs(sA.y - targetY) + Math.abs(endPt.x - targetX) + Math.abs(endPt.y - targetY)
+              totalWalkM = Math.min(totalWalkM, viaAtoB, viaBtoA)
+            }
+          })
+
           if (isLoopMode && rt.points.length >= 2) {
             const firstPt = rt.points[0]
             const lastPt = rt.points[rt.points.length - 1]
@@ -2699,9 +2784,13 @@ export default {
         return
       }
 
-      // 2. 繪製撿貨路線轉角點擊
+      // 2. 繪製撿貨路線轉角點擊（自動正交拉直，按住 Shift 可畫斜線）
       if (this.mapToolMode === 'DRAW_ROUTE') {
-        this.drawingRouteDraft.points.push({ x: meterX, y: meterY })
+        const pts = this.drawingRouteDraft.points
+        const prevPt = pts.length > 0 ? pts[pts.length - 1] : null
+        const snapped = this.snapOrthoPoint(meterX, meterY, prevPt, event.shiftKey)
+        pts.push(snapped)
+        this.drawingHoverPoint = snapped
         return
       }
 
@@ -2715,6 +2804,16 @@ export default {
       this.dragSelect.appendMode = Boolean(this.mapMultiSelectMode || event.ctrlKey || event.metaKey || event.shiftKey)
     },
     onCanvasMouseMove(event) {
+      // 繪製路線時的即時正交預覽
+      if (this.mapToolMode === 'DRAW_ROUTE' && this.drawingRouteDraft.points.length > 0) {
+        const pt = this.getCanvasUnscaledPoint(event)
+        const px = this.currentZoneObj?.pxPerM || 20
+        const meterX = Math.max(0, (pt.x - 36) / px)
+        const meterY = Math.max(0, (pt.y - 36) / px)
+        const pts = this.drawingRouteDraft.points
+        this.drawingHoverPoint = this.snapOrthoPoint(meterX, meterY, pts[pts.length - 1], event.shiftKey)
+      }
+
       if (!this.dragSelect.active) return
       const clientX = event.clientX
       const clientY = event.clientY
@@ -3100,11 +3199,13 @@ export default {
       this.selectedZoneId = zones[0]?.id || ''
       this.mapZoom = 1.15
       this.mapToolMode = 'SELECT'
+      this.drawingHoverPoint = null
     },
     selectMapZone(zoneId) {
       this.selectedZoneId = zoneId
       this.selectedMapRacks = []
       this.mapToolMode = 'SELECT'
+      this.drawingHoverPoint = null
     },
     clearMapSelection() {
       this.selectedMapRacks = []
