@@ -20,11 +20,32 @@ module.exports = function mountRulesRoutes(router, db, h) {
           }))
       : h.DEFAULT_SKU_GROUPS;
 
+    const lowMax = Math.max(1, Math.min(99, Number(incoming.health_low_max ?? 40)));
+    const tightMin = Math.max(lowMax + 1, Math.min(100, Number(incoming.health_tight_min ?? 85)));
+    const overloadMin = Math.max(tightMin, Number(incoming.health_overload_min ?? 100));
+
     const clean = {
       mode: ['CAT_TRADE', 'SALES_TRADE', 'CAT_SALES_TRADE'].includes(incoming.mode) ? incoming.mode : 'CAT_TRADE',
       tierA_min: Math.max(1, Number(incoming.tierA_min || 50)),
       tierB_min: Math.max(1, Number(incoming.tierB_min || 10)),
       tierC_min: Math.max(1, Number(incoming.tierC_min || 1)),
+      health_low_max: lowMax,
+      health_tight_min: tightMin,
+      health_overload_min: overloadMin,
+      walk_speed_mps: Math.max(0.2, Math.min(5, Number(incoming.walk_speed_mps ?? 1.1))),
+      pick_sec_per_item: Math.max(0, Math.min(300, Number(incoming.pick_sec_per_item ?? 12))),
+      elev_sec_7F: Math.max(0, Number(incoming.elev_sec_7F ?? 0)),
+      elev_sec_6F: Math.max(0, Number(incoming.elev_sec_6F ?? 45)),
+      elev_sec_8F: Math.max(0, Number(incoming.elev_sec_8F ?? 45)),
+      elev_sec_4F: Math.max(0, Number(incoming.elev_sec_4F ?? 90)),
+      elev_sec_3F: Math.max(0, Number(incoming.elev_sec_3F ?? 90)),
+      elev_sec_2F: Math.max(0, Number(incoming.elev_sec_2F ?? 110)),
+      elev_sec_1F: Math.max(0, Number(incoming.elev_sec_1F ?? 130)),
+      agv_single_sku_per_slot: incoming.agv_single_sku_per_slot !== false,
+      agv_slot_cf: Math.max(0.5, Number(incoming.agv_slot_cf ?? 7.1)),
+      drawer_slot_cf: Math.max(0.2, Number(incoming.drawer_slot_cf ?? 1.8)),
+      heavy_slot_cf: Math.max(1, Number(incoming.heavy_slot_cf ?? 39.8)),
+      slot_fill_rate_pct: Math.min(100, Math.max(20, Number(incoming.slot_fill_rate_pct ?? 80))),
       sku_groups: cleanGroups
     };
     db.run(
@@ -33,7 +54,8 @@ module.exports = function mountRulesRoutes(router, db, h) {
       [JSON.stringify(clean)],
       (err) => {
         if (err) return res.status(500).json({ success: false, message: err.message });
-        res.json({ success: true, settings: clean, message: '🎉 參數設定（月銷門檻與商品ID專區）已儲存！' });
+        h.invalidateCache('REPORT');
+        res.json({ success: true, settings: clean, message: '🎉 參數設定（月銷門檻、動線電梯時間、儲位格數規則與專區）已儲存！' });
       }
     );
   });
@@ -95,6 +117,7 @@ module.exports = function mountRulesRoutes(router, db, h) {
         [JSON.stringify(cleaned)],
         (err) => {
           if (err) return res.status(500).json({ success: false, message: err.message });
+          h.invalidateCache('ALL');
 
           const floorEntries = Array.from(floorMap.entries());
           if (floorEntries.length === 0) {
@@ -136,8 +159,13 @@ module.exports = function mountRulesRoutes(router, db, h) {
     });
   });
 
-  // 0.5 取得下拉選單選項
+  // 0.5 取得下拉選單選項（帶記憶體快取）
   router.get('/lookup-options', (req, res) => {
+    const cached = h.getCachedLookup();
+    if (cached && req.query.force !== '1') {
+      return res.json(cached);
+    }
+
     h.ensureTables(() => {
       h.getCategoryDefinitions((catDefs) => {
         h.loadAuditRecordsWithSales((err, records) => {
@@ -217,43 +245,52 @@ module.exports = function mountRulesRoutes(router, db, h) {
             }
           });
 
-          res.json({
+          const payload = {
             success: true,
             categoryDefCount: (catDefs || []).length,
             skus: Array.from(skuMap.values()).sort((a, b) => a.sku_id.localeCompare(b.sku_id)),
             zones: Array.from(zoneMap.values()).sort((a, b) => a.label.localeCompare(b.label)),
             categories: Array.from(catMap.values()).sort((a, b) => a.label.localeCompare(b.label))
-          });
+          };
+          h.setCachedLookup(payload);
+          res.json(payload);
         });
       });
     });
   });
 
-  // 1. 取得所有儲位擺放規則（含設定存放才數 max_cubic_feet）
+  // 1. 取得所有儲位擺放規則
   router.get('/rules', (req, res) => {
     h.ensureTables(() => {
-      db.all(`SELECT * FROM storage_placement_rules ORDER BY floor ASC, x_start ASC, y_start ASC, id ASC`, [], (err, rows) => {
-        if (err) return res.status(500).json({ success: false, message: err.message });
-        const rules = (rows || []).map(r => {
-          let cats = [], vols = [], tiers = [];
-          try { cats = JSON.parse(r.allowed_categories || '[]'); } catch (e) {}
-          try { vols = JSON.parse(r.allowed_volumes || '[]'); } catch (e) {}
-          try { tiers = JSON.parse(r.allowed_sales_tiers || '[]'); } catch (e) {}
-          const targets = h.parseRuleAllowedTargets(r);
-          const zoneRole = h.VALID_ZONE_ROLES.includes(r.zone_role) ? r.zone_role : 'PICK';
-          return {
-            ...r,
-            allowed_categories: cats,
-            allowed_targets: targets,
-            allowed_volumes: vols,
-            allowed_sales_tiers: tiers,
-            rack_length_m: Number(r.rack_length_m || 20),
-            max_cubic_feet: Number(r.max_cubic_feet || 0),
-            zone_role: zoneRole,
-            enabled: r.enabled === 1
-          };
+      h.getUnitCfCatalog((unitCfCatalog) => {
+        db.all(`SELECT * FROM storage_placement_rules ORDER BY floor ASC, x_start ASC, y_start ASC, id ASC`, [], (err, rows) => {
+          if (err) return res.status(500).json({ success: false, message: err.message });
+          const rules = (rows || []).map(r => {
+            let cats = [], vols = [], tiers = [];
+            try { cats = JSON.parse(r.allowed_categories || '[]'); } catch (e) {}
+            try { vols = JSON.parse(r.allowed_volumes || '[]'); } catch (e) {}
+            try { tiers = JSON.parse(r.allowed_sales_tiers || '[]'); } catch (e) {}
+            const targets = h.parseRuleAllowedTargets(r);
+            const zoneRole = h.VALID_ZONE_ROLES.includes(r.zone_role) ? r.zone_role : 'PICK';
+            return {
+              ...r,
+              allowed_categories: cats,
+              allowed_targets: targets,
+              allowed_volumes: vols,
+              allowed_sales_tiers: tiers,
+              rack_length_m: Number(r.rack_length_m || 20),
+              walk_distance_m: Number(r.walk_distance_m || 0),
+              round_trip_sec: Math.round(Number(r.round_trip_sec || 0)),
+              max_cubic_feet: Number(r.max_cubic_feet || 0),
+              rack_grid_count: Number(r.rack_grid_count || 0),
+              sub_storage_type: String(r.sub_storage_type || ''),
+              sub_rack_grid_count: Number(r.sub_rack_grid_count || 0),
+              zone_role: zoneRole,
+              enabled: r.enabled === 1
+            };
+          });
+          res.json({ success: true, rules, unitCfCatalog });
         });
-        res.json({ success: true, rules });
       });
     });
   });
@@ -264,60 +301,84 @@ module.exports = function mountRulesRoutes(router, db, h) {
     if (!rule || !rule.zone_name || !rule.floor || !rule.x_start) {
       return res.status(400).json({ success: false, message: '請填寫區域名稱、樓層與 X 軸排號' });
     }
-    const xStart = String(rule.x_start).trim().toUpperCase();
-    const xEnd = String(rule.x_end || rule.x_start).trim().toUpperCase();
-    const targetsArr = Array.isArray(rule.allowed_targets) ? rule.allowed_targets : [];
-    const legacyCats = targetsArr
-      .filter(t => String(t).startsWith('CAT:'))
-      .map(t => String(t).slice(4).split('|')[1] || String(t).slice(4).split('|')[0])
-      .filter(Boolean);
-    const catsJson = JSON.stringify(legacyCats.length > 0 ? legacyCats : (rule.allowed_categories || []));
-    const targetsJson = JSON.stringify(targetsArr);
-    const volsJson = JSON.stringify(Array.isArray(rule.allowed_volumes) ? rule.allowed_volumes : []);
-    const tiersJson = JSON.stringify(Array.isArray(rule.allowed_sales_tiers) ? rule.allowed_sales_tiers : []);
-    const rackLen = Math.max(0.5, Number(rule.rack_length_m || 20));
-    const maxCubicFeet = Math.max(0, Number(rule.max_cubic_feet || 0));
-    const zoneRole = h.VALID_ZONE_ROLES.includes(rule.zone_role) ? rule.zone_role : 'PICK';
-    const storageType = String(rule.storage_type || '').trim();
-    const enabledInt = rule.enabled !== false ? 1 : 0;
+    h.getUnitCfCatalog((unitCfCatalog) => {
+      const xStart = String(rule.x_start).trim().toUpperCase();
+      const xEnd = String(rule.x_end || rule.x_start).trim().toUpperCase();
+      const targetsArr = Array.isArray(rule.allowed_targets) ? rule.allowed_targets : [];
+      const legacyCats = targetsArr
+        .filter(t => String(t).startsWith('CAT:'))
+        .map(t => String(t).slice(4).split('|')[1] || String(t).slice(4).split('|')[0])
+        .filter(Boolean);
+      const catsJson = JSON.stringify(legacyCats.length > 0 ? legacyCats : (rule.allowed_categories || []));
+      const targetsJson = JSON.stringify(targetsArr);
+      const volsJson = JSON.stringify(Array.isArray(rule.allowed_volumes) ? rule.allowed_volumes : []);
+      const tiersJson = JSON.stringify(Array.isArray(rule.allowed_sales_tiers) ? rule.allowed_sales_tiers : []);
+      const rackLen = Math.max(0.5, Number(rule.rack_length_m || 20));
+      const walkDistM = Math.max(0, Number(rule.walk_distance_m || 0));
+      const roundTripSec = Math.max(0, Math.round(Number(rule.round_trip_sec || 0)));
+      const zoneRole = h.VALID_ZONE_ROLES.includes(rule.zone_role) ? rule.zone_role : 'PICK';
+      const storageType = String(rule.storage_type || '').trim();
+      const mainGridCount = Math.max(0, Math.round(Number(rule.rack_grid_count || 0)));
+      const subStorageType = String(rule.sub_storage_type || '').trim();
+      const subGridCount = subStorageType ? Math.max(0, Math.round(Number(rule.sub_rack_grid_count || 0))) : 0;
 
-    if (rule.id) {
-      db.run(`
-        UPDATE storage_placement_rules SET
-          zone_name = ?, floor = ?, storage_type = ?, area = ?,
-          x_start = ?, x_end = ?, y_start = ?, y_end = ?,
-          layer_start = ?, layer_end = ?,
-          allowed_trade = ?, allowed_categories = ?, allowed_targets = ?, allowed_volumes = ?, allowed_sales_tiers = ?,
-          rack_length_m = ?, max_cubic_feet = ?, zone_role = ?, enabled = ?, remark = ?
-        WHERE id = ?
-      `, [
-        rule.zone_name, rule.floor, storageType, rule.area || '',
-        xStart, xEnd,
-        String(rule.y_start || '001').padStart(3, '0'), String(rule.y_end || '999').padStart(3, '0'),
-        String(rule.layer_start || 'A').toUpperCase(), String(rule.layer_end || 'Z').toUpperCase(),
-        rule.allowed_trade || 'ALL', catsJson, targetsJson, volsJson, tiersJson,
-        rackLen, maxCubicFeet, zoneRole, enabledInt, rule.remark || '', rule.id
-      ], (err) => {
-        if (err) return res.status(500).json({ success: false, message: err.message });
-        res.json({ success: true });
-      });
-    } else {
-      db.run(`
-        INSERT INTO storage_placement_rules
-        (zone_name, floor, storage_type, area, x_start, x_end, y_start, y_end, layer_start, layer_end, allowed_trade, allowed_categories, allowed_targets, allowed_volumes, allowed_sales_tiers, rack_length_m, max_cubic_feet, zone_role, enabled, remark, sort_order)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 999)
-      `, [
-        rule.zone_name, rule.floor, storageType, rule.area || '',
-        xStart, xEnd,
-        String(rule.y_start || '001').padStart(3, '0'), String(rule.y_end || '999').padStart(3, '0'),
-        String(rule.layer_start || 'A').toUpperCase(), String(rule.layer_end || 'Z').toUpperCase(),
-        rule.allowed_trade || 'ALL', catsJson, targetsJson, volsJson, tiersJson,
-        rackLen, maxCubicFeet, zoneRole, enabledInt, rule.remark || ''
-      ], (err) => {
-        if (err) return res.status(500).json({ success: false, message: err.message });
-        res.json({ success: true });
-      });
-    }
+      const resolvedMaxCf = h.computeRuleMaxCubicFeet(
+        {
+          floor: rule.floor,
+          area: rule.area || '',
+          storage_type: storageType,
+          rack_grid_count: mainGridCount,
+          sub_storage_type: subStorageType,
+          sub_rack_grid_count: subGridCount,
+          max_cubic_feet: rule.max_cubic_feet
+        },
+        unitCfCatalog
+      );
+      const enabledInt = rule.enabled !== false ? 1 : 0;
+
+      if (rule.id) {
+        db.run(`
+          UPDATE storage_placement_rules SET
+            zone_name = ?, floor = ?, storage_type = ?, area = ?,
+            x_start = ?, x_end = ?, y_start = ?, y_end = ?,
+            layer_start = ?, layer_end = ?,
+            allowed_trade = ?, allowed_categories = ?, allowed_targets = ?, allowed_volumes = ?, allowed_sales_tiers = ?,
+            rack_length_m = ?, walk_distance_m = ?, round_trip_sec = ?, max_cubic_feet = ?, rack_grid_count = ?, sub_storage_type = ?, sub_rack_grid_count = ?,
+            zone_role = ?, enabled = ?, remark = ?
+          WHERE id = ?
+        `, [
+          rule.zone_name, rule.floor, storageType, rule.area || '',
+          xStart, xEnd,
+          String(rule.y_start || '001').padStart(3, '0'), String(rule.y_end || '999').padStart(3, '0'),
+          String(rule.layer_start || 'A').toUpperCase(), String(rule.layer_end || 'Z').toUpperCase(),
+          rule.allowed_trade || 'ALL', catsJson, targetsJson, volsJson, tiersJson,
+          rackLen, walkDistM, roundTripSec, resolvedMaxCf, mainGridCount, subStorageType, subGridCount,
+          zoneRole, enabledInt, rule.remark || '', rule.id
+        ], (err) => {
+          if (err) return res.status(500).json({ success: false, message: err.message });
+          h.invalidateCache('REPORT');
+          res.json({ success: true, max_cubic_feet: resolvedMaxCf });
+        });
+      } else {
+        db.run(`
+          INSERT INTO storage_placement_rules
+          (zone_name, floor, storage_type, area, x_start, x_end, y_start, y_end, layer_start, layer_end, allowed_trade, allowed_categories, allowed_targets, allowed_volumes, allowed_sales_tiers, rack_length_m, walk_distance_m, round_trip_sec, max_cubic_feet, rack_grid_count, sub_storage_type, sub_rack_grid_count, zone_role, enabled, remark, sort_order)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 999)
+        `, [
+          rule.zone_name, rule.floor, storageType, rule.area || '',
+          xStart, xEnd,
+          String(rule.y_start || '001').padStart(3, '0'), String(rule.y_end || '999').padStart(3, '0'),
+          String(rule.layer_start || 'A').toUpperCase(), String(rule.layer_end || 'Z').toUpperCase(),
+          rule.allowed_trade || 'ALL', catsJson, targetsJson, volsJson, tiersJson,
+          rackLen, walkDistM, roundTripSec, resolvedMaxCf, mainGridCount, subStorageType, subGridCount,
+          zoneRole, enabledInt, rule.remark || ''
+        ], function(err) {
+          if (err) return res.status(500).json({ success: false, message: err.message });
+          h.invalidateCache('REPORT');
+          res.json({ success: true, id: this.lastID, max_cubic_feet: resolvedMaxCf });
+        });
+      }
+    });
   });
 
   // 3. 把「區間規則」展開成單條 X 軸
@@ -345,13 +406,15 @@ module.exports = function mountRulesRoutes(router, db, h) {
           xList.forEach((xCode, idx) => {
             db.run(`
               INSERT INTO storage_placement_rules
-              (zone_name, floor, storage_type, area, x_start, x_end, y_start, y_end, layer_start, layer_end, allowed_trade, allowed_categories, allowed_targets, allowed_volumes, allowed_sales_tiers, rack_length_m, max_cubic_feet, zone_role, enabled, remark, sort_order)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              (zone_name, floor, storage_type, area, x_start, x_end, y_start, y_end, layer_start, layer_end, allowed_trade, allowed_categories, allowed_targets, allowed_volumes, allowed_sales_tiers, rack_length_m, walk_distance_m, round_trip_sec, max_cubic_feet, rack_grid_count, sub_storage_type, sub_rack_grid_count, zone_role, enabled, remark, sort_order)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `, [
               `${r.zone_name}-${xCode}`, r.floor, r.storage_type, r.area,
               xCode, xCode, r.y_start, r.y_end, r.layer_start, r.layer_end,
               r.allowed_trade, r.allowed_categories, r.allowed_targets || '[]', r.allowed_volumes, r.allowed_sales_tiers || '[]',
-              Number(r.rack_length_m || 20), Number(r.max_cubic_feet || 0), r.zone_role || 'PICK', r.enabled, r.remark,
+              Number(r.rack_length_m || 20), Number(r.walk_distance_m || 0), Math.round(Number(r.round_trip_sec || 0)), Number(r.max_cubic_feet || 0),
+              Number(r.rack_grid_count || 0), String(r.sub_storage_type || ''), Number(r.sub_rack_grid_count || 0),
+              r.zone_role || 'PICK', r.enabled, r.remark,
               (r.sort_order || 0) + idx
             ]);
             expandedCount++;
@@ -359,6 +422,7 @@ module.exports = function mountRulesRoutes(router, db, h) {
         });
         db.run('COMMIT', (cErr) => {
           if (cErr) return res.status(500).json({ success: false, message: cErr.message });
+          h.invalidateCache('REPORT');
           res.json({ success: true, expandedCount, message: `🎉 已成功展開為 ${expandedCount} 條獨立 X 軸排號規則！` });
         });
       });
@@ -370,6 +434,7 @@ module.exports = function mountRulesRoutes(router, db, h) {
     const { id } = req.body;
     db.run(`DELETE FROM storage_placement_rules WHERE id = ?`, [id], (err) => {
       if (err) return res.status(500).json({ success: false, message: err.message });
+      h.invalidateCache('REPORT');
       res.json({ success: true });
     });
   });
@@ -383,6 +448,7 @@ module.exports = function mountRulesRoutes(router, db, h) {
     const placeholders = ids.map(() => '?').join(',');
     db.run(`DELETE FROM storage_placement_rules WHERE id IN (${placeholders})`, ids, function(err) {
       if (err) return res.status(500).json({ success: false, message: err.message });
+      h.invalidateCache('REPORT');
       res.json({ success: true, deletedCount: this.changes, message: `🗑️ 已成功批次刪除 ${this.changes} 條規則！` });
     });
   });
@@ -438,6 +504,7 @@ module.exports = function mountRulesRoutes(router, db, h) {
               });
               db.run('COMMIT', (cErr) => {
                 if (cErr) return res.status(500).json({ success: false, message: cErr.message });
+                h.invalidateCache('REPORT');
                 res.json({ success: true, message: '🎉 已根據目前 80 庫實際分布自動填入各開放區段主要大區與月銷級距！' });
               });
             });

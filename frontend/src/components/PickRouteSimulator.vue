@@ -478,6 +478,8 @@
                 <th>月銷級距</th>
                 <th>品項數</th>
                 <th>儲位筆數</th>
+                <th>總庫存 PCS</th>
+                <th>總才數 (才)</th>
                 <th>月總銷量</th>
                 <th>月揀貨單天數</th>
                 <th>已放黃金區位</th>
@@ -489,12 +491,88 @@
                 <td><span class="tier-pill" :class="`tier-${t.tier}`">{{ t.label }}</span></td>
                 <td class="font-bold">{{ t.skuCount.toLocaleString() }}</td>
                 <td>{{ t.binCount.toLocaleString() }}</td>
+                <td class="text-yellow font-bold">{{ (t.totalPcs || 0).toLocaleString() }}</td>
+                <td class="text-green font-bold">{{ (t.totalCf || 0).toLocaleString() }}</td>
                 <td class="text-yellow font-bold">{{ Math.round(t.totalSales).toLocaleString() }}</td>
                 <td class="text-blue font-bold">{{ Math.round(t.pickFreq).toLocaleString() }}</td>
                 <td class="text-green font-bold">{{ t.goldenBins.toLocaleString() }}</td>
                 <td class="font-bold">
                   {{ t.binCount > 0 ? ((t.goldenBins / t.binCount) * 100).toFixed(1) : 0 }}%
                 </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 🗂️ 各大區 & 大區底下小區 × 銷量級距精算表（品項數 / PCS數 / 才數 / 應放儲位數） -->
+      <div class="panel-card">
+        <div class="panel-head" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <span>🗂️ 類別 × 銷量級距精算（品項數 / PCS數 / 才數 / 應放儲位數）</span>
+            <el-radio-group v-model="tierDrillLevel" size="mini">
+              <el-radio-button label="CAT">大區總覽 ({{ filteredCatTierRows.length }})</el-radio-button>
+              <el-radio-button label="ZONE">大區底下小區明細 ({{ filteredZoneTierRows.length }})</el-radio-button>
+            </el-radio-group>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <el-select v-model="tierFilterCat" size="mini" clearable filterable placeholder="篩選大區" style="width: 145px;">
+              <el-option v-for="c in availableCatOptions" :key="c.code" :label="`${c.code}-${c.name}`" :value="c.code" />
+            </el-select>
+            <el-select v-model="tierFilterLevel" size="mini" style="width: 115px;">
+              <el-option label="全部銷量級距" value="ALL" />
+              <el-option label="A級爆品" value="A" />
+              <el-option label="B級常銷" value="B" />
+              <el-option label="C級慢銷" value="C" />
+              <el-option label="D級滯銷" value="D" />
+            </el-select>
+            <el-button size="mini" type="success" icon="el-icon-download" @click="exportTierSlotPlanExcel">
+              匯出精算表 Excel
+            </el-button>
+          </div>
+        </div>
+        <div style="padding: 5px 12px; background: rgba(14, 165, 233, 0.12); border-bottom: 1px solid #334155; font-size: 11.5px; color: #cbd5e1;">
+          ※ 應放儲位數精算規則：<strong>只有純「AGV層架」禁止不同商品前後擺放（1格限放1品、含不同庫齡分格）</strong>；<strong>AGV層架-紙抽、中型層架(格)、小藍格</strong> 及重型架／落地除外，依有效才數並放計算。
+        </div>
+        <div class="table-scroll" style="max-height: 360px;">
+          <table class="dark-table">
+            <thead>
+              <tr>
+                <th>大區編 / 大區名</th>
+                <th v-if="tierDrillLevel === 'ZONE'">小區編 / 小區名</th>
+                <th>月銷級距</th>
+                <th>品項數 (SKU)<br><small class="text-dim">(借 / 採)</small></th>
+                <th>目前儲位筆數</th>
+                <th>總庫存 PCS 數<br><small class="text-dim">(借 / 採)</small></th>
+                <th>總才數 (才)</th>
+                <th>純AGV層架<br><small class="text-yellow">(1格1品)</small></th>
+                <th>紙抽/小格<br><small class="text-blue">(可並放)</small></th>
+                <th>重型/落地<br><small class="text-green">(可並放)</small></th>
+                <th>合計應放儲位數</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="activeTierDrillRows.length === 0">
+                <td :colspan="tierDrillLevel === 'ZONE' ? 11 : 10" class="empty-td">查無符合篩選條件的類別銷量資料</td>
+              </tr>
+              <tr v-for="row in activeTierDrillRows" :key="row.key">
+                <td class="font-bold text-blue">{{ row.catCode }} - {{ row.catName }}</td>
+                <td v-if="tierDrillLevel === 'ZONE'" class="text-left font-bold">{{ row.zoneId }} - {{ row.zoneName }}</td>
+                <td><span class="tier-pill" :class="`tier-${row.tier}`">{{ row.tierLabel }}</span></td>
+                <td>
+                  <strong>{{ row.skuCount.toLocaleString() }}</strong>
+                  <div class="text-dim" style="font-size: 10.5px;">借 {{ row.borrowSkuCount }} / 採 {{ row.buySkuCount }}</div>
+                </td>
+                <td>{{ row.currentBinCount.toLocaleString() }}</td>
+                <td>
+                  <strong class="text-yellow">{{ row.totalPcs.toLocaleString() }}</strong>
+                  <div class="text-dim" style="font-size: 10.5px;">借 {{ row.borrowPcs.toLocaleString() }} / 採 {{ row.buyPcs.toLocaleString() }}</div>
+                </td>
+                <td class="text-green font-bold">{{ row.totalCf.toLocaleString() }}</td>
+                <td class="text-yellow font-bold">{{ row.pureAgvSlots.toLocaleString() }}</td>
+                <td class="text-blue font-bold">{{ row.sharedSmallSlots.toLocaleString() }}</td>
+                <td class="text-green font-bold">{{ row.heavySlots.toLocaleString() }}</td>
+                <td style="font-size: 13px;"><strong class="text-orange">{{ row.totalRecommendedSlots.toLocaleString() }} 格</strong></td>
               </tr>
             </tbody>
           </table>
@@ -542,6 +620,7 @@
 <script>
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
+import * as XLSX from 'xlsx'
 import { FLOOR_2F } from '../utils/floors/floor2F.js'
 import { FLOOR_3F } from '../utils/floors/floor3F.js'
 import { FLOOR_4F } from '../utils/floors/floor4F.js'
@@ -555,7 +634,7 @@ export default {
   props: {
     simData: {
       type: Object,
-      default: () => ({ tierDistribution: [], topMoveCandidates: [] })
+      default: () => ({ tierDistribution: [], categoryTierStats: [], zoneTierStats: [], topMoveCandidates: [] })
     },
     subView: {
       type: String,
@@ -589,6 +668,10 @@ export default {
       panStartX: 0,
       panStartY: 0,
 
+      tierDrillLevel: 'CAT',
+      tierFilterCat: '',
+      tierFilterLevel: 'ALL',
+
       goldenLoading: false,
       goldenData: {
         hasData: false,
@@ -609,6 +692,32 @@ export default {
     }
   },
   computed: {
+    availableCatOptions() {
+      const map = new Map()
+      ;(this.simData.categoryTierStats || []).forEach(r => {
+        if (r.catCode && !map.has(r.catCode)) {
+          map.set(r.catCode, { code: r.catCode, name: r.catName })
+        }
+      })
+      return Array.from(map.values()).sort((a, b) => a.code.localeCompare(b.code))
+    },
+    filteredCatTierRows() {
+      return (this.simData.categoryTierStats || []).filter(r => {
+        if (this.tierFilterCat && r.catCode !== this.tierFilterCat) return false
+        if (this.tierFilterLevel !== 'ALL' && r.tier !== this.tierFilterLevel) return false
+        return true
+      })
+    },
+    filteredZoneTierRows() {
+      return (this.simData.zoneTierStats || []).filter(r => {
+        if (this.tierFilterCat && r.catCode !== this.tierFilterCat) return false
+        if (this.tierFilterLevel !== 'ALL' && r.tier !== this.tierFilterLevel) return false
+        return true
+      })
+    },
+    activeTierDrillRows() {
+      return this.tierDrillLevel === 'ZONE' ? this.filteredZoneTierRows : this.filteredCatTierRows
+    },
     currentDraft() {
       return this.orderDrafts[this.activeDraftIdx] || this.orderDrafts[0]
     },
@@ -646,7 +755,7 @@ export default {
 
       if (fl === '7F') {
         const zoneKeys = [
-          { key: '7F-A', title: '7F-A 區 (AGV + N55~69)', ox: 0 },
+          { key: '7F-A', title: '7F-A 區 (AGV + N55~70)', ox: 0 },
           { key: '7F-B', title: '7F-B 區 (N35~53)', ox: 60 },
           { key: '7F-C', title: '7F-C 區 (N15~34)', ox: 120 },
           { key: '7F-D', title: '7F-D 區 (N01~14 + S01~05)', ox: 180 }
@@ -1085,7 +1194,8 @@ export default {
         totalLen += len
       }
 
-      const walkTimeSec = totalLen > 0 ? totalLen / 1.1 : 0
+      const speed = Math.max(0.2, Number(this.simData?.settings?.walk_speed_mps || 1.1))
+      const walkTimeSec = totalLen > 0 ? totalLen / speed : 0
       const isPicking = st.type === 'PICK' && this.stepElapsedSec >= walkTimeSec
       const walkRatio = walkTimeSec > 0 ? Math.min(1, Math.max(0, this.stepElapsedSec / walkTimeSec)) : 1
 
@@ -1144,6 +1254,29 @@ export default {
     this.stopTimer()
   },
   methods: {
+    exportTierSlotPlanExcel() {
+      const isZone = this.tierDrillLevel === 'ZONE'
+      const rows = [
+        isZone
+          ? ['大區編', '大區名', '小區編', '小區名', '月銷級距', '總品項數(SKU)', '借品項數', '採品項數', '目前儲位筆數', '總PCS數', '借PCS數', '採PCS數', '總才數(才)', '純AGV層架格數(1格1品)', '紙抽/中型格/小藍格數(可並放)', '重型/落地格數(可並放)', '合計應放儲位數(格)']
+          : ['大區編', '大區名', '月銷級距', '總品項數(SKU)', '借品項數', '採品項數', '目前儲位筆數', '總PCS數', '借PCS數', '採PCS數', '總才數(才)', '純AGV層架格數(1格1品)', '紙抽/中型格/小藍格數(可並放)', '重型/落地格數(可並放)', '合計應放儲位數(格)']
+      ]
+      this.activeTierDrillRows.forEach(r => {
+        const base = [
+          r.catCode, r.catName,
+          ...(isZone ? [r.zoneId, r.zoneName] : []),
+          r.tierLabel, r.skuCount, r.borrowSkuCount, r.buySkuCount, r.currentBinCount,
+          r.totalPcs, r.borrowPcs, r.buyPcs, r.totalCf,
+          r.pureAgvSlots, r.sharedSmallSlots, r.heavySlots, r.totalRecommendedSlots
+        ]
+        rows.push(base)
+      })
+      const ws = XLSX.utils.aoa_to_sheet(rows)
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, isZone ? '小區銷量級距應放儲位' : '大區銷量級距應放儲位')
+      XLSX.writeFile(wb, `80庫_${isZone ? '小區' : '大區'}_銷量級距應放儲位精算_${new Date().toISOString().slice(0, 10)}.xlsx`)
+      ElMessage.success('🎉 已匯出銷量級距與應放儲位數精算表 Excel！')
+    },
     buildHorizontalEastUpPlan(zoneList, shellMap, rackMap, totalW, totalH) {
       const sections = []
       const rooms = []

@@ -13,6 +13,42 @@ module.exports = function createStorageHelpers(db) {
     });
   }
 
+  // ==================== 記憶體快取層 ====================
+  const cacheStore = {
+    records: null,
+    recordsTs: 0,
+    reportsByMode: new Map(),
+    lookup: null,
+    unitCfCatalog: null
+  };
+  const RECORDS_TTL_MS = 5 * 60 * 1000;
+
+  function invalidateCache(scope = 'ALL') {
+    cacheStore.reportsByMode.clear();
+    if (scope === 'ALL' || scope === 'RECORDS') {
+      cacheStore.records = null;
+      cacheStore.recordsTs = 0;
+      cacheStore.lookup = null;
+      cacheStore.unitCfCatalog = null;
+    }
+  }
+
+  function getCachedReport(mode) {
+    return cacheStore.reportsByMode.get(mode) || null;
+  }
+
+  function setCachedReport(mode, payload) {
+    cacheStore.reportsByMode.set(mode, payload);
+  }
+
+  function getCachedLookup() {
+    return cacheStore.lookup;
+  }
+
+  function setCachedLookup(payload) {
+    cacheStore.lookup = payload;
+  }
+
   const DEFAULT_ZONE_ZONES = [
     { zone_name: '80D-B區', floor: '2F西', storage_type: '重型層架-低', wh: '80', area: 'B', x_start: 'A01', x_end: 'A06', y_start: '043', y_end: '072', layer_start: 'A', layer_end: 'B', rack_length_m: 18, zone_role: 'BOTH' },
     { zone_name: '80D-B區', floor: '2F西', storage_type: '落地儲位', wh: '80', area: 'B', x_start: 'A06', x_end: 'A08', y_start: '043', y_end: '072', layer_start: 'A', layer_end: 'A', rack_length_m: 18, zone_role: 'STORAGE' },
@@ -85,6 +121,25 @@ module.exports = function createStorageHelpers(db) {
     tierA_min: 50,
     tierB_min: 10,
     tierC_min: 1,
+    health_low_max: 40,
+    health_tight_min: 85,
+    health_overload_min: 100,
+    // 動線與電梯時間自由參數
+    walk_speed_mps: 1.1,
+    pick_sec_per_item: 12,
+    elev_sec_7F: 0,
+    elev_sec_6F: 45,
+    elev_sec_8F: 45,
+    elev_sec_4F: 90,
+    elev_sec_3F: 90,
+    elev_sec_2F: 110,
+    elev_sec_1F: 130,
+    // 儲位格數換算參數：僅純 AGV層架 禁前後並放（1格1品），紙抽/中型層架(格)/小藍格/重型架除外
+    agv_single_sku_per_slot: true,
+    agv_slot_cf: 7.1,
+    drawer_slot_cf: 1.8,
+    heavy_slot_cf: 39.8,
+    slot_fill_rate_pct: 80,
     sku_groups: DEFAULT_SKU_GROUPS
   };
 
@@ -166,6 +221,7 @@ module.exports = function createStorageHelpers(db) {
     });
     (openRules || []).forEach(r => {
       addType(r.floor, r.storage_type);
+      if (r.sub_storage_type) addType(r.floor, r.sub_storage_type);
     });
 
     const floorHasBaseType = (fl, baseType) => {
@@ -203,6 +259,80 @@ module.exports = function createStorageHelpers(db) {
     return { floorTypesMap, floorHasBaseType, pickBestAvailableOnFloor };
   }
 
+  function getUnitCfCatalog(cb) {
+    if (cacheStore.unitCfCatalog) {
+      return cb(cacheStore.unitCfCatalog);
+    }
+    db.all(`SELECT floor, zone, loc_type, cubic_feet, grid_count FROM locations_master`, [], (err, rows) => {
+      const exactMap = {};
+      const floorTypeAcc = {};
+      const globalTypeAcc = {};
+
+      (rows || []).forEach(r => {
+        const fl = String(r.floor || '').trim();
+        const zn = String(r.zone || '').trim().toUpperCase();
+        const lt = String(r.loc_type || '').trim();
+        const cf = Number(r.cubic_feet || 0);
+        const grids = Number(r.grid_count || 0);
+        if (!lt || grids <= 0 || cf <= 0) return;
+
+        const unitCf = Number((cf / grids).toFixed(4));
+        exactMap[`${fl}|${zn}|${lt}`] = unitCf;
+
+        if (!floorTypeAcc[`${fl}|${lt}`]) floorTypeAcc[`${fl}|${lt}`] = { cf: 0, grids: 0 };
+        floorTypeAcc[`${fl}|${lt}`].cf += cf;
+        floorTypeAcc[`${fl}|${lt}`].grids += grids;
+
+        if (!globalTypeAcc[lt]) globalTypeAcc[lt] = { cf: 0, grids: 0 };
+        globalTypeAcc[lt].cf += cf;
+        globalTypeAcc[lt].grids += grids;
+      });
+
+      const floorTypeMap = {};
+      Object.entries(floorTypeAcc).forEach(([k, v]) => {
+        if (v.grids > 0) floorTypeMap[k] = Number((v.cf / v.grids).toFixed(4));
+      });
+
+      const globalTypeMap = {};
+      Object.entries(globalTypeAcc).forEach(([k, v]) => {
+        if (v.grids > 0) globalTypeMap[k] = Number((v.cf / v.grids).toFixed(4));
+      });
+
+      const catalog = { exactMap, floorTypeMap, globalTypeMap };
+      cacheStore.unitCfCatalog = catalog;
+      cb(catalog);
+    });
+  }
+
+  function lookupSingleUnitCf(catalog, floor, area, storageType) {
+    const st = String(storageType || '').trim();
+    if (!st || !catalog) return 0;
+    const fl = String(floor || '').trim();
+    const ar = String(area || '').trim().toUpperCase();
+    const baseFl = fl.startsWith('2F') ? '2F' : fl;
+
+    return (
+      catalog.exactMap?.[`${fl}|${ar}|${st}`] ||
+      catalog.exactMap?.[`${baseFl}|${ar}|${st}`] ||
+      catalog.floorTypeMap?.[`${fl}|${st}`] ||
+      catalog.floorTypeMap?.[`${baseFl}|${st}`] ||
+      catalog.globalTypeMap?.[st] ||
+      0
+    );
+  }
+
+  function computeRuleMaxCubicFeet(rule, catalog) {
+    const mainGrids = Math.max(0, Number(rule.rack_grid_count || 0));
+    const subGrids = Math.max(0, Number(rule.sub_rack_grid_count || 0));
+    if (mainGrids <= 0 && subGrids <= 0) {
+      return Math.max(0, Number(rule.max_cubic_feet || 0));
+    }
+    const mainUnit = lookupSingleUnitCf(catalog, rule.floor, rule.area, rule.storage_type);
+    const subUnit = lookupSingleUnitCf(catalog, rule.floor, rule.area, rule.sub_storage_type);
+    const calcTotal = Number((mainGrids * mainUnit + subGrids * subUnit).toFixed(1));
+    return calcTotal > 0 ? calcTotal : Math.max(0, Number(rule.max_cubic_feet || 0));
+  }
+
   function expandXRange(xStart, xEnd) {
     const s = String(xStart || '').trim().toUpperCase();
     const e = String(xEnd || '').trim().toUpperCase();
@@ -225,7 +355,81 @@ module.exports = function createStorageHelpers(db) {
     return [s, e];
   }
 
+  let hasMigrated2FEast = false;
+  function migrateLegacy2FEastRules(done) {
+    if (hasMigrated2FEast) {
+      if (typeof done === 'function') done();
+      return;
+    }
+    hasMigrated2FEast = true;
+    db.all(
+      `SELECT id, zone_name, x_start, x_end, y_start, y_end FROM storage_placement_rules WHERE floor = '2F東'`,
+      [],
+      (err, rows) => {
+        if (err || !rows || rows.length === 0) {
+          if (typeof done === 'function') done();
+          return;
+        }
+        const updates = [];
+        rows.forEach(r => {
+          const xs = String(r.x_start || '').trim().toUpperCase();
+          const xe = String(r.x_end || '').trim().toUpperCase();
+          const mStart = xs.match(/^(C2[A-C])(\d{2,3})$/);
+          const mEnd = xe.match(/^(C2[A-C])(\d{2,3})$/);
+
+          if (mStart) {
+            const newXStart = mStart[1];
+            const newXEnd = mEnd ? mEnd[1] : newXStart;
+            const y1 = mStart[2].padStart(3, '0');
+            const y2 = mEnd ? mEnd[2].padStart(3, '0') : y1;
+            const oldZone = String(r.zone_name || '').trim();
+            const isAutoName = !oldZone || /^C2[A-C]\d{2,3}\s*排?$/.test(oldZone) || /^80C2[A-C]\d{2,3}/.test(oldZone);
+            const newZoneName = isAutoName
+              ? (y1 === y2 ? `${newXStart}${y1} 排` : `${newXStart}${y1}~${y2} 排`)
+              : oldZone;
+            updates.push({ id: r.id, zone_name: newZoneName, x_start: newXStart, x_end: newXEnd, y_start: y1, y_end: y2 });
+          } else if (/^C2[A-C]$/.test(xs) && xs === xe) {
+            const y1 = String(r.y_start || '002').trim().padStart(3, '0');
+            const y2 = String(r.y_end || y1).trim().padStart(3, '0');
+            const oldZone = String(r.zone_name || '').trim();
+            const mOldShort = oldZone.match(/^(C2[A-C])(\d{2})(\s*排)?$/);
+            if (mOldShort) {
+              updates.push({
+                id: r.id,
+                zone_name: `${mOldShort[1]}${mOldShort[2].padStart(3, '0')} 排`,
+                x_start: xs,
+                x_end: xe,
+                y_start: y1,
+                y_end: y2
+              });
+            }
+          }
+        });
+
+        if (updates.length === 0) {
+          if (typeof done === 'function') done();
+          return;
+        }
+
+        const stmt = db.prepare(
+          `UPDATE storage_placement_rules SET zone_name = ?, x_start = ?, x_end = ?, y_start = ?, y_end = ? WHERE id = ?`
+        );
+        updates.forEach(u => {
+          stmt.run(u.zone_name, u.x_start, u.x_end, u.y_start, u.y_end, u.id);
+        });
+        stmt.finalize(() => {
+          if (typeof done === 'function') done();
+        });
+      }
+    );
+  }
+
+  let tablesEnsured = false;
   function ensureTables(callback) {
+    if (tablesEnsured) {
+      if (typeof callback === 'function') callback();
+      return;
+    }
     db.serialize(() => {
       db.run(`
         CREATE TABLE IF NOT EXISTS storage_placement_rules (
@@ -246,7 +450,12 @@ module.exports = function createStorageHelpers(db) {
           allowed_volumes TEXT DEFAULT '[]',
           allowed_sales_tiers TEXT DEFAULT '[]',
           rack_length_m REAL DEFAULT 20,
+          walk_distance_m REAL DEFAULT 0,
+          round_trip_sec INTEGER DEFAULT 0,
           max_cubic_feet REAL DEFAULT 0,
+          rack_grid_count INTEGER DEFAULT 0,
+          sub_storage_type TEXT DEFAULT '',
+          sub_rack_grid_count INTEGER DEFAULT 0,
           zone_role TEXT DEFAULT 'PICK',
           enabled INTEGER DEFAULT 1,
           remark TEXT DEFAULT '',
@@ -257,7 +466,12 @@ module.exports = function createStorageHelpers(db) {
       db.run(`ALTER TABLE storage_placement_rules ADD COLUMN allowed_targets TEXT DEFAULT '[]'`, () => {});
       db.run(`ALTER TABLE storage_placement_rules ADD COLUMN allowed_sales_tiers TEXT DEFAULT '[]'`, () => {});
       db.run(`ALTER TABLE storage_placement_rules ADD COLUMN rack_length_m REAL DEFAULT 20`, () => {});
+      db.run(`ALTER TABLE storage_placement_rules ADD COLUMN walk_distance_m REAL DEFAULT 0`, () => {});
+      db.run(`ALTER TABLE storage_placement_rules ADD COLUMN round_trip_sec INTEGER DEFAULT 0`, () => {});
       db.run(`ALTER TABLE storage_placement_rules ADD COLUMN max_cubic_feet REAL DEFAULT 0`, () => {});
+      db.run(`ALTER TABLE storage_placement_rules ADD COLUMN rack_grid_count INTEGER DEFAULT 0`, () => {});
+      db.run(`ALTER TABLE storage_placement_rules ADD COLUMN sub_storage_type TEXT DEFAULT ''`, () => {});
+      db.run(`ALTER TABLE storage_placement_rules ADD COLUMN sub_rack_grid_count INTEGER DEFAULT 0`, () => {});
       db.run(`ALTER TABLE storage_placement_rules ADD COLUMN zone_role TEXT DEFAULT 'PICK'`, () => {});
 
       db.run(`
@@ -269,6 +483,7 @@ module.exports = function createStorageHelpers(db) {
           trade_type TEXT DEFAULT '',
           bin_code TEXT NOT NULL,
           qty INTEGER DEFAULT 0,
+          age INTEGER DEFAULT 0,
           floor TEXT DEFAULT '',
           area TEXT DEFAULT '',
           storage_type TEXT DEFAULT '',
@@ -285,6 +500,7 @@ module.exports = function createStorageHelpers(db) {
         )
       `);
 
+      db.run(`ALTER TABLE storage_audit_records ADD COLUMN age INTEGER DEFAULT 0`, () => {});
       db.run(`ALTER TABLE storage_audit_records ADD COLUMN monthly_sales REAL DEFAULT 0`, () => {});
       db.run(`ALTER TABLE storage_audit_records ADD COLUMN pick_days_m REAL DEFAULT 0`, () => {});
       db.run(`ALTER TABLE storage_audit_records ADD COLUMN zone_id TEXT DEFAULT ''`, () => {});
@@ -298,17 +514,19 @@ module.exports = function createStorageHelpers(db) {
         if (!err && row && row.cnt === 0) {
           const stmt = db.prepare(`
             INSERT INTO storage_placement_rules
-            (zone_name, floor, storage_type, area, x_start, x_end, y_start, y_end, layer_start, layer_end, allowed_trade, allowed_categories, allowed_targets, allowed_volumes, allowed_sales_tiers, rack_length_m, max_cubic_feet, zone_role, enabled, sort_order)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ALL', '[]', '[]', '[]', '[]', ?, 0, ?, 1, ?)
+            (zone_name, floor, storage_type, area, x_start, x_end, y_start, y_end, layer_start, layer_end, allowed_trade, allowed_categories, allowed_targets, allowed_volumes, allowed_sales_tiers, rack_length_m, walk_distance_m, round_trip_sec, max_cubic_feet, rack_grid_count, sub_storage_type, sub_rack_grid_count, zone_role, enabled, sort_order)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ALL', '[]', '[]', '[]', '[]', ?, 0, 0, 0, 0, '', 0, ?, 1, ?)
           `);
           DEFAULT_ZONE_ZONES.forEach((z, idx) => {
             stmt.run(z.zone_name, z.floor, z.storage_type, z.area, z.x_start, z.x_end, z.y_start, z.y_end, z.layer_start, z.layer_end, z.rack_length_m || 20, z.zone_role || 'PICK', idx * 100);
           });
           stmt.finalize(() => {
-            if (typeof callback === 'function') callback();
+            tablesEnsured = true;
+            migrateLegacy2FEastRules(callback);
           });
         } else {
-          if (typeof callback === 'function') callback();
+          tablesEnsured = true;
+          migrateLegacy2FEastRules(callback);
         }
       });
     });
@@ -322,6 +540,23 @@ module.exports = function createStorageHelpers(db) {
           return cb({
             ...DEFAULT_MODE_SETTINGS,
             ...parsed,
+            health_low_max: Number(parsed.health_low_max ?? 40),
+            health_tight_min: Number(parsed.health_tight_min ?? 85),
+            health_overload_min: Number(parsed.health_overload_min ?? 100),
+            walk_speed_mps: Math.max(0.2, Number(parsed.walk_speed_mps ?? 1.1)),
+            pick_sec_per_item: Math.max(0, Number(parsed.pick_sec_per_item ?? 12)),
+            elev_sec_7F: Math.max(0, Number(parsed.elev_sec_7F ?? 0)),
+            elev_sec_6F: Math.max(0, Number(parsed.elev_sec_6F ?? 45)),
+            elev_sec_8F: Math.max(0, Number(parsed.elev_sec_8F ?? 45)),
+            elev_sec_4F: Math.max(0, Number(parsed.elev_sec_4F ?? 90)),
+            elev_sec_3F: Math.max(0, Number(parsed.elev_sec_3F ?? 90)),
+            elev_sec_2F: Math.max(0, Number(parsed.elev_sec_2F ?? 110)),
+            elev_sec_1F: Math.max(0, Number(parsed.elev_sec_1F ?? 130)),
+            agv_single_sku_per_slot: parsed.agv_single_sku_per_slot !== false,
+            agv_slot_cf: Math.max(0.5, Number(parsed.agv_slot_cf ?? 7.1)),
+            drawer_slot_cf: Math.max(0.2, Number(parsed.drawer_slot_cf ?? 1.8)),
+            heavy_slot_cf: Math.max(1, Number(parsed.heavy_slot_cf ?? 39.8)),
+            slot_fill_rate_pct: Math.min(100, Math.max(20, Number(parsed.slot_fill_rate_pct ?? 80))),
             sku_groups: Array.isArray(parsed.sku_groups) && parsed.sku_groups.length > 0
               ? parsed.sku_groups
               : DEFAULT_SKU_GROUPS
@@ -330,6 +565,18 @@ module.exports = function createStorageHelpers(db) {
       }
       cb({ ...DEFAULT_MODE_SETTINGS, sku_groups: DEFAULT_SKU_GROUPS });
     });
+  }
+
+  function getFloorElevatorSec(floor, settings) {
+    const f = String(floor || '').toUpperCase().trim();
+    if (f.startsWith('7F')) return Number(settings.elev_sec_7F ?? 0);
+    if (f.startsWith('6F')) return Number(settings.elev_sec_6F ?? 45);
+    if (f.startsWith('8F')) return Number(settings.elev_sec_8F ?? 45);
+    if (f.startsWith('4F')) return Number(settings.elev_sec_4F ?? 90);
+    if (f.startsWith('3F')) return Number(settings.elev_sec_3F ?? 90);
+    if (f.startsWith('2F')) return Number(settings.elev_sec_2F ?? 110);
+    if (f.startsWith('1F')) return Number(settings.elev_sec_1F ?? 130);
+    return Number(settings.elev_sec_6F ?? 45);
   }
 
   function getCategoryDefinitions(cb) {
@@ -443,7 +690,6 @@ module.exports = function createStorageHelpers(db) {
     return targets;
   }
 
-  // 依據台灣才數公式 (長*寬*高 / 27000) 計算單筆庫存總才數
   function calcRecordCubicFeet(rec, exactInv) {
     const directTotal = Number(rec.total_cubic_feet || 0);
     if (directTotal > 0) return directTotal;
@@ -465,12 +711,17 @@ module.exports = function createStorageHelpers(db) {
     return 0;
   }
 
-  function loadAuditRecordsWithSales(cb) {
+  function loadAuditRecordsWithSales(cb, forceReload = false) {
+    const now = Date.now();
+    if (!forceReload && cacheStore.records && (now - cacheStore.recordsTs) < RECORDS_TTL_MS) {
+      return cb(null, cacheStore.records);
+    }
+
     db.all(`SELECT * FROM storage_audit_records`, [], (dErr, records) => {
       if (dErr) return cb(dErr, []);
       db.get(`SELECT imported_at FROM import_logs WHERE module_type = '80' ORDER BY id DESC LIMIT 1`, [], (lErr, latestLog) => {
         db.all(
-          `SELECT item_id, item_name, borrow_proc, location, qty, zone_id, zone_name, floor, floor_zone, loc_type, big_zone_id, big_zone, vol_type, vol_check, length, width, height, cubic_feet, total_cubic_feet, monthly_sales, pick_days_m, assigned_floor, remark FROM inventory`,
+          `SELECT item_id, item_name, borrow_proc, location, qty, age, zone_id, zone_name, floor, floor_zone, loc_type, big_zone_id, big_zone, vol_type, vol_check, length, width, height, cubic_feet, total_cubic_feet, monthly_sales, pick_days_m, assigned_floor, remark FROM inventory`,
           [],
           (iErr, invRows) => {
             const invByBinSku = new Map();
@@ -515,6 +766,7 @@ module.exports = function createStorageHelpers(db) {
                     trade_type: iv.borrow_proc || '',
                     bin_code: iv.location || '',
                     qty: Number(iv.qty || 0),
+                    age: Number(iv.age || 0),
                     floor: iv.floor || '',
                     area: iv.floor_zone || '',
                     storage_type: iv.loc_type || '',
@@ -531,6 +783,8 @@ module.exports = function createStorageHelpers(db) {
                     note: iv.remark || ''
                   };
                 });
+              cacheStore.records = mapped;
+              cacheStore.recordsTs = Date.now();
               return cb(null, mapped);
             }
 
@@ -549,9 +803,11 @@ module.exports = function createStorageHelpers(db) {
                 }
               }
               const totalCf = calcRecordCubicFeet(rec, exact);
+              const ageVal = Number(rec.age || (exact ? exact.age || 0 : 0));
 
               return {
                 ...rec,
+                age: ageVal,
                 zone_id: rec.zone_id || (exact ? exact.zone_id || '' : ''),
                 zone_name: rec.zone_name || (exact ? exact.zone_name || '' : ''),
                 vol_type: rec.vol_type || (exact ? exact.vol_type || '' : ''),
@@ -563,6 +819,8 @@ module.exports = function createStorageHelpers(db) {
               };
             });
 
+            cacheStore.records = enriched;
+            cacheStore.recordsTs = Date.now();
             cb(null, enriched);
           }
         );
@@ -572,6 +830,11 @@ module.exports = function createStorageHelpers(db) {
 
   return {
     requireSysAdmin,
+    invalidateCache,
+    getCachedReport,
+    setCachedReport,
+    getCachedLookup,
+    setCachedLookup,
     DEFAULT_CATEGORIES_CATALOG,
     DEFAULT_SKU_GROUPS,
     DEFAULT_MODE_SETTINGS,
@@ -580,9 +843,13 @@ module.exports = function createStorageHelpers(db) {
     normalizeBaseRackType,
     classifyRackSpecByCubicFeet,
     buildFloorRackInventory,
+    getUnitCfCatalog,
+    lookupSingleUnitCf,
+    computeRuleMaxCubicFeet,
     expandXRange,
     ensureTables,
     getModeSettings,
+    getFloorElevatorSec,
     getCategoryDefinitions,
     classifySalesTier,
     formatTierLabel,

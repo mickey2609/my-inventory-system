@@ -10,90 +10,164 @@
     />
 
     <div class="settings-split-grid">
-      <!-- 左側：月銷量級距門檻 ＋ 存放健康度門檻設定 -->
+      <!-- 左側：動線電梯參數 ＋ 儲位格數規則 ＋ 月銷與健康度門檻 -->
       <div class="panel-card" style="overflow-y: auto;">
         <div class="panel-head row-between">
-          <span>⚙️ 稽核與容量健康度參數設定</span>
+          <span>⚙️ 稽核、動線時間與儲位格數參數</span>
           <el-button size="mini" type="success" @click="$emit('save')">💾 儲存所有參數並重算</el-button>
         </div>
-        <div style="padding: 14px; display: flex; flex-direction: column; gap: 12px;">
+        <div style="padding: 12px; display: flex; flex-direction: column; gap: 11px;">
+          <!-- 🚶 步行速度與各樓層電梯時間自由參數設定 -->
+          <div class="section-box" style="border-color: #38bdf8;">
+            <div class="row-between" style="margin-bottom: 8px;">
+              <span class="text-blue font-bold" style="font-size: 13px;">
+                🚶 步行速度與各樓層電梯時間參數（自由調整）
+              </span>
+              <el-button size="mini" plain @click="resetMotionDefaults">↩️ 還原預設</el-button>
+            </div>
+
+            <div class="motion-grid-2">
+              <div class="motion-field">
+                <span class="mf-lbl">步行速度 (m/s)：</span>
+                <el-input-number v-model="modeSettings.walk_speed_mps" :min="0.3" :max="4.0" :step="0.1" :precision="1" size="mini" style="width: 105px;" />
+              </div>
+              <div class="motion-field">
+                <span class="mf-lbl">單筆揀貨 (秒/品)：</span>
+                <el-input-number v-model="modeSettings.pick_sec_per_item" :min="0" :max="180" :step="1" size="mini" style="width: 105px;" />
+              </div>
+              <div class="motion-field">
+                <span class="mf-lbl">7F 本層電梯 (秒)：</span>
+                <el-input-number v-model="modeSettings.elev_sec_7F" :min="0" :max="300" :step="5" size="mini" style="width: 105px;" />
+              </div>
+              <div class="motion-field">
+                <span class="mf-lbl">6F 單趟電梯 (秒)：</span>
+                <el-input-number v-model="modeSettings.elev_sec_6F" :min="0" :max="300" :step="5" size="mini" style="width: 105px;" />
+              </div>
+              <div class="motion-field">
+                <span class="mf-lbl">8F 單趟電梯 (秒)：</span>
+                <el-input-number v-model="modeSettings.elev_sec_8F" :min="0" :max="300" :step="5" size="mini" style="width: 105px;" />
+              </div>
+              <div class="motion-field">
+                <span class="mf-lbl">4F 單趟電梯 (秒)：</span>
+                <el-input-number v-model="modeSettings.elev_sec_4F" :min="0" :max="300" :step="5" size="mini" style="width: 105px;" />
+              </div>
+              <div class="motion-field">
+                <span class="mf-lbl">3F 單趟電梯 (秒)：</span>
+                <el-input-number v-model="modeSettings.elev_sec_3F" :min="0" :max="300" :step="5" size="mini" style="width: 105px;" />
+              </div>
+              <div class="motion-field">
+                <span class="mf-lbl">2F 單趟電梯 (秒)：</span>
+                <el-input-number v-model="modeSettings.elev_sec_2F" :min="0" :max="300" :step="5" size="mini" style="width: 105px;" />
+              </div>
+              <div class="motion-field">
+                <span class="mf-lbl">1F 單趟電梯 (秒)：</span>
+                <el-input-number v-model="modeSettings.elev_sec_1F" :min="0" :max="300" :step="5" size="mini" style="width: 105px;" />
+              </div>
+            </div>
+            <div class="text-dim" style="font-size: 11px; margin-top: 6px; line-height: 1.45;">
+              ※ 此參數會同步套用至「平面圖行走距離／往返時間熱區」、「三模式步行時間」與「動態路線模擬」。
+            </div>
+          </div>
+
+          <!-- 📦 應放儲位數精算規則（純 AGV 層架禁前後並放；紙抽/中型層架(格)/小藍格除外） -->
+          <div class="section-box">
+            <div class="text-blue font-bold" style="margin-bottom: 8px; font-size: 13px;">
+              📦 應放儲位數精算參數（純 AGV 層架禁前後並放）
+            </div>
+            <div style="margin-bottom: 8px;">
+              <el-checkbox v-model="modeSettings.agv_single_sku_per_slot" size="mini">
+                <strong>純 AGV 層架「1 格限放 1 品」（禁止不同商品前後擺放）</strong>
+              </el-checkbox>
+              <div class="text-dim" style="font-size: 11px; margin-top: 3px; padding-left: 20px;">
+                ※ <strong>AGV層架-紙抽、中型層架(格)、小藍格</strong> 及重型架／落地除外，允許依有效才數並放。
+              </div>
+            </div>
+            <div class="motion-grid-2">
+              <div class="motion-field">
+                <span class="mf-lbl">AGV 單格基準 (才)：</span>
+                <el-input-number v-model="modeSettings.agv_slot_cf" :min="0.5" :max="30" :step="0.5" :precision="1" size="mini" style="width: 100px;" />
+              </div>
+              <div class="motion-field">
+                <span class="mf-lbl">紙抽/小格基準 (才)：</span>
+                <el-input-number v-model="modeSettings.drawer_slot_cf" :min="0.2" :max="10" :step="0.2" :precision="1" size="mini" style="width: 100px;" />
+              </div>
+              <div class="motion-field">
+                <span class="mf-lbl">重型架單格基準 (才)：</span>
+                <el-input-number v-model="modeSettings.heavy_slot_cf" :min="5" :max="100" :step="1" :precision="1" size="mini" style="width: 100px;" />
+              </div>
+              <div class="motion-field">
+                <span class="mf-lbl">安全裝填係數 (%)：</span>
+                <el-input-number v-model="modeSettings.slot_fill_rate_pct" :min="30" :max="100" :step="5" size="mini" style="width: 100px;" />
+              </div>
+            </div>
+          </div>
+
           <!-- 🩺 存放健康度（才數使用率）門檻參數設定 -->
           <div class="section-box">
-            <div class="text-blue font-bold" style="margin-bottom: 10px; font-size: 13px;">
+            <div class="text-blue font-bold" style="margin-bottom: 8px; font-size: 13px;">
               🩺 存放健康度（才數使用率 = 已用才數 ÷ 設定才數上限）
             </div>
-            <div class="tier-cfg-item" style="margin-bottom: 8px;">
-              <span class="health-pill health-low" style="width: 85px; text-align: center;">🟡 偏低</span>
+            <div class="tier-cfg-item" style="margin-bottom: 6px;">
+              <span class="health-pill health-low" style="width: 82px; text-align: center;">🟡 偏低</span>
               <span>使用率 &lt;</span>
               <el-input-number
                 v-model="modeSettings.health_low_max"
                 :min="1"
                 :max="Math.max(2, Number(modeSettings.health_tight_min || 85) - 1)"
                 size="mini"
-                style="width: 115px;"
+                style="width: 105px;"
               />
-              <span class="text-dim">%（空間過剩）</span>
+              <span class="text-dim">%</span>
             </div>
-            <div class="tier-cfg-item" style="margin-bottom: 8px;">
-              <span class="health-pill health-ok" style="width: 85px; text-align: center;">🟢 健康</span>
-              <span>使用率 <strong>{{ modeSettings.health_low_max ?? 40 }}%</strong> ~ <strong>{{ Number((Number(modeSettings.health_tight_min ?? 85) - 0.1).toFixed(1)) }}%</strong></span>
-              <span class="text-dim">（黃金水位）</span>
+            <div class="tier-cfg-item" style="margin-bottom: 6px;">
+              <span class="health-pill health-ok" style="width: 82px; text-align: center;">🟢 健康</span>
+              <span><strong>{{ modeSettings.health_low_max ?? 40 }}%</strong> ~ <strong>{{ Number((Number(modeSettings.health_tight_min ?? 85) - 0.1).toFixed(1)) }}%</strong></span>
             </div>
-            <div class="tier-cfg-item" style="margin-bottom: 8px;">
-              <span class="health-pill health-tight" style="width: 85px; text-align: center;">🟠 緊繃</span>
+            <div class="tier-cfg-item" style="margin-bottom: 6px;">
+              <span class="health-pill health-tight" style="width: 82px; text-align: center;">🟠 緊繃</span>
               <span>使用率 ≥</span>
               <el-input-number
                 v-model="modeSettings.health_tight_min"
                 :min="Math.min(99, Number(modeSettings.health_low_max || 40) + 1)"
                 :max="100"
                 size="mini"
-                style="width: 115px;"
+                style="width: 105px;"
               />
               <span class="text-dim">% ~ 100%</span>
             </div>
             <div class="tier-cfg-item">
-              <span class="health-pill health-overload" style="width: 85px; text-align: center;">🔴 超載</span>
+              <span class="health-pill health-overload" style="width: 82px; text-align: center;">🔴 超載</span>
               <span>使用率 &gt; <strong>100%</strong></span>
-              <span class="text-dim">（超過設定上限）</span>
             </div>
           </div>
 
           <!-- 🔥 月銷量級距門檻參數設定 -->
           <div class="section-box">
-            <div class="text-blue font-bold" style="margin-bottom: 10px; font-size: 13px;">
+            <div class="text-blue font-bold" style="margin-bottom: 8px; font-size: 13px;">
               🔥 第四順位｜月銷量級距門檻參數設定
             </div>
-            <div class="tier-cfg-item" style="margin-bottom: 8px;">
-              <span class="tier-pill tier-A" style="width: 85px; text-align: center;">A級爆品</span>
+            <div class="tier-cfg-item" style="margin-bottom: 6px;">
+              <span class="tier-pill tier-A" style="width: 82px; text-align: center;">A級爆品</span>
               <span>近月銷量 ≥</span>
-              <el-input-number v-model="modeSettings.tierA_min" :min="2" size="mini" style="width: 115px;" />
+              <el-input-number v-model="modeSettings.tierA_min" :min="2" size="mini" style="width: 105px;" />
               <span class="text-dim">件 / 月</span>
             </div>
-            <div class="tier-cfg-item" style="margin-bottom: 8px;">
-              <span class="tier-pill tier-B" style="width: 85px; text-align: center;">B級常銷</span>
+            <div class="tier-cfg-item" style="margin-bottom: 6px;">
+              <span class="tier-pill tier-B" style="width: 82px; text-align: center;">B級常銷</span>
               <span>近月銷量 ≥</span>
-              <el-input-number v-model="modeSettings.tierB_min" :min="1" size="mini" style="width: 115px;" />
+              <el-input-number v-model="modeSettings.tierB_min" :min="1" size="mini" style="width: 105px;" />
               <span class="text-dim">件（~ {{ modeSettings.tierA_min - 1 }} 件）</span>
             </div>
-            <div class="tier-cfg-item" style="margin-bottom: 8px;">
-              <span class="tier-pill tier-C" style="width: 85px; text-align: center;">C級慢銷</span>
+            <div class="tier-cfg-item" style="margin-bottom: 6px;">
+              <span class="tier-pill tier-C" style="width: 82px; text-align: center;">C級慢銷</span>
               <span>近月銷量 ≥</span>
-              <el-input-number v-model="modeSettings.tierC_min" :min="1" size="mini" style="width: 115px;" />
+              <el-input-number v-model="modeSettings.tierC_min" :min="1" size="mini" style="width: 105px;" />
               <span class="text-dim">件（~ {{ modeSettings.tierB_min - 1 }} 件）</span>
             </div>
             <div class="tier-cfg-item">
-              <span class="tier-pill tier-D" style="width: 85px; text-align: center;">D級滯銷</span>
+              <span class="tier-pill tier-D" style="width: 82px; text-align: center;">D級滯銷</span>
               <span class="text-dim">近月銷量 = 0 件 / 月（系統自動歸類）</span>
             </div>
-          </div>
-
-          <div class="rule-guide-box">
-            <div class="text-blue font-bold" style="margin-bottom: 4px;">📋 儲位規則稽核優先順序說明：</div>
-            <div>1. <strong>FIFO 庫齡防混放</strong>：同儲位同商品出現不同庫齡即標記異常。</div>
-            <div>2. <strong>第一順位（借 / 採）</strong>：核對儲位允許借或採。</div>
-            <div>3. <strong>第二順位（商品ID**區 ＞ 區名 ＞ 大區名）</strong>：專區強制優先。</div>
-            <div>4. <strong>第三順位（材積判斷）</strong>：核對小材積／大材積／超大材。</div>
-            <div>5. <strong>第四順位（月銷量級距）</strong>：依上方月銷門檻檢查。</div>
           </div>
         </div>
       </div>
@@ -122,7 +196,6 @@
         </div>
 
         <div class="sku-group-workspace">
-          <!-- 左側專區清單 -->
           <div class="sku-group-list">
             <div
               v-for="(grp, gIdx) in modeSettings.sku_groups"
@@ -136,7 +209,6 @@
             </div>
           </div>
 
-          <!-- 右側選定專區編輯 -->
           <div v-if="currentSkuGroup" class="sku-group-editor">
             <div class="row-between" style="margin-bottom: 10px;">
               <div style="display: flex; align-items: center; gap: 8px; flex: 1;">
@@ -148,7 +220,6 @@
               </el-button>
             </div>
 
-            <!-- 批次貼上商品 ID -->
             <div class="batch-paste-box">
               <div class="row-between" style="margin-bottom: 6px;">
                 <label class="m-lbl" style="margin: 0;">📋 批次貼上商品ID（可從 Excel 直接複製整欄貼上，支援換行 / 逗號 / 空白分隔）：</label>
@@ -164,7 +235,6 @@
               />
             </div>
 
-            <!-- 已綁定明細表頭與過濾 -->
             <div class="row-between" style="margin: 10px 0 6px;">
               <span class="text-dim" style="font-size: 12px;">
                 目前已納入【{{ currentSkuGroup.name }}】的商品明細（共 <strong>{{ (currentSkuGroup.skus || []).length }}</strong> 筆）：
@@ -271,6 +341,18 @@ export default {
     }
   },
   methods: {
+    resetMotionDefaults() {
+      this.modeSettings.walk_speed_mps = 1.1
+      this.modeSettings.pick_sec_per_item = 12
+      this.modeSettings.elev_sec_7F = 0
+      this.modeSettings.elev_sec_6F = 45
+      this.modeSettings.elev_sec_8F = 45
+      this.modeSettings.elev_sec_4F = 90
+      this.modeSettings.elev_sec_3F = 90
+      this.modeSettings.elev_sec_2F = 110
+      this.modeSettings.elev_sec_1F = 130
+      ElMessage.info('已還原為預設步行速度與電梯秒數，請記得點擊「儲存所有參數並重算」')
+    },
     selectGroup(idx) {
       this.activeSkuGroupIdx = idx
       this.skuFilterKeyword = ''
@@ -414,7 +496,7 @@ export default {
 
 <style scoped>
 .tab-content { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
-.settings-split-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 425px 1fr; gap: 10px; }
+.settings-split-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 455px 1fr; gap: 10px; }
 
 .panel-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
 .panel-head { background: #0f172a; padding: 7px 12px; font-size: 13px; font-weight: bold; border-bottom: 1px solid #334155; flex-shrink: 0; }
@@ -424,19 +506,25 @@ export default {
   background: #0f172a;
   border: 1px solid #334155;
   border-radius: 6px;
-  padding: 11px 12px;
+  padding: 10px 12px;
 }
 
-.tier-cfg-item { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #f8fafc; flex-wrap: wrap; }
-.rule-guide-box {
-  background: #0f172a;
-  border: 1px solid #334155;
-  border-radius: 6px;
-  padding: 10px 12px;
-  font-size: 12px;
-  color: #cbd5e1;
-  line-height: 1.65;
+.motion-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px 10px;
 }
+.motion-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 11.5px;
+  color: #e2e8f0;
+}
+.mf-lbl { white-space: nowrap; }
+
+.tier-cfg-item { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #f8fafc; flex-wrap: wrap; }
 
 .health-pill { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: bold; white-space: nowrap; }
 .health-ok { background: rgba(74, 222, 128, 0.16); color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.4); }

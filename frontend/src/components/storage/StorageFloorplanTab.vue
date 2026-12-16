@@ -18,8 +18,9 @@
 
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
           <span class="text-dim" style="font-size: 12px;">🎨 著色視角：</span>
-          <el-select v-model="mapColorMode" size="mini" style="width: 245px;" @change="onColorModeChange">
+          <el-select v-model="mapColorMode" size="mini" style="width: 265px;" @change="onColorModeChange">
             <el-option label="預設（全部異常總覽）" value="DEFAULT" />
+            <el-option label="🚶 依行走距離／往返時間（黃金儲位分級）" value="WALK_DISTANCE" />
             <el-option label="🔄 依借／採規則與異常" value="TRADE_TYPE" />
             <el-option label="⚠️ FIFO 庫齡混放專查" value="FIFO_MIXED" />
             <el-option label="🗂️ 依專區／區名／大區設定與異常" value="CATEGORY" />
@@ -102,7 +103,13 @@
           </div>
         </div>
 
-        <div v-if="mapColorMode === 'PLANNING_SANDBOX'" class="fp-legend">
+        <div v-if="mapColorMode === 'WALK_DISTANCE'" class="fp-legend">
+          <span class="leg-item"><i class="leg-dot dot-cat"></i> 🥇 T1 頂級黃金 (&lt;60秒)</span>
+          <span class="leg-item"><i class="leg-dot dot-buy"></i> 🥈 T2 次級黃金 (60~119秒)</span>
+          <span class="leg-item"><i class="leg-dot dot-borrow"></i> 🥉 T3 一般儲位 (120~179秒)</span>
+          <span class="leg-item"><i class="leg-dot dot-err"></i> 📦 T4 遠端儲位 (≥180秒)</span>
+        </div>
+        <div v-else-if="mapColorMode === 'PLANNING_SANDBOX'" class="fp-legend">
           <span class="leg-item"><i class="leg-dot dot-cat"></i> 已規劃大區（含才數容量條）</span>
           <span class="leg-item"><i class="leg-dot dot-borrow"></i> 沙盤試算變更中</span>
           <span class="leg-item"><i class="leg-dot dot-err"></i> 規劃才數超載 (&gt;100%)</span>
@@ -455,9 +462,9 @@
               🔒 本區已開啟「防異動鎖定」，平面圖與規則總表皆鎖定保護中；若需修改請先於上方工具列關閉鎖定。
             </div>
             <div class="text-dim" style="font-size: 12px; margin-top: 8px; line-height: 1.6;">
-              • <strong>單段設定 / 存放健康度</strong>：點擊任一貨架，於右側檢視該排<strong>存放才數健康度</strong>或調整規則<br />
+              • <strong>單段設定 / 存放健康度 / 動線時間</strong>：點擊任一貨架，於右側檢視或微調<br />
               <template v-if="canEditCurrentZone">
-                • <strong>拖曳框選多排</strong>：直接在平面圖上<strong>按住滑鼠左鍵圈選</strong>多段貨架，即可一次批次設定格數與規則！
+                • <strong>拖曳框選多排</strong>：直接在平面圖上<strong>按住滑鼠左鍵圈選</strong>多段貨架，即可一次批次設定格數、行走距離與規則！
               </template>
             </div>
           </div>
@@ -469,6 +476,9 @@
                 {{ currentRuleFloorKey }}<span v-if="currentZoneAreaCode"> ({{ currentZoneAreaCode }}區)</span> - {{ selectedMapRacks[0].xCode }} 排
               </div>
               <div class="text-dim" style="font-size: 11px;">完整標示：{{ selectedMapRacks[0].label }}</div>
+              <div style="font-size: 11.5px; color: #fde047; margin-top: 3px; font-weight: bold;">
+                🚶 往返距離：{{ selectedRackMotion.roundTripM }} m ｜ ⏱️ 往返時間：{{ selectedRackMotion.roundTripSec }} 秒（{{ selectedRackMotion.tier }}）
+              </div>
             </div>
 
             <!-- 庫存統計 ＋ 存放才數與存放健康度卡片 -->
@@ -675,6 +685,33 @@
                 </div>
               </div>
 
+              <!-- 🚶 往返行走距離與往返時間手動微調（0 = 依平面圖座標＋系統參數自動計算） -->
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
+                <div>
+                  <label class="m-lbl" title="填 0 代表依平面圖座標自動計算">🚶 往返距離 (m｜0=自動)：</label>
+                  <el-input-number
+                    v-model="mapEditRule.walk_distance_m"
+                    :min="0"
+                    :max="2000"
+                    :step="5"
+                    :precision="1"
+                    size="mini"
+                    style="width: 100%;"
+                  />
+                </div>
+                <div>
+                  <label class="m-lbl" title="填 0 代表依距離÷步速＋電梯秒數自動計算">⏱️ 往返時間 (秒｜0=自動)：</label>
+                  <el-input-number
+                    v-model="mapEditRule.round_trip_sec"
+                    :min="0"
+                    :max="3600"
+                    :step="5"
+                    size="mini"
+                    style="width: 100%;"
+                  />
+                </div>
+              </div>
+
               <label class="m-lbl">① 第一順位｜允許借 / 採：</label>
               <el-select v-model="mapEditRule.allowed_trade" size="mini" style="width: 100%; margin-bottom: 8px;">
                 <el-option label="借採皆可" value="ALL" />
@@ -762,6 +799,7 @@
                   </strong>
                 </div>
                 <div>• 設定存放才數：<strong>{{ Number(mapEditRule.max_cubic_feet || 0) > 0 ? `${mapEditRule.max_cubic_feet} 才` : '未設定' }}</strong></div>
+                <div>• 往返動線預估：<strong>{{ selectedRackMotion.roundTripM }}m / {{ selectedRackMotion.roundTripSec }}秒（{{ selectedRackMotion.tier }}）</strong></div>
                 <div>• 格號範圍：<strong>{{ mapEditRule.y_start }} ~ {{ mapEditRule.y_end }}</strong></div>
                 <div>• 層別範圍：<strong>{{ mapEditRule.layer_start }} ~ {{ mapEditRule.layer_end }}</strong></div>
                 <div>• 區域用途：<strong>{{ zoneRoleLabelMap[mapEditRule.zone_role] || '撿貨區' }}</strong></div>
@@ -892,6 +930,41 @@
                   size="mini"
                   style="width: 100%; margin-bottom: 8px;"
                 />
+
+                <!-- 批次設定往返行走距離與往返時間 -->
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
+                  <div>
+                    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
+                      <label class="m-lbl" style="margin: 0;">🚶 往返距離(m)：</label>
+                      <el-checkbox v-model="mapBatchForm.applyWalkDist" size="mini">套用</el-checkbox>
+                    </div>
+                    <el-input-number
+                      v-model="mapBatchForm.walk_distance_m"
+                      :disabled="!mapBatchForm.applyWalkDist"
+                      :min="0"
+                      :max="2000"
+                      :step="5"
+                      :precision="1"
+                      size="mini"
+                      style="width: 100%;"
+                    />
+                  </div>
+                  <div>
+                    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
+                      <label class="m-lbl" style="margin: 0;">⏱️ 往返秒數：</label>
+                      <el-checkbox v-model="mapBatchForm.applyRoundTripSec" size="mini">套用</el-checkbox>
+                    </div>
+                    <el-input-number
+                      v-model="mapBatchForm.round_trip_sec"
+                      :disabled="!mapBatchForm.applyRoundTripSec"
+                      :min="0"
+                      :max="3600"
+                      :step="5"
+                      size="mini"
+                      style="width: 100%;"
+                    />
+                  </div>
+                </div>
 
                 <label class="m-lbl">① 第一順位｜允許借 / 採：</label>
                 <el-select v-model="mapBatchForm.allowed_trade" size="mini" style="width: 100%; margin-bottom: 8px;">
@@ -1289,6 +1362,8 @@ export default {
         layer_end: 'Z',
         zone_role: 'PICK',
         rack_length_m: 20,
+        walk_distance_m: 0,
+        round_trip_sec: 0,
         max_cubic_feet: 0,
         rack_grid_count: 0,
         hasSubRack: false,
@@ -1313,6 +1388,10 @@ export default {
         max_cubic_feet: 60,
         applyLength: false,
         rack_length_m: 20,
+        applyWalkDist: false,
+        walk_distance_m: 0,
+        applyRoundTripSec: false,
+        round_trip_sec: 0,
         allowed_trade: 'KEEP',
         target_type: 'KEEP',
         allowed_targets: [],
@@ -1354,7 +1433,8 @@ export default {
         CATEGORY: '專區/區名/大區異常',
         VOLUME_TYPE: '材積判斷異常',
         SALES_TIER: '月銷級距異常',
-        ZONE_ROLE: '關閉區違規異常'
+        ZONE_ROLE: '關閉區違規異常',
+        WALK_DISTANCE: '動線距離分級'
       }
       return map[this.mapColorMode] || '全部異常'
     },
@@ -1561,10 +1641,11 @@ export default {
         return rawLabel
       }
 
-      const decorateRack = (xCode, rawLabel, effectiveLabel, widthPx = 0) => {
+      const decorateRack = (xCode, rawLabel, effectiveLabel, widthPx = 0, rawGeom = null) => {
         const rule = this.findMatchedRuleForRack({ xCode, label: rawLabel })
         const xStat = this.computeSegmentStats(xCode, rawLabel, hasSlot)
         const zRole = rule?.zone_role || zoneObj.defaultRole || 'PICK'
+        const motion = this.calcNodeMotionMetrics(rawGeom, rule)
 
         const modeExceptions = this.filterRackExceptions({ xCode, label: rawLabel }, this.mapColorMode)
         const modeErrCnt = modeExceptions.length
@@ -1581,7 +1662,13 @@ export default {
         let customBg = ''
         let capPct = maxCf > 0 ? Number(((usedCf / maxCf) * 100).toFixed(1)) : null
 
-        if (this.mapColorMode === 'PLANNING_SANDBOX') {
+        if (this.mapColorMode === 'WALK_DISTANCE') {
+          if (zRole === 'CLOSED') statusClass = 'fp-status-closed'
+          else if (motion.roundTripSec < 60) statusClass = 'fp-status-cat'
+          else if (motion.roundTripSec < 120) statusClass = 'fp-status-buy'
+          else if (motion.roundTripSec < 180) statusClass = 'fp-status-borrow'
+          else statusClass = 'fp-status-err'
+        } else if (this.mapColorMode === 'PLANNING_SANDBOX') {
           if (zRole === 'CLOSED') {
             statusClass = 'fp-status-closed'
           } else if (targets.length > 0) {
@@ -1636,18 +1723,22 @@ export default {
         const layerText = rule ? `（${rule.y_start || '001'}~${rule.y_end || '999'}座 ${rule.layer_start || 'A'}~${rule.layer_end || 'Z'}層）` : ''
         const targetText = targets.length ? `｜${draft ? '[沙盤]' : ''}限定：${targets.map(this.formatTargetToken).join('、')}` : ''
         const volText = vols.length ? `｜材積：${vols.join('/')}` : ''
+        const motionText = `\n🚶 往返動線：${motion.roundTripM}m / ${motion.roundTripSec}秒（${motion.tier}）`
         const cfText = `\n存放才數：${usedCf} / ${maxCf > 0 ? maxCf + ' 才' : '未設定'}（${health.label}）`
         const ruleText = rule
           ? `用途：【${roleLabel}】${layerText}${stTypeText}｜借採：${rule.allowed_trade === 'ALL' ? '皆可' : '僅限' + rule.allowed_trade}${targetText}${volText}${rule.allowed_sales_tiers?.length ? '｜月銷：' + rule.allowed_sales_tiers.join('/') + '級' : ''}`
           : `預設用途：【${roleLabel}】（尚未建立獨立規則）${targetText}`
-        const statText = xStat ? `\n現況：${xStat.skuCount || 0} 品項 / ${(xStat.pcs || 0).toLocaleString()} PCS（${this.activeExceptionFilterHint}：${modeErrCnt} 筆）${cfText}` : cfText
+        const statText = xStat ? `\n現況：${xStat.skuCount || 0} 品項 / ${(xStat.pcs || 0).toLocaleString()} PCS（${this.activeExceptionFilterHint}：${modeErrCnt} 筆）${cfText}${motionText}` : `${cfText}${motionText}`
 
         const isCustomizedLabel = effectiveLabel !== rawLabel
         const m = String(effectiveLabel).match(/80([A-Z0-9]{2,4}\d{2,3})/)
         const baseShort = (widthPx >= 110 || isCustomizedLabel) ? effectiveLabel : (m ? m[1] : xCode)
-        const sandboxBadge = (this.mapColorMode === 'PLANNING_SANDBOX' && targets.length > 0 && widthPx >= 85)
-          ? `${baseShort}｜${this.formatTargetToken(targets[0]).replace(/^(大區|區):/, '')}`
-          : baseShort
+        let displayShort = baseShort
+        if (this.mapColorMode === 'WALK_DISTANCE' && widthPx >= 75) {
+          displayShort = `${baseShort} (${motion.roundTripSec}s)`
+        } else if (this.mapColorMode === 'PLANNING_SANDBOX' && targets.length > 0 && widthPx >= 85) {
+          displayShort = `${baseShort}｜${this.formatTargetToken(targets[0]).replace(/^(大區|區):/, '')}`
+        }
 
         return {
           statusClass,
@@ -1655,7 +1746,7 @@ export default {
           capPct,
           hasError: modeErrCnt > 0,
           tooltip: `${effectiveLabel}（排號 ${xCode}）\n${ruleText}${statText}`,
-          shortLabel: sandboxBadge
+          shortLabel: displayShort
         }
       }
 
@@ -1692,13 +1783,14 @@ export default {
           const w = rk.w * px - 1
           const h = rk.h * px - 1
           const effectiveLabel = resolveEffectiveLabel(rk.xCode, rk.label)
-          const dec = decorateRack(rk.xCode, rk.label, effectiveLabel, w)
+          const dec = decorateRack(rk.xCode, rk.label, effectiveLabel, w, rk)
           nodes.push({
             uid: `${zoneObj.id}-rk-${rkIdx}`,
             left: padLeft + rk.x * px,
             top: padTop + rk.y * px,
             width: w,
             height: h,
+            rawGeom: rk,
             label: effectiveLabel,
             rawLabel: rk.label,
             shortLabel: dec.shortLabel,
@@ -1789,13 +1881,14 @@ export default {
         }
 
         const effectiveLabel = isRack ? resolveEffectiveLabel(xCode, label) : label
-        const dec = isRack ? decorateRack(xCode, label, effectiveLabel, w) : { statusClass: '', customBg: '', capPct: null, hasError: false, tooltip: label, shortLabel: label }
+        const dec = isRack ? decorateRack(xCode, label, effectiveLabel, w, null) : { statusClass: '', customBg: '', capPct: null, hasError: false, tooltip: label, shortLabel: label }
         return {
           uid: `${zoneObj.id}-c-${cIdx}`,
           left,
           top,
           width: w,
           height: h,
+          rawGeom: null,
           label: effectiveLabel,
           rawLabel: label,
           shortLabel: dec.shortLabel,
@@ -1829,6 +1922,15 @@ export default {
     selectedRackFilteredExceptions() {
       if (this.selectedMapRacks.length !== 1) return []
       return this.filterRackExceptions(this.selectedMapRacks[0], this.mapColorMode)
+    },
+    selectedRackMotion() {
+      if (this.selectedMapRacks.length !== 1) return { roundTripM: 0, roundTripSec: 0, tier: '-' }
+      const rk = this.selectedMapRacks[0]
+      const draftRule = {
+        walk_distance_m: Number(this.mapEditRule.walk_distance_m || 0),
+        round_trip_sec: Math.round(Number(this.mapEditRule.round_trip_sec || 0))
+      }
+      return this.calcNodeMotionMetrics(rk.rawGeom, draftRule)
     },
     selectedRackStats() {
       if (this.selectedMapRacks.length !== 1) {
@@ -1870,6 +1972,47 @@ export default {
     window.removeEventListener('mouseup', this.onCanvasMouseUp)
   },
   methods: {
+    // 計算單段儲位的往返行走距離(m)與往返秒數（若有手動設定則優先採用，否則依平面圖座標＋系統自由參數自動精算）
+    calcNodeMotionMetrics(rawGeom, rule) {
+      const fl = String(this.currentRuleFloorKey || this.selectedMapFloor || '7F').trim()
+      const speed = Math.max(0.2, Number(this.modeSettings.walk_speed_mps ?? 1.1))
+      const getElev = (f) => {
+        if (f.startsWith('7F')) return Number(this.modeSettings.elev_sec_7F ?? 0)
+        if (f.startsWith('6F')) return Number(this.modeSettings.elev_sec_6F ?? 45)
+        if (f.startsWith('8F')) return Number(this.modeSettings.elev_sec_8F ?? 45)
+        if (f.startsWith('4F')) return Number(this.modeSettings.elev_sec_4F ?? 90)
+        if (f.startsWith('3F')) return Number(this.modeSettings.elev_sec_3F ?? 90)
+        if (f.startsWith('2F')) return Number(this.modeSettings.elev_sec_2F ?? 110)
+        return Number(this.modeSettings.elev_sec_1F ?? 130)
+      }
+      const elevSec = getElev(fl)
+      const customDist = Number(rule?.walk_distance_m || 0)
+      const customSec = Math.round(Number(rule?.round_trip_sec || 0))
+
+      let roundTripM = 0
+      let roundTripSec = 0
+      if (customDist > 0 || customSec > 0) {
+        roundTripM = customDist > 0 ? Number(customDist.toFixed(1)) : Number((Math.max(0, customSec - elevSec) * speed).toFixed(1))
+        roundTripSec = customSec > 0 ? customSec : Math.round(roundTripM / speed + elevSec)
+      } else {
+        const zId = String(this.currentZoneObj?.id || '')
+        const zoneOffset = zId.includes('-B') ? 35 : (zId.includes('-C') ? 70 : (zId.includes('-D') ? 105 : 0))
+        const rx = Number(rawGeom?.x ?? 15)
+        const ry = Number(rawGeom?.y ?? 15)
+        const rw = Number(rawGeom?.w ?? 1)
+        const rh = Number(rawGeom?.h ?? 1)
+        const lenM = Math.max(rw, rh)
+        const oneWayM = fl.startsWith('7F')
+          ? (Math.abs(86 - (rx + rw)) + Math.abs(30 - (zoneOffset + ry)) + lenM * 0.4)
+          : (38 + zoneOffset * 0.35 + Math.abs(rx - 8) + Math.abs(ry - 12) + lenM * 0.4)
+        roundTripM = Number((oneWayM * 2).toFixed(1))
+        roundTripSec = Math.round(roundTripM / speed + elevSec)
+      }
+      const tier = roundTripSec < 60
+        ? '🥇 T1頂級黃金'
+        : (roundTripSec < 120 ? '🥈 T2次級黃金' : (roundTripSec < 180 ? '🥉 T3一般區' : '📦 T4遠端區'))
+      return { roundTripM, roundTripSec, tier }
+    },
     // 計算指定一組貨架節點的嚴格加總統計（以「排號|Y座|層別」為最小粒度去重，確保全圈選與逐條點選加總 100% 一致）
     aggregateRacksReconcile(rackNodes, roleShort = '', roleHint = '') {
       const nodes = (rackNodes || []).filter(n => n && n.isRack && n.xCode)
@@ -1887,7 +2030,6 @@ export default {
       let totalPcs = 0
       let binRows = 0
       let usedCf = 0
-      // 以「xCode|y|layer」精準去重，避免重疊座號重複計算，也絕不漏算任何一層
       const countedBinLayers = new Set()
       const countedWholeSlots = new Set()
       const countedWholeXRows = new Set()
@@ -2003,7 +2145,7 @@ export default {
       })
     },
     matchesColorModeException(ex, mode = this.mapColorMode) {
-      if (!mode || mode === 'DEFAULT' || mode === 'CUBIC_HEALTH' || mode === 'PLANNING_SANDBOX') return true
+      if (!mode || mode === 'DEFAULT' || mode === 'CUBIC_HEALTH' || mode === 'PLANNING_SANDBOX' || mode === 'WALK_DISTANCE') return true
       const reason = ex.reason || ''
       if (mode === 'TRADE_TYPE') return reason.includes('借/採不符')
       if (mode === 'FIFO_MIXED') return ex.fifoMixed || reason.includes('FIFO 庫齡混放')
@@ -2358,7 +2500,6 @@ export default {
       const box = this.dragBoxRect
       return node.left <= box.right && (node.left + node.width) >= box.left && node.top <= box.bottom && (node.top + node.height) >= box.top
     },
-    // 判斷目前分區底圖裡，同一個 xCode 是否被切成多段（例如 3F E07 分左右兩段、6F K05 分三段）
     getSegmentCountForXCode(xCode) {
       const zoneObj = this.currentZoneObj
       const floorData = this.currentFloorModule
@@ -2375,7 +2516,6 @@ export default {
       }
       return 1
     },
-    // 取得該段貨架最終有效的 Y 軸起訖（優先採用該段專屬區間，確保多段切割排號如 L03~L30 上下段各自獨立計算）
     getEffectiveYBounds(rackObj) {
       const xCode = rackObj.xCode
       const rawLbl = rackObj.rawLabel || rackObj.label
@@ -2387,12 +2527,10 @@ export default {
       const hasSpecificSingleRuleY = Boolean(matchedRule && matchedRule.x_start === matchedRule.x_end && (ruleY2 - ruleY1 < 900))
       const segCount = this.getSegmentCountForXCode(xCode)
 
-      // 1. 單段整排：只要有單排規則就直接採用規則的 Y 軸區間
       if (segCount <= 1 && hasSpecificSingleRuleY) {
         return { hasEffectiveY: true, effYStart: ruleY1, effYEnd: ruleY2 }
       }
 
-      // 2. 多段切割排號（如 6F-D 的 L03~L30 分上下兩段）：嚴格限制規則必須屬於該段（span 差距 <= 12），絕不讓跨段規則覆蓋
       if (segCount > 1 && range.hasYRange) {
         if (hasSpecificSingleRuleY) {
           const overlapStart = Math.max(range.yStart, ruleY1)
@@ -2430,7 +2568,6 @@ export default {
           const aSingle = a.x_start === a.x_end ? 1 : 0
           const bSingle = b.x_start === b.x_end ? 1 : 0
           if (bSingle !== aSingle) return bSingle - aSingle
-          // 若同排有兩條單排規則，優先挑選 Y 軸區間與該段最吻合者
           if (range.hasYRange) {
             const aY1 = Math.min(parseInt(a.y_start || '0', 10), parseInt(a.y_end || '999', 10))
             const aY2 = Math.max(parseInt(a.y_start || '0', 10), parseInt(a.y_end || '999', 10))
@@ -2767,6 +2904,10 @@ export default {
         max_cubic_feet: 60,
         applyLength: false,
         rack_length_m: 20,
+        applyWalkDist: false,
+        walk_distance_m: 0,
+        applyRoundTripSec: false,
+        round_trip_sec: 0,
         allowed_trade: 'KEEP',
         target_type: 'KEEP',
         allowed_targets: [],
@@ -2821,7 +2962,6 @@ export default {
         if (segCount <= 1) {
           return rY2 - rY1 < 900 && range.yStart <= rY2 && range.yEnd >= rY1
         }
-        // 允許該段 Y 軸起點或終點微調（例如底圖 052~075 調整為規則 052~070，誤差 5 座）仍能精準抓到同一條規則
         return rY2 - rY1 < 900 && Math.abs(rY1 - range.yStart) <= 10 && Math.abs(rY2 - range.yEnd) <= 10
       }) || (segCount <= 1 ? (singleRules[0] || null) : null)
 
@@ -2834,6 +2974,8 @@ export default {
           storage_type: exactRule.storage_type || '',
           zone_role: exactRule.zone_role || defaultRole,
           rack_length_m: Number(exactRule.rack_length_m || 20),
+          walk_distance_m: Number(exactRule.walk_distance_m || 0),
+          round_trip_sec: Math.round(Number(exactRule.round_trip_sec || 0)),
           max_cubic_feet: Number(exactRule.max_cubic_feet || 0),
           rack_grid_count: Number(exactRule.rack_grid_count || 0),
           hasSubRack: hasSub,
@@ -2883,6 +3025,8 @@ export default {
         layer_end: defaultLayerEnd,
         zone_role: defaultRole,
         rack_length_m: rangeRule ? Number(rangeRule.rack_length_m || 20) : 20,
+        walk_distance_m: rangeRule ? Number(rangeRule.walk_distance_m || 0) : 0,
+        round_trip_sec: rangeRule ? Math.round(Number(rangeRule.round_trip_sec || 0)) : 0,
         max_cubic_feet: rangeRule ? Number(rangeRule.max_cubic_feet || 0) : 0,
         rack_grid_count: rangeRule ? Number(rangeRule.rack_grid_count || 0) : 0,
         hasSubRack: hasSubRange,
@@ -2905,6 +3049,8 @@ export default {
       try {
         const payload = {
           ...this.mapEditRule,
+          walk_distance_m: Number(this.mapEditRule.walk_distance_m || 0),
+          round_trip_sec: Math.round(Number(this.mapEditRule.round_trip_sec || 0)),
           sub_storage_type: this.mapEditRule.hasSubRack ? (this.mapEditRule.sub_storage_type || '') : '',
           sub_rack_grid_count: this.mapEditRule.hasSubRack ? Number(this.mapEditRule.sub_rack_grid_count || 0) : 0,
           allowed_targets: this.mapEditRule.target_type === 'NONE' ? [] : [...(this.mapEditRule.allowed_targets || [])]
@@ -2924,7 +3070,19 @@ export default {
     async saveMapBatchRules() {
       if (!this.canEditCurrentZone) return ElMessage.warning('🔒 本區已鎖定或無系統管理員權限，無法批次修改')
       const f = this.mapBatchForm
-      if (f.storage_type === 'KEEP' && f.zone_role === 'KEEP' && !f.applyGridCounts && !f.applyMaxCubicFeet && !f.applyLength && f.allowed_trade === 'KEEP' && f.target_type === 'KEEP' && !f.applyVolumes && !f.applyTiers) {
+      if (
+        f.storage_type === 'KEEP' &&
+        f.zone_role === 'KEEP' &&
+        !f.applyGridCounts &&
+        !f.applyMaxCubicFeet &&
+        !f.applyLength &&
+        !f.applyWalkDist &&
+        !f.applyRoundTripSec &&
+        f.allowed_trade === 'KEEP' &&
+        f.target_type === 'KEEP' &&
+        !f.applyVolumes &&
+        !f.applyTiers
+      ) {
         return ElMessage.warning('請至少選擇一項要批次套用的屬性！')
       }
       this.batchSaving = true
@@ -2944,6 +3102,8 @@ export default {
             base.max_cubic_feet = f.max_cubic_feet
           }
           if (f.applyLength) base.rack_length_m = f.rack_length_m
+          if (f.applyWalkDist) base.walk_distance_m = Number(f.walk_distance_m || 0)
+          if (f.applyRoundTripSec) base.round_trip_sec = Math.round(Number(f.round_trip_sec || 0))
           if (f.allowed_trade !== 'KEEP') base.allowed_trade = f.allowed_trade
           if (f.target_type === 'NONE') base.allowed_targets = []
           else if (['GROUP', 'ZONE', 'CAT'].includes(f.target_type)) base.allowed_targets = [...f.allowed_targets]

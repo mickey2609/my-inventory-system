@@ -26,6 +26,7 @@ module.exports = function mountSimRoutes(router, db, h) {
 
     reg('7F', 'O01', 53.0, 57.5, 12.0, 1.05, 0, 0);
 
+    reg('7F', 'N70', 1.0, 12.6, 11.0, 1.05, 0, 0);
     for (let n = 55; n <= 69; n++) reg('7F', `N${n}`, 1.0, 16.9 + (69 - n) * 2.8, 27.5, 1.05, 0, 0);
     for (let n = 35; n <= 53; n++) reg('7F', `N${n}`, 1.0, 4.9 + (53 - n) * 2.9, 59.0, 1.05, 60, 0);
     for (let n = 15; n <= 34; n++) reg('7F', `N${String(n).padStart(2, '0')}`, 1.0, 1.4 + (34 - n) * 2.9, 94.0, 1.05, 120, 0);
@@ -67,9 +68,9 @@ module.exports = function mountSimRoutes(router, db, h) {
       reg('3F', `E0${8 - idx}`, 12.6, yPos, 46.8, 1.6, 0, 18);
     });
 
-    for (let n = 1; n <= 56; n++) reg('2F東', `C2A${String(n).padStart(2, '0')}`, 16.0 + n * 0.7, 15.0, 1.15, 9.0, 0, 12);
-    for (let n = 1; n <= 63; n++) reg('2F東', `C2B${String(n).padStart(2, '0')}`, 13.5 + n * 0.7, 0.0, 1.15, 11.0, 0, 24);
-    for (let n = 1; n <= 78; n++) reg('2F東', `C2C${String(n).padStart(2, '0')}`, 14.5 + n * 0.55, 0.0, 1.15, 11.0, 0, 36);
+    reg('2F東', 'C2A', 16.0, 15.0, 39.2, 9.0, 0, 12);
+    reg('2F東', 'C2B', 13.5, 0.0, 44.1, 11.0, 0, 24);
+    reg('2F東', 'C2C', 14.5, 0.0, 42.9, 11.0, 0, 36);
     [1.4, 4.8, 6.4, 10.6, 12.2, 15.8, 17.6, 22.3].forEach((yPos, idx) => {
       reg('2F西', `D0${idx + 1}`, 5.0, yPos, 39.0, 1.0, 0, 48);
     });
@@ -77,7 +78,15 @@ module.exports = function mountSimRoutes(router, db, h) {
     return map;
   })();
 
-  // 7. 三種擺放模式實際步行公尺(m)、往返時間與找貨效益精算分析
+  // 判斷該儲存容器是否為「純 AGV層架（非紙抽）」（只有純 AGV 層架禁止不同商品前後擺放、一格限放一品；紙抽/中型層架(格)/小藍格除外）
+  function isPureAgvRackType(rawStorageType) {
+    const t = String(rawStorageType || '').trim().toUpperCase();
+    if (!t) return false;
+    if (t.includes('紙抽') || t.includes('中型層架(格)') || t.includes('小藍格')) return false;
+    return t.includes('AGV') || /^A(30|40)/.test(t);
+  }
+
+  // 7. 三種擺放模式實際步行公尺(m)、往返時間、以及「各大區＆小區 × 月銷量級距」應放儲位數精算分析
   router.get('/audit/simulate-modes', (req, res) => {
     h.ensureTables(() => {
       h.getModeSettings((settings) => {
@@ -94,6 +103,8 @@ module.exports = function mountSimRoutes(router, db, h) {
               ...r,
               allowed_sales_tiers: Array.isArray(tiers) ? tiers : [],
               rack_length_m: Number(r.rack_length_m || 20),
+              walk_distance_m: Number(r.walk_distance_m || 0),
+              round_trip_sec: Math.round(Number(r.round_trip_sec || 0)),
               zone_role: h.VALID_ZONE_ROLES.includes(r.zone_role) ? r.zone_role : 'PICK',
               _specificity: is5CharSingle ? 3 : (isSingleX && ySpan < 900 ? 2 : (isSingleX ? 1 : 0)),
               _ySpan: ySpan
@@ -106,10 +117,29 @@ module.exports = function mountSimRoutes(router, db, h) {
               return res.json({ success: true, hasData: false });
             }
 
+            const walkSpeedMps = Math.max(0.2, Number(settings.walk_speed_mps || 1.1));
+
             const calcRealRoundTripMetrics = (rec, matchedRule) => {
               const f = String(rec.floor || '').toUpperCase().trim();
               const a = String(rec.area || '').toUpperCase().trim();
               const parsed = h.parseBinCode(rec.bin_code);
+
+              // 若規則本身已在平面圖手動設定「往返行走距離」或「往返秒數」，優先採用該設定值
+              const customDistM = matchedRule ? Number(matchedRule.walk_distance_m || 0) : 0;
+              const customSec = matchedRule ? Math.round(Number(matchedRule.round_trip_sec || 0)) : 0;
+              const verticalSec = h.getFloorElevatorSec(f, settings);
+
+              if (customDistM > 0 || customSec > 0) {
+                const roundTripM = customDistM > 0 ? Number(customDistM.toFixed(1)) : Number((Math.max(0, customSec - verticalSec) * walkSpeedMps).toFixed(1));
+                const roundTripSec = customSec > 0 ? customSec : Math.round(roundTripM / walkSpeedMps + verticalSec);
+                const mins = Math.floor(roundTripSec / 60);
+                const secs = roundTripSec % 60;
+                return {
+                  roundTripM,
+                  roundTripSec,
+                  roundTripTimeLabel: mins > 0 ? `${mins}分${String(secs).padStart(2, '0')}秒` : `${secs}秒`
+                };
+              }
 
               let fpList = null;
               if (parsed) {
@@ -131,7 +161,6 @@ module.exports = function mountSimRoutes(router, db, h) {
               }
 
               let oneWayM = 65;
-              let verticalSec = 0;
 
               if (fp) {
                 if (f.startsWith('7F')) {
@@ -140,7 +169,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                   const entryX = fp.x + fp.w;
                   const entryY = fp.zoneOffsetY + fp.y;
                   oneWayM = Math.abs(packX - entryX) + Math.abs(packY - entryY) + aisleDepthM;
-                  verticalSec = 0;
                 } else {
                   const elevX = 8.0;
                   const elevY = 12.0;
@@ -148,7 +176,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                   const entryX = fp.x >= elevX ? fp.x : (fp.x + fp.w);
                   const entryY = fp.y;
                   oneWayM = toElev7F + fp.zoneOffsetElev + Math.abs(entryX - elevX) + Math.abs(entryY - elevY) + aisleDepthM;
-                  verticalSec = f.startsWith('8F') || f.startsWith('6F') ? 45 : (f.startsWith('4F') || f.startsWith('3F') ? 90 : 110);
                 }
               } else {
                 let rowIndexOffsetM = 0;
@@ -158,32 +185,25 @@ module.exports = function mountSimRoutes(router, db, h) {
                 }
                 let zoneEntryM = 45;
                 if (f.startsWith('7F')) {
-                  verticalSec = 0;
                   zoneEntryM = a === 'A' ? 6 : (a === 'B' ? 24 : (a === 'C' ? 34 : 42));
                 } else if (f.startsWith('6F')) {
-                  verticalSec = 45;
                   zoneEntryM = a === 'B' ? 48 : (a === 'C' ? 56 : 64);
                 } else if (f.startsWith('8F')) {
-                  verticalSec = 45;
                   zoneEntryM = a === 'A' ? 54 : (a === 'B' ? 62 : (a === 'C' ? 68 : 74));
                 } else if (f.startsWith('4F')) {
-                  verticalSec = 90;
                   zoneEntryM = 88;
                 } else if (f.startsWith('3F')) {
-                  verticalSec = 90;
                   zoneEntryM = 96;
                 } else if (f.startsWith('2F')) {
-                  verticalSec = 110;
                   zoneEntryM = f.includes('東') ? 115 : 128;
                 } else if (f.startsWith('1F')) {
-                  verticalSec = 130;
                   zoneEntryM = 135;
                 }
                 oneWayM = zoneEntryM + rowIndexOffsetM + aisleDepthM;
               }
 
               const roundTripM = Number((oneWayM * 2).toFixed(1));
-              const roundTripSec = Math.round(roundTripM / 1.1 + verticalSec);
+              const roundTripSec = Math.round(roundTripM / walkSpeedMps + verticalSec);
               const mins = Math.floor(roundTripSec / 60);
               const secs = roundTripSec % 60;
               const roundTripTimeLabel = mins > 0 ? `${mins}分${String(secs).padStart(2, '0')}秒` : `${secs}秒`;
@@ -221,10 +241,10 @@ module.exports = function mountSimRoutes(router, db, h) {
 
             const catFloorSpread = {};
             const tierDistribution = {
-              A: { tier: 'A', label: `A級爆品 (≥${settings.tierA_min})`, skuCount: 0, binCount: 0, totalSales: 0, pickFreq: 0, goldenBins: 0 },
-              B: { tier: 'B', label: `B級常銷 (${settings.tierB_min}~${settings.tierA_min - 1})`, skuCount: 0, binCount: 0, totalSales: 0, pickFreq: 0, goldenBins: 0 },
-              C: { tier: 'C', label: `C級慢銷 (${settings.tierC_min}~${settings.tierB_min - 1})`, skuCount: 0, binCount: 0, totalSales: 0, pickFreq: 0, goldenBins: 0 },
-              D: { tier: 'D', label: `D級滯銷 (0)`, skuCount: 0, binCount: 0, totalSales: 0, pickFreq: 0, goldenBins: 0 }
+              A: { tier: 'A', label: `A級爆品 (≥${settings.tierA_min})`, skuCount: 0, binCount: 0, totalPcs: 0, totalCf: 0, totalSales: 0, pickFreq: 0, goldenBins: 0 },
+              B: { tier: 'B', label: `B級常銷 (${settings.tierB_min}~${settings.tierA_min - 1})`, skuCount: 0, binCount: 0, totalPcs: 0, totalCf: 0, totalSales: 0, pickFreq: 0, goldenBins: 0 },
+              C: { tier: 'C', label: `C級慢銷 (${settings.tierC_min}~${settings.tierB_min - 1})`, skuCount: 0, binCount: 0, totalPcs: 0, totalCf: 0, totalSales: 0, pickFreq: 0, goldenBins: 0 },
+              D: { tier: 'D', label: `D級滯銷 (0)`, skuCount: 0, binCount: 0, totalPcs: 0, totalCf: 0, totalSales: 0, pickFreq: 0, goldenBins: 0 }
             };
 
             const seenSkuTier = new Set();
@@ -237,8 +257,137 @@ module.exports = function mountSimRoutes(router, db, h) {
               return { ...rec, matchedRule, zoneRole, roundTripM, roundTripSec, roundTripTimeLabel, pickFreq, isGolden };
             });
 
+            // ==================== 大區 & 小區 × 月銷量級距精算（品項數 / PCS數 / 才數 / 應放儲位數） ====================
+            // 現場規則：只有純「AGV層架」（非紙抽）禁止不同商品前後擺放（一格限放一品、含不同庫齡須分格）；紙抽、中型層架(格)、小藍格、重型架等除外可依才數並放
+            const agvSingleSkuOnly = settings.agv_single_sku_per_slot !== false;
+            const agvSlotCf = Math.max(0.5, Number(settings.agv_slot_cf ?? 7.1));
+            const drawerSlotCf = Math.max(0.2, Number(settings.drawer_slot_cf ?? 1.8));
+            const heavySlotCf = Math.max(1, Number(settings.heavy_slot_cf ?? 39.8));
+            const fillRatio = Math.min(1, Math.max(0.2, Number(settings.slot_fill_rate_pct ?? 80) / 100));
+
+            const catTierMap = new Map();
+            const zoneTierMap = new Map();
+
+            const ensureGroupTierBucket = (targetMap, groupKey, meta, tier) => {
+              const fullKey = `${groupKey}|${tier}`;
+              if (!targetMap.has(fullKey)) {
+                targetMap.set(fullKey, {
+                  key: fullKey,
+                  ...meta,
+                  tier,
+                  tierLabel: h.formatTierLabel(tier),
+                  skuSet: new Set(),
+                  borrowSkuSet: new Set(),
+                  buySkuSet: new Set(),
+                  binSet: new Set(),
+                  totalPcs: 0,
+                  borrowPcs: 0,
+                  buyPcs: 0,
+                  totalCf: 0,
+                  // 依商品結構拆算應放儲位數：
+                  // 1. 純 AGV 層架商品（非紙抽、小材積且單品總才數 <= agvSlotCf）：一格僅放一品（禁前後混放），依 SKU 與庫齡批數獨立佔格
+                  // 2. 紙抽 / 中型層架(格) / 小藍格 / 重型架商品（允許依才數並放）
+                  skuDetailMap: new Map()
+                });
+              }
+              return targetMap.get(fullKey);
+            };
+
+            const accumulateSkuSlotData = (bucket, rec) => {
+              const sku = String(rec.sku_id || '').trim();
+              const qty = Number(rec.qty || 0);
+              const cf = Number(rec.total_cubic_feet || 0);
+              const trade = String(rec.trade_type || '').trim();
+              const volType = String(rec.volume_type || rec.vol_type || '小材積').trim();
+              const rawType = String(rec.storage_type || (rec.matchedRule ? rec.matchedRule.storage_type : '') || '').trim();
+              const age = Number(rec.age || 0);
+
+              if (sku) {
+                bucket.skuSet.add(sku);
+                if (trade === '借') bucket.borrowSkuSet.add(sku);
+                else if (trade === '採') bucket.buySkuSet.add(sku);
+              }
+              if (rec.bin_code) bucket.binSet.add(rec.bin_code);
+
+              bucket.totalPcs += qty;
+              if (trade === '借') bucket.borrowPcs += qty;
+              else if (trade === '採') bucket.buyPcs += qty;
+              bucket.totalCf += cf;
+
+              if (!sku) return;
+              if (!bucket.skuDetailMap.has(sku)) {
+                bucket.skuDetailMap.set(sku, {
+                  skuId: sku,
+                  volType,
+                  rawType,
+                  totalCf: 0,
+                  ageSet: new Set(),
+                  isPureAgv: false,
+                  isDrawerOrGrid: false
+                });
+              }
+              const sd = bucket.skuDetailMap.get(sku);
+              sd.totalCf += cf;
+              sd.ageSet.add(age);
+              if (isPureAgvRackType(rawType)) sd.isPureAgv = true;
+              if (rawType.includes('紙抽') || rawType.includes('中型層架(格)') || rawType.includes('小藍格')) {
+                sd.isDrawerOrGrid = true;
+              }
+            };
+
+            const finalizeBucketMetrics = (b) => {
+              let pureAgvSlots = 0; // 純 AGV 層架格數（禁前後混放，1格1品）
+              let sharedSmallSlots = 0; // 紙抽 / 中型層架(格) / 小藍格 格數（除外，可依才數並放）
+              let heavySlots = 0; // 重型架 / 落地儲位格數（可依才數並放）
+              let sharedSmallCf = 0;
+              let heavyCf = 0;
+
+              b.skuDetailMap.forEach(sd => {
+                const effAgvCap = agvSlotCf * fillRatio;
+                if (sd.volType === '大材積' || sd.volType === '超大材' || sd.totalCf > agvSlotCf) {
+                  heavyCf += sd.totalCf;
+                } else if (sd.isDrawerOrGrid) {
+                  sharedSmallCf += sd.totalCf;
+                } else if (sd.isPureAgv || (sd.volType === '小材積' && agvSingleSkuOnly)) {
+                  // 純 AGV 層架：禁止不同商品前後擺放，每品至少佔 1 格（不同庫齡批數須分格，才數超過單格則向上取整）
+                  const ageBatches = Math.max(1, sd.ageSet.size);
+                  const byCfSlots = Math.max(1, Math.ceil(sd.totalCf / Math.max(0.5, effAgvCap)));
+                  pureAgvSlots += Math.max(ageBatches, byCfSlots);
+                } else {
+                  sharedSmallCf += sd.totalCf;
+                }
+              });
+
+              if (sharedSmallCf > 0) {
+                sharedSmallSlots = Math.max(1, Math.ceil(sharedSmallCf / Math.max(0.2, drawerSlotCf * fillRatio)));
+              }
+              if (heavyCf > 0) {
+                heavySlots = Math.max(1, Math.ceil(heavyCf / Math.max(1, heavySlotCf * fillRatio)));
+              }
+
+              const totalRecommendedSlots = pureAgvSlots + sharedSmallSlots + heavySlots;
+              const { skuSet, borrowSkuSet, buySkuSet, binSet, skuDetailMap, ...rest } = b;
+              return {
+                ...rest,
+                skuCount: skuSet.size,
+                borrowSkuCount: borrowSkuSet.size,
+                buySkuCount: buySkuSet.size,
+                currentBinCount: binSet.size,
+                totalPcs: Math.round(b.totalPcs),
+                borrowPcs: Math.round(b.borrowPcs),
+                buyPcs: Math.round(b.buyPcs),
+                totalCf: Number(b.totalCf.toFixed(1)),
+                pureAgvSlots,
+                sharedSmallSlots,
+                heavySlots,
+                totalRecommendedSlots
+              };
+            };
+
             enrichedRecords.forEach(rec => {
               const tier = h.classifySalesTier(rec.monthly_sales, settings);
+              const qty = Number(rec.qty || 0);
+              const cf = Number(rec.total_cubic_feet || 0);
 
               if (rec.zoneRole === 'CLOSED') {
                 closedZoneStockCount++;
@@ -259,6 +408,8 @@ module.exports = function mountSimRoutes(router, db, h) {
 
               const td = tierDistribution[tier];
               td.binCount++;
+              td.totalPcs += qty;
+              td.totalCf += cf;
               td.totalSales += Number(rec.monthly_sales || 0);
               td.pickFreq += rec.pickFreq;
               if (rec.isGolden) td.goldenBins++;
@@ -273,6 +424,42 @@ module.exports = function mountSimRoutes(router, db, h) {
                 if (!catFloorSpread[rec.cat_name]) catFloorSpread[rec.cat_name] = new Set();
                 catFloorSpread[rec.cat_name].add(rec.floor || '未知');
               }
+
+              // 累計大區 × 銷量級距 & 小區 × 銷量級距
+              const zId = String(rec.zone_id || '').trim() || '未編碼';
+              const zName = String(rec.zone_name || '未命名小區').trim();
+              const cCode = String(rec.cat_code || '').trim() || zId.slice(0, 2) || '未分類';
+              const cName = String(rec.cat_name || cCode).trim();
+
+              const catBucket = ensureGroupTierBucket(
+                catTierMap,
+                `${cCode}|${cName}`,
+                { catCode: cCode, catName: cName },
+                tier
+              );
+              accumulateSkuSlotData(catBucket, rec);
+
+              const zoneBucket = ensureGroupTierBucket(
+                zoneTierMap,
+                `${cCode}|${zId}|${zName}`,
+                { catCode: cCode, catName: cName, zoneId: zId, zoneName: zName },
+                tier
+              );
+              accumulateSkuSlotData(zoneBucket, rec);
+            });
+
+            const tierOrder = { A: 1, B: 2, C: 3, D: 4 };
+            const categoryTierStats = Array.from(catTierMap.values())
+              .map(finalizeBucketMetrics)
+              .sort((a, b) => a.catCode.localeCompare(b.catCode) || (tierOrder[a.tier] || 9) - (tierOrder[b.tier] || 9));
+
+            const zoneTierStats = Array.from(zoneTierMap.values())
+              .map(finalizeBucketMetrics)
+              .sort((a, b) => a.catCode.localeCompare(b.catCode) || a.zoneId.localeCompare(b.zoneId) || (tierOrder[a.tier] || 9) - (tierOrder[b.tier] || 9));
+
+            Object.values(tierDistribution).forEach(td => {
+              td.totalPcs = Math.round(td.totalPcs);
+              td.totalCf = Number(td.totalCf.toFixed(1));
             });
 
             const activePickRecords = enrichedRecords.filter(r => r.zoneRole === 'PICK' || r.zoneRole === 'BOTH');
@@ -381,6 +568,8 @@ module.exports = function mountSimRoutes(router, db, h) {
               hotInStorageOnlyCount,
               totalPickFrequency,
               tierDistribution: Object.values(tierDistribution),
+              categoryTierStats,
+              zoneTierStats,
               modesComparison,
               topMoveCandidates
             });
@@ -390,10 +579,13 @@ module.exports = function mountSimRoutes(router, db, h) {
     });
   });
 
-  // 9. 模擬多筆訂單購買
+  // 9. 模擬多筆訂單購買（同步套用自由參數的步行速度、電梯秒數與單筆揀貨秒數）
   router.post('/simulate-order', (req, res) => {
     h.ensureTables(() => {
       h.getModeSettings((settings) => {
+        const walkSpeedMps = Math.max(0.2, Number(settings.walk_speed_mps || 1.1));
+        const pickSecPerItem = Math.max(0, Number(settings.pick_sec_per_item ?? 12));
+
         db.all(`SELECT * FROM storage_placement_rules WHERE enabled = 1`, [], (rErr, ruleRows) => {
           const rules = (ruleRows || []).map(r => {
             const isSingleX = r.x_start === r.x_end;
@@ -636,6 +828,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                 { area: 'B', code: 'N37', num: 37, ox: 60, y: 52.4, yMin: 27, yMax: 75 },
                 { area: 'B', code: 'N36', num: 36, ox: 60, y: 53.6, yMin: 27, yMax: 75 },
                 { area: 'B', code: 'N35', num: 35, ox: 60, y: 57.5, yMin: 27, yMax: 75 },
+                { area: 'A', code: 'N70', num: 70, ox: 0, y: 12.6, yMin: 52, yMax: 72 },
                 { area: 'A', code: 'N69', num: 69, ox: 0, y: 16.9, yMin: 52, yMax: 75 },
                 { area: 'A', code: 'N68', num: 68, ox: 0, y: 18.1, yMin: 52, yMax: 75 },
                 { area: 'A', code: 'N67', num: 67, ox: 0, y: 22.1, yMin: 52, yMax: 75 },
@@ -868,10 +1061,11 @@ module.exports = function mountSimRoutes(router, db, h) {
               const getElevatorConfig = (floor, area) => {
                 const fl = String(floor || '').trim();
                 const ar = String(area || '').trim().toUpperCase();
+                const waitSec = h.getFloorElevatorSec(fl, settings);
                 if (fl === '4F') {
                   return {
                     elevatorName: '中央客梯／貨梯（幹部定時撿4F貴重區）',
-                    waitSec: 50,
+                    waitSec,
                     x7F: 112.0,
                     y7F: 128.0,
                     xTarget: 49.8,
@@ -885,7 +1079,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                   const x6 = idx6 * 60 + (zKey === 'C' ? 2.2 : (zKey === 'D' ? 51.0 : 58.0));
                   return {
                     elevatorName: `東側 ${zKey}區 5T 大貨梯`,
-                    waitSec: 45,
+                    waitSec,
                     x7F: x7,
                     y7F: 24.0,
                     xTarget: x6,
@@ -899,7 +1093,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                   const x8 = idx8 * 60 + (zKey === 'A' ? 9.0 : (zKey === 'C' ? 2.0 : (zKey === 'D' ? 51.0 : 58.0)));
                   return {
                     elevatorName: `東側 ${zKey}區 5T 大貨梯`,
-                    waitSec: 45,
+                    waitSec,
                     x7F: x7,
                     y7F: 24.0,
                     xTarget: x8,
@@ -909,7 +1103,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                 const zKey = ar === 'C' ? 'C' : 'B';
                 return {
                   elevatorName: `西側 ${zKey}區 5T 大貨梯`,
-                  waitSec: 90,
+                  waitSec,
                   x7F: zKey === 'C' ? 124.0 : 116.0,
                   y7F: 128.0,
                   xTarget: fl === '3F' ? (zKey === 'C' ? 124.0 : 116.0) : 57.0,
@@ -939,7 +1133,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                   distM += Math.abs(waypoints[k].x - waypoints[k - 1].x) + Math.abs(waypoints[k].y - waypoints[k - 1].y);
                 }
                 distM = Number(distM.toFixed(1));
-                const walkSec = Math.round(distM / 1.1);
+                const walkSec = Math.round(distM / walkSpeedMps);
                 cumDistanceM = Number((cumDistanceM + distM).toFixed(1));
                 cumDurationSec += walkSec + pickSec;
 
@@ -1028,7 +1222,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                     it.loc,
                     `📦 [${ord.orderNo}] 7F 揀貨 (${idx + 1}/${items7F.length})${aisleHint}：${it.bin_code}｜${it.sku_name} ×${it.order_qty}`,
                     it,
-                    12
+                    pickSecPerItem
                   );
                 });
 
@@ -1076,7 +1270,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                       { floor: it.loc.floor, x: it.loc.x, y: it.loc.y },
                       `📦 [${ord.orderNo}] ${it.loc.floor} 揀貨 (${idx + 1}/${groupList.length})：${it.bin_code}｜${it.sku_name} ×${it.order_qty}`,
                       it,
-                      12
+                      pickSecPerItem
                     );
                   });
 
@@ -1151,7 +1345,7 @@ module.exports = function mountSimRoutes(router, db, h) {
     });
   });
 
-  // 10. 黃金區域最佳化配置建議
+  // 10. 黃金區域最佳化配置建議（同步計入純 AGV 層架禁前後並放之實佔格數與才數）
   router.get('/golden-zone-plan', (req, res) => {
     h.ensureTables(() => {
       h.getModeSettings((settings) => {
@@ -1161,6 +1355,10 @@ module.exports = function mountSimRoutes(router, db, h) {
             if (!records || records.length === 0) {
               return res.json({ success: true, hasData: false });
             }
+
+            const agvSingleSkuOnly = settings.agv_single_sku_per_slot !== false;
+            const agvSlotCf = Math.max(0.5, Number(settings.agv_slot_cf ?? 7.1));
+            const fillRatio = Math.min(1, Math.max(0.2, Number(settings.slot_fill_rate_pct ?? 80) / 100));
 
             const groupAgg = new Map();
             let totalInventoryCf = 0;
@@ -1174,6 +1372,7 @@ module.exports = function mountSimRoutes(router, db, h) {
               const zoneName = String(rec.zone_name || '').trim();
               const volType = String(rec.volume_type || '小材積').trim();
               const trade = String(rec.trade_type || '').trim();
+              const rawType = String(rec.storage_type || '').trim();
 
               totalInventoryCf += cf;
               const key = `${catCode}|${catName}|${zoneId}|${zoneName}|${volType}`;
@@ -1185,6 +1384,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                   zoneName,
                   volType,
                   skuSet: new Set(),
+                  skuDetailMap: new Map(),
                   binCount: 0,
                   totalCf: 0,
                   monthlySales: 0,
@@ -1194,7 +1394,19 @@ module.exports = function mountSimRoutes(router, db, h) {
                 });
               }
               const g = groupAgg.get(key);
-              if (rec.sku_id) g.skuSet.add(rec.sku_id);
+              const sku = String(rec.sku_id || '').trim();
+              if (sku) {
+                g.skuSet.add(sku);
+                if (!g.skuDetailMap.has(sku)) {
+                  g.skuDetailMap.set(sku, { totalCf: 0, ageSet: new Set(), isDrawerOrGrid: false });
+                }
+                const sd = g.skuDetailMap.get(sku);
+                sd.totalCf += cf;
+                sd.ageSet.add(Number(rec.age || 0));
+                if (rawType.includes('紙抽') || rawType.includes('中型層架(格)') || rawType.includes('小藍格')) {
+                  sd.isDrawerOrGrid = true;
+                }
+              }
               g.binCount++;
               g.totalCf += cf;
               g.monthlySales += sales;
@@ -1205,7 +1417,27 @@ module.exports = function mountSimRoutes(router, db, h) {
             });
 
             const demandGroups = Array.from(groupAgg.values()).map(g => {
-              const safeCf = Math.max(1, g.totalCf);
+              // 計算考慮「純 AGV 層架禁前後混放（1格1品）」後的等效佔用才數
+              let effectiveOccupiedCf = g.totalCf;
+              let requiredSlots = 0;
+              if (g.volType === '小材積' && agvSingleSkuOnly) {
+                let agvReservedCf = 0;
+                g.skuDetailMap.forEach(sd => {
+                  if (sd.isDrawerOrGrid) {
+                    agvReservedCf += sd.totalCf;
+                    requiredSlots += Math.max(1, Math.ceil(sd.totalCf / 1.44));
+                  } else {
+                    const slots = Math.max(1, sd.ageSet.size, Math.ceil(sd.totalCf / (agvSlotCf * fillRatio)));
+                    requiredSlots += slots;
+                    agvReservedCf += Math.max(sd.totalCf, slots * agvSlotCf * 0.65);
+                  }
+                });
+                effectiveOccupiedCf = Math.max(g.totalCf, agvReservedCf);
+              } else {
+                requiredSlots = Math.max(1, Math.ceil(g.totalCf / 31.8));
+              }
+
+              const safeCf = Math.max(1, effectiveOccupiedCf);
               const heatDensity = Number((g.monthlySales / safeCf).toFixed(2));
               return {
                 catCode: g.catCode,
@@ -1215,7 +1447,9 @@ module.exports = function mountSimRoutes(router, db, h) {
                 volType: g.volType,
                 skuCount: g.skuSet.size,
                 binCount: g.binCount,
+                requiredSlots,
                 totalCf: Number(g.totalCf.toFixed(1)),
+                effectiveOccupiedCf: Number(effectiveOccupiedCf.toFixed(1)),
                 monthlySales: Math.round(g.monthlySales),
                 heatDensity,
                 dominantTrade: g.borrowCf >= g.buyCf ? '借' : '採',
@@ -1242,7 +1476,7 @@ module.exports = function mountSimRoutes(router, db, h) {
 
             const storageOverflowList = [];
             demandGroups.forEach(dg => {
-              let remainingCf = dg.totalCf;
+              let remainingCf = dg.effectiveOccupiedCf;
               const pickTargetCf = remainingCf * 0.45;
               const storageCf = remainingCf - pickTargetCf;
 
@@ -1277,10 +1511,11 @@ module.exports = function mountSimRoutes(router, db, h) {
               z.assignedGroups.forEach(ag => {
                 const cLabel = ag.catCode ? `${ag.catCode}-${ag.catName}` : ag.catName;
                 if (!catSummaryMap[cLabel]) {
-                  catSummaryMap[cLabel] = { label: cLabel, cf: 0, sales: 0, zones: new Set() };
+                  catSummaryMap[cLabel] = { label: cLabel, cf: 0, sales: 0, slots: 0, zones: new Set() };
                 }
                 catSummaryMap[cLabel].cf += ag.allocatedCf;
                 catSummaryMap[cLabel].sales += ag.monthlySales;
+                catSummaryMap[cLabel].slots += ag.requiredSlots || 0;
                 if (ag.zoneName) catSummaryMap[cLabel].zones.add(ag.zoneId ? `${ag.zoneId}-${ag.zoneName}` : ag.zoneName);
               });
 
@@ -1290,6 +1525,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                   label: c.label,
                   cf: Number(c.cf.toFixed(1)),
                   sales: c.sales,
+                  slots: c.slots,
                   subZones: Array.from(c.zones).slice(0, 4)
                 }));
 
@@ -1322,7 +1558,7 @@ module.exports = function mountSimRoutes(router, db, h) {
     });
   });
 
-  // 11. AI 智慧診斷分析模組
+  // 11. AI 智慧診斷分析模組（維持不變）
   router.get('/ai-diagnosis', (req, res) => {
     h.ensureTables(() => {
       h.getModeSettings((settings) => {
