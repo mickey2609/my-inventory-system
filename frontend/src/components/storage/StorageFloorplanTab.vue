@@ -61,13 +61,14 @@
           <div class="fp-zone-tabs">
             <button
               type="button"
-              v-for="z in currentFloorZones"
+              v-for="z in formattedFloorZones"
               :key="z.id"
               class="fp-zone-btn"
               :class="{ active: selectedZoneId === z.id }"
+              :title="`${selectedMapFloor} ${z.label}`"
               @click="selectMapZone(z.id)"
             >
-              <span v-if="zoneLocks[z.id]" style="margin-right: 3px;">🔒</span>{{ selectedMapFloor }} {{ z.label }}
+              <span v-if="zoneLocks[z.id]" style="margin-right: 3px;">🔒</span>{{ z.shortBtnLabel }}
             </button>
           </div>
 
@@ -1789,6 +1790,20 @@ export default {
     },
     currentFloorZones() {
       return this.currentFloorModule?.zones || []
+    },
+    formattedFloorZones() {
+      const fl = this.selectedMapFloor
+      return this.currentFloorZones.map(z => {
+        // 去掉括號內「｜」之後的冗長排號明細，並統一為「7F-A區(撿貨區)」格式
+        const compact = String(z.label || '')
+          .replace(/\s*\(([^()|]+?)\s*[｜|][^()]*\)/g, '($1)')
+          .replace(/\s+\(/g, '(')
+          .trim()
+        return {
+          ...z,
+          shortBtnLabel: `${fl}-${compact}`
+        }
+      })
     },
     currentZoneObj() {
       return this.currentFloorZones.find(z => z.id === this.selectedZoneId) || this.currentFloorZones[0] || null
