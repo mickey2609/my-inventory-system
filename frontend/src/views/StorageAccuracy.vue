@@ -9,86 +9,26 @@
       @change="handleCsvUpload"
     />
 
-    <!-- 頂部控制列 -->
-    <div class="header-card">
+    <!-- 頂部緊湊單行控制列 -->
+    <div class="header-card compact-header">
       <div class="header-left">
-        <h3 class="page-title">📍 80庫儲位擺放準確率稽核系統</h3>
-        <div class="sub-tabs">
-          <button
-            type="button"
-            class="sub-tab-btn"
-            :class="{ active: activeTab === 'dashboard' }"
-            @click="activeTab = 'dashboard'"
-          >
-            📊 準確率儀表板與異常清單
-          </button>
-          <button
-            type="button"
-            class="sub-tab-btn"
-            :class="{ active: activeTab === 'ai_diagnosis' }"
-            @click="openAiDiagnosisTab"
-          >
-            🤖 AI 儲位健檢（大區/小區分析）
-          </button>
-          <button
-            type="button"
-            class="sub-tab-btn"
-            :class="{ active: activeTab === 'simulation' && simSubView === 'MODES' }"
-            @click="activeTab = 'simulation'; simSubView = 'MODES'"
-          >
-            🧠 三模式揀貨動線與找貨分析
-          </button>
-          <button
-            type="button"
-            class="sub-tab-btn"
-            :class="{ active: activeTab === 'floorplan' }"
-            @click="activeTab = 'floorplan'"
-          >
-            🗺️ 樓層儲位平面配置圖
-          </button>
-          <button
-            v-if="isSysAdmin"
-            type="button"
-            class="sub-tab-btn"
-            :class="{ active: activeTab === 'rules' }"
-            @click="activeTab = 'rules'"
-          >
-            ⚙️ 儲位規則總表 ({{ rules.length }} 條)
-          </button>
-          <button
-            v-if="isSysAdmin"
-            type="button"
-            class="sub-tab-btn"
-            :class="{ active: activeTab === 'settings' }"
-            @click="activeTab = 'settings'"
-          >
-            🛠️ 參數設定
-          </button>
-          <button
-            type="button"
-            class="sub-tab-btn"
-            :class="{ active: activeTab === 'simulation' && simSubView === 'ROUTE' }"
-            @click="activeTab = 'simulation'; simSubView = 'ROUTE'"
-          >
-            🎬 模擬下單＋動態路線
-          </button>
-          <button
-            type="button"
-            class="sub-tab-btn"
-            :class="{ active: activeTab === 'simulation' && simSubView === 'GOLDEN' }"
-            @click="activeTab = 'simulation'; simSubView = 'GOLDEN'"
-          >
-            🗺️ 黃金區域配置建議
-          </button>
-          <button
-            type="button"
-            class="sub-tab-btn"
-            :class="{ active: activeTab === 'simulation' && simSubView === 'STATS' }"
-            @click="activeTab = 'simulation'; simSubView = 'STATS'"
-          >
-            📊 銷量級距與移庫表
-          </button>
-        </div>
+        <span class="page-title">📍 80庫稽核</span>
+        <el-select
+          :model-value="currentNavKey"
+          size="mini"
+          style="width: 265px;"
+          @change="onNavSelectChange"
+        >
+          <el-option label="📊 準確率儀表板與異常清單" value="dashboard" />
+          <el-option label="🤖 AI 儲位健檢（大區/小區分析）" value="ai_diagnosis" />
+          <el-option label="🧠 三模式揀貨動線與找貨分析" value="sim_MODES" />
+          <el-option label="🗺️ 樓層儲位平面配置圖" value="floorplan" />
+          <el-option v-if="isSysAdmin" :label="`⚙️ 儲位規則總表 (${rules.length} 條)`" value="rules" />
+          <el-option v-if="isSysAdmin" label="🛠️ 參數設定（出發/出貨/電梯/格數）" value="settings" />
+          <el-option label="🎬 模擬下單＋動態路線" value="sim_ROUTE" />
+          <el-option label="🗺️ 黃金區域配置建議" value="sim_GOLDEN" />
+          <el-option label="📊 銷量級距與移庫表" value="sim_STATS" />
+        </el-select>
       </div>
 
       <div class="header-right">
@@ -224,6 +164,10 @@ export default {
     }
   },
   computed: {
+    currentNavKey() {
+      if (this.activeTab === 'simulation') return `sim_${this.simSubView}`
+      return this.activeTab
+    },
     activeTabComponent() {
       if (this.activeTab === 'dashboard') return 'StorageDashboardTab'
       if (this.activeTab === 'ai_diagnosis') return 'StorageAiDiagnosisTab'
@@ -330,6 +274,16 @@ export default {
     }
   },
   methods: {
+    onNavSelectChange(val) {
+      if (val === 'ai_diagnosis') {
+        this.openAiDiagnosisTab()
+      } else if (val.startsWith('sim_')) {
+        this.activeTab = 'simulation'
+        this.simSubView = val.slice(4)
+      } else {
+        this.activeTab = val
+      }
+    },
     syncAuthFromDomAndStorage() {
       const headerText = document.body ? document.body.innerText || '' : ''
       if (headerText.includes('系統管理員，歡迎登入')) {
@@ -631,58 +585,38 @@ export default {
 
 <style scoped>
 .storage-accuracy-page {
-  padding: 12px 14px;
+  padding: 8px 12px;
   height: calc(100vh - 52px);
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   background: #0b1120;
   color: #f8fafc;
   overflow: hidden;
 }
 
-.header-card {
+.header-card.compact-header {
   background: #1e293b;
   border: 1px solid #334155;
   border-radius: 8px;
-  padding: 10px 14px;
+  padding: 6px 12px;
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
   flex-shrink: 0;
 }
-.header-left { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.page-title { margin: 0; font-size: 16px; font-weight: bold; color: #38bdf8; }
-.sub-tabs {
-  display: inline-flex;
-  background: #0f172a;
-  padding: 3px;
-  border-radius: 6px;
-  border: 1px solid #334155;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-.sub-tab-btn {
-  background: transparent;
-  border: none;
-  color: #cbd5e1;
-  font-size: 12px;
-  font-weight: bold;
-  padding: 5px 11px;
-  border-radius: 5px;
-  cursor: pointer;
-}
-.sub-tab-btn.active { background: #2563eb; color: #ffffff; }
+.header-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.page-title { font-size: 14.5px; font-weight: bold; color: #38bdf8; white-space: nowrap; }
 .header-right { display: flex; align-items: center; gap: 8px; }
 .upload-status-pill {
   background: rgba(250, 204, 21, 0.15);
   color: #facc15;
-  padding: 4px 10px;
+  padding: 3px 9px;
   border-radius: 5px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: bold;
 }
 </style>

@@ -1,87 +1,30 @@
 <!-- frontend/src/components/storage/StorageFloorplanTab.vue -->
 <template>
   <div class="tab-content" v-loading="loading || batchSaving || sandboxLoading">
-    <div class="panel-card fp-toolbar">
-      <div class="row-between">
-        <div class="fp-floor-tabs">
-          <button
-            type="button"
-            v-for="fl in ['2F', '3F', '4F', '6F', '7F', '8F']"
-            :key="fl"
-            class="fp-fl-btn"
-            :class="{ active: selectedMapFloor === fl }"
-            @click="selectMapFloor(fl)"
-          >
-            🏢 {{ fl }}
-          </button>
-        </div>
-
-        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-          <span class="text-dim" style="font-size: 12px;">🎨 著色視角：</span>
-          <el-select v-model="mapColorMode" size="mini" style="width: 265px;" @change="onColorModeChange">
-            <el-option label="預設（全部異常總覽）" value="DEFAULT" />
-            <el-option label="🚶 依行走距離／往返時間（黃金儲位分級）" value="WALK_DISTANCE" />
-            <el-option label="🔄 依借／採規則與異常" value="TRADE_TYPE" />
-            <el-option label="⚠️ FIFO 庫齡混放專查" value="FIFO_MIXED" />
-            <el-option label="🗂️ 依專區／區名／大區設定與異常" value="CATEGORY" />
-            <el-option label="📦 依材積判斷設定與異常" value="VOLUME_TYPE" />
-            <el-option label="🔥 依月銷級距設定與異常" value="SALES_TIER" />
-            <el-option label="🏷️ 依區域用途（撿/庫/關）" value="ZONE_ROLE" />
-            <el-option label="🩺 依存放健康度（才數使用率）" value="CUBIC_HEALTH" />
-            <el-option label="📐 規劃模擬模式（大區＋FIFO才數沙盤）" value="PLANNING_SANDBOX" />
+    <div class="panel-card fp-toolbar compact-fp-toolbar">
+      <!-- 單行緊湊主工具列：樓層下拉 + 區域下拉 + 鎖定 + 著色視角 + 動線工具 + 選取與圖例彈窗 + 本區統計 + 縮放 -->
+      <div class="fp-single-bar">
+        <div class="fp-bar-group">
+          <el-select v-model="selectedMapFloor" size="mini" style="width: 82px;" @change="selectMapFloor">
+            <el-option v-for="fl in ['2F', '3F', '4F', '6F', '7F', '8F']" :key="fl" :label="`🏢 ${fl}`" :value="fl" />
           </el-select>
 
-          <template v-if="isSysAdmin">
-            <span class="lasso-guide-pill" title="在平面圖畫布上按住滑鼠左鍵拖曳即可畫框選取多段貨架">
-              🖱️ 按住左鍵拖曳框選
-            </span>
-            <el-checkbox v-model="mapMultiSelectMode" size="mini" border>
-              累加多選 (Ctrl)
-            </el-checkbox>
-            <el-button size="mini" type="info" plain @click="selectAllRacksInZone">
-              全選本區
-            </el-button>
-            <el-button v-if="selectedMapRacks.length > 0" size="mini" plain @click="clearMapSelection">
-              清除選取 ({{ selectedMapRacks.length }})
-            </el-button>
-          </template>
-        </div>
-
-        <div class="fp-zoom-controls">
-          <span class="text-dim" style="font-size: 12px;">縮放：</span>
-          <el-button size="mini" @click="mapZoom = Math.max(0.5, Number((mapZoom - 0.15).toFixed(2)))">－</el-button>
-          <span class="font-bold" style="font-size: 12px; min-width: 42px; text-align: center;">{{ Math.round(mapZoom * 100) }}%</span>
-          <el-button size="mini" @click="mapZoom = Math.min(2.2, Number((mapZoom + 0.15).toFixed(2)))">＋</el-button>
-        </div>
-      </div>
-
-      <div class="fp-zone-bar">
-        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-          <span class="zone-bar-title">📍 {{ currentFloorModule?.title || selectedMapFloor }}：</span>
-          <div class="fp-zone-tabs">
-            <button
-              type="button"
+          <el-select v-model="selectedZoneId" size="mini" style="width: 175px;" @change="selectMapZone">
+            <el-option
               v-for="z in formattedFloorZones"
               :key="z.id"
-              class="fp-zone-btn"
-              :class="{ active: selectedZoneId === z.id }"
-              :title="`${selectedMapFloor} ${z.label}`"
-              @click="selectMapZone(z.id)"
-            >
-              <span v-if="zoneLocks[z.id]" style="margin-right: 3px;">🔒</span>{{ z.shortBtnLabel }}
-            </button>
-          </div>
+              :label="`${zoneLocks[z.id] ? '🔒 ' : ''}${z.shortBtnLabel}`"
+              :value="z.id"
+            />
+          </el-select>
 
-          <!-- 分區／撿貨區與庫區獨立防異動安全鎖（連動儲位規則總表） -->
           <div
             v-if="currentZoneObj"
             class="zone-lock-box"
             :class="isCurrentZoneLocked ? 'is-locked' : 'is-unlocked'"
-            title="開啟鎖定後，本區在平面圖與「儲位規則總表」均無法修改、刪除或匯入覆蓋"
+            :title="isCurrentZoneLocked ? '本區已防異動鎖定（總表同步保護）' : '本區可編輯'"
           >
-            <span style="font-size: 11.5px; font-weight: bold;">
-              {{ isCurrentZoneLocked ? '🔒 本區已防異動鎖定（總表同步保護）' : '🔓 本區可編輯' }}
-            </span>
+            <span style="font-size: 11px; font-weight: bold;">{{ isCurrentZoneLocked ? '🔒鎖定' : '🔓可編' }}</span>
             <el-switch
               v-if="isSysAdmin"
               :model-value="isCurrentZoneLocked"
@@ -91,90 +34,67 @@
             />
           </div>
 
-          <!-- 本平面圖分區對帳統計膠囊（撿貨區／庫區獨立計算品項數與總 PCS） -->
-          <div
-            v-if="currentZoneObj"
-            class="zone-reconcile-pill"
-            :title="`核對基準：${selectedMapFloor} ${currentZoneObj.label}（${currentZoneReconcileStats.roleHint}，含 ${currentZoneReconcileStats.binRows} 筆儲位明細）`"
-          >
-            <span>📊 本區({{ currentZoneReconcileStats.roleShort }})：</span>
-            <span>品項數 <strong class="text-blue">{{ currentZoneReconcileStats.skuCount.toLocaleString() }}</strong> 項</span>
-            <span class="pill-sep">｜</span>
-            <span>總庫存 <strong class="text-yellow">{{ currentZoneReconcileStats.totalPcs.toLocaleString() }}</strong> PCS</span>
-          </div>
+          <el-select v-model="mapColorMode" size="mini" style="width: 215px;" @change="onColorModeChange">
+            <el-option label="🎨 預設（全部異常總覽）" value="DEFAULT" />
+            <el-option label="🚶 依行走距離／往返時間" value="WALK_DISTANCE" />
+            <el-option label="🔄 依借／採規則與異常" value="TRADE_TYPE" />
+            <el-option label="⚠️ FIFO 庫齡混放專查" value="FIFO_MIXED" />
+            <el-option label="🗂️ 依專區／區名／大區" value="CATEGORY" />
+            <el-option label="📦 依材積判斷設定與異常" value="VOLUME_TYPE" />
+            <el-option label="🔥 依月銷級距設定與異常" value="SALES_TIER" />
+            <el-option label="🏷️ 依區域用途（撿/庫/關）" value="ZONE_ROLE" />
+            <el-option label="🩺 依存放健康度（才數）" value="CUBIC_HEALTH" />
+            <el-option label="📐 規劃模擬（大區＋FIFO）" value="PLANNING_SANDBOX" />
+          </el-select>
+
+          <el-select v-if="isSysAdmin" v-model="mapToolMode" size="mini" style="width: 165px;" @change="onMapToolModeChange">
+            <el-option label="🖱️ 選取／框選貨架" value="SELECT" />
+            <el-option label="📍 放置出發/出貨/集貨" value="PLACE_NODE" />
+            <el-option label="✏️ 繪製撿貨路線" value="DRAW_ROUTE" />
+          </el-select>
+
+          <el-popover placement="bottom" :width="340" trigger="click">
+            <template #reference>
+              <el-button size="mini" plain>⚙️ 選取與圖例</el-button>
+            </template>
+            <div style="display: flex; flex-direction: column; gap: 10px; font-size: 12px;">
+              <div v-if="isSysAdmin" style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                <el-checkbox v-model="mapMultiSelectMode" size="mini" border>累加多選 (Ctrl)</el-checkbox>
+                <el-button size="mini" type="info" plain @click="selectAllRacksInZone">全選本區</el-button>
+                <el-button v-if="selectedMapRacks.length > 0" size="mini" plain @click="clearMapSelection">
+                  清除 ({{ selectedMapRacks.length }})
+                </el-button>
+              </div>
+              <div class="fp-legend" style="flex-direction: column; align-items: flex-start; gap: 6px;">
+                <span class="leg-item"><i class="leg-dot dot-cat"></i> 撿貨區 / 健康 / T1黃金(&lt;60s)</span>
+                <span class="leg-item"><i class="leg-dot dot-buy"></i> 僅限「採」/ 庫區 / T2黃金(60~119s)</span>
+                <span class="leg-item"><i class="leg-dot dot-borrow"></i> 僅限「借」/ 緊繃 / T3一般(120~179s)</span>
+                <span class="leg-item"><i class="leg-dot dot-err"></i> 異常 / 超載 / T4遠端(≥180s)</span>
+                <span class="leg-item"><i class="leg-dot dot-closed"></i> 🚫 關閉中</span>
+              </div>
+            </div>
+          </el-popover>
         </div>
 
-        <div v-if="mapColorMode === 'WALK_DISTANCE'" class="fp-legend">
-          <span class="leg-item"><i class="leg-dot dot-cat"></i> 🥇 T1 頂級黃金 (&lt;60秒)</span>
-          <span class="leg-item"><i class="leg-dot dot-buy"></i> 🥈 T2 次級黃金 (60~119秒)</span>
-          <span class="leg-item"><i class="leg-dot dot-borrow"></i> 🥉 T3 一般儲位 (120~179秒)</span>
-          <span class="leg-item"><i class="leg-dot dot-err"></i> 📦 T4 遠端儲位 (≥180秒)</span>
-        </div>
-        <div v-else-if="mapColorMode === 'PLANNING_SANDBOX'" class="fp-legend">
-          <span class="leg-item"><i class="leg-dot dot-cat"></i> 已規劃大區（含才數容量條）</span>
-          <span class="leg-item"><i class="leg-dot dot-borrow"></i> 沙盤試算變更中</span>
-          <span class="leg-item"><i class="leg-dot dot-err"></i> 規劃才數超載 (&gt;100%)</span>
-          <span class="leg-item"><i class="leg-dot dot-closed"></i> 🚫 關閉中</span>
-        </div>
-        <div v-else-if="mapColorMode === 'CUBIC_HEALTH'" class="fp-legend">
-          <span class="leg-item"><i class="leg-dot dot-cat"></i> 🟢 健康 ({{ modeSettings.health_low_max ?? 40 }}~{{ Number((Number(modeSettings.health_tight_min ?? 85) - 0.1).toFixed(1)) }}%)</span>
-          <span class="leg-item"><i class="leg-dot dot-buy"></i> 🟡 偏低 (&lt;{{ modeSettings.health_low_max ?? 40 }}%)</span>
-          <span class="leg-item"><i class="leg-dot dot-borrow"></i> 🟠 緊繃 ({{ modeSettings.health_tight_min ?? 85 }}~100%)</span>
-          <span class="leg-item"><i class="leg-dot dot-err"></i> 🔴 超載 (&gt;100%)</span>
-          <span class="leg-item"><i class="leg-dot dot-closed"></i> ⚪ 未設才數上限</span>
-        </div>
-        <div v-else-if="mapColorMode === 'ZONE_ROLE'" class="fp-legend">
-          <span class="leg-item"><i class="leg-dot dot-cat"></i> 🛒 撿貨區</span>
-          <span class="leg-item"><i class="leg-dot dot-buy"></i> 📦 庫區</span>
-          <span class="leg-item"><i class="leg-dot dot-borrow"></i> 🔄 庫區+撿貨區</span>
-          <span class="leg-item"><i class="leg-dot dot-closed"></i> 🚫 關閉中</span>
-          <span class="leg-item"><i class="leg-dot dot-err"></i> 關閉中違規存放</span>
-        </div>
-        <div v-else-if="mapColorMode === 'FIFO_MIXED'" class="fp-legend">
-          <span class="leg-item"><i class="leg-dot dot-cat"></i> 單一庫齡正常</span>
-          <span class="leg-item"><i class="leg-dot dot-err"></i> ⚠️ 含同商品不同庫齡混放</span>
-        </div>
-        <div v-else-if="mapColorMode === 'CATEGORY'" class="fp-legend">
-          <span class="leg-item"><i class="leg-dot dot-cat"></i> 已設專區/區名/大區</span>
-          <span class="leg-item"><i class="leg-dot dot-err"></i> 專區/區名/大區不符</span>
-          <span class="leg-item"><i class="leg-dot dot-closed"></i> 🚫 關閉中</span>
-        </div>
-        <div v-else-if="mapColorMode === 'VOLUME_TYPE'" class="fp-legend">
-          <span class="leg-item"><i class="leg-dot dot-cat"></i> 小材積</span>
-          <span class="leg-item"><i class="leg-dot dot-buy"></i> 大材積</span>
-          <span class="leg-item"><i class="leg-dot dot-borrow"></i> 超大材</span>
-          <span class="leg-item"><i class="leg-dot dot-err"></i> 材積判斷不符</span>
-        </div>
-        <div v-else-if="mapColorMode === 'SALES_TIER'" class="fp-legend">
-          <span class="leg-item"><i class="leg-dot dot-borrow"></i> 已設月銷級距</span>
-          <span class="leg-item"><i class="leg-dot dot-err"></i> 月銷級距不符</span>
-          <span class="leg-item"><i class="leg-dot dot-closed"></i> 未設定級距</span>
-        </div>
-        <div v-else-if="mapColorMode === 'TRADE_TYPE'" class="fp-legend">
-          <span class="leg-item"><i class="leg-dot dot-buy"></i> 僅限「採」</span>
-          <span class="leg-item"><i class="leg-dot dot-borrow"></i> 僅限「借」</span>
-          <span class="leg-item"><i class="leg-dot dot-err"></i> 借/採不符</span>
-        </div>
-        <div v-else class="fp-legend">
-          <span class="leg-item"><i class="leg-dot dot-buy"></i> 僅限「採」</span>
-          <span class="leg-item"><i class="leg-dot dot-borrow"></i> 僅限「借」</span>
-          <span class="leg-item"><i class="leg-dot dot-closed"></i> 🚫 關閉中</span>
-          <span class="leg-item"><i class="leg-dot dot-err"></i> 含任一異常庫存</span>
+        <div class="fp-bar-group">
+          <div v-if="currentZoneObj" class="zone-reconcile-pill" :title="currentZoneReconcileStats.roleHint">
+            <span>📊 <strong class="text-blue">{{ currentZoneReconcileStats.skuCount.toLocaleString() }}</strong>項</span>
+            <span class="pill-sep">/</span>
+            <span><strong class="text-yellow">{{ currentZoneReconcileStats.totalPcs.toLocaleString() }}</strong>PCS</span>
+          </div>
+
+          <div class="fp-zoom-controls">
+            <el-button size="mini" @click="mapZoom = Math.max(0.5, Number((mapZoom - 0.15).toFixed(2)))">－</el-button>
+            <span class="font-bold" style="font-size: 11.5px; min-width: 38px; text-align: center;">{{ Math.round(mapZoom * 100) }}%</span>
+            <el-button size="mini" @click="mapZoom = Math.min(2.2, Number((mapZoom + 0.15).toFixed(2)))">＋</el-button>
+          </div>
         </div>
       </div>
 
-      <!-- 🚩 動線節點（出發地/出貨區/集貨場地）與 ✏️ 平面圖手繪撿貨路線工具列 -->
-      <div v-if="isSysAdmin" class="fp-route-tool-bar">
-        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-          <span class="zone-bar-title">🧭 動線與點位編輯：</span>
-          <el-radio-group v-model="mapToolMode" size="mini" @change="onMapToolModeChange">
-            <el-radio-button label="SELECT">🖱️ 選取貨架</el-radio-button>
-            <el-radio-button label="PLACE_NODE">📍 放置出發/出貨/集貨點</el-radio-button>
-            <el-radio-button label="DRAW_ROUTE">✏️ 繪製撿貨路線</el-radio-button>
-          </el-radio-group>
-
-          <!-- 放置動線節點子選項 -->
-          <template v-if="mapToolMode === 'PLACE_NODE'">
+      <!-- 只有切換到「放置出發/出貨/集貨點」或「繪製撿貨路線」時才展開的操作列，平時自動隱藏 -->
+      <div v-if="isSysAdmin && mapToolMode !== 'SELECT'" class="fp-route-tool-bar">
+        <template v-if="mapToolMode === 'PLACE_NODE'">
+          <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
             <el-select v-model="newNodeDraft.type" size="mini" style="width: 132px;" @change="onMapToolModeChange('PLACE_NODE')">
               <el-option label="🚩 撿貨出發地" value="START" />
               <el-option label="🏁 小線出貨區" value="PACK_SMALL" />
@@ -182,54 +102,40 @@
               <el-option label="📥 集貨場地" value="STAGING" />
               <el-option label="🛗 電梯接駁點" value="ELEVATOR" />
             </el-select>
-            <el-input v-model="newNodeDraft.name" size="mini" placeholder="輸入點位名稱（如：7F-A小線出貨口）" style="width: 195px;" />
-            <span class="text-yellow" style="font-size: 11.5px; font-weight: bold;">👆 請直接在下方平面圖點擊要放置的位置</span>
-          </template>
+            <el-input v-model="newNodeDraft.name" size="mini" placeholder="輸入點位名稱..." style="width: 190px;" />
+            <span class="text-yellow" style="font-size: 11.5px; font-weight: bold;">👆 點擊下方平面圖放置標記</span>
+            <el-button size="mini" plain @click="mapToolMode = 'SELECT'">完成返回</el-button>
+          </div>
+        </template>
 
-          <!-- 繪製撿貨路線子選項 -->
-          <template v-else-if="mapToolMode === 'DRAW_ROUTE'">
+        <template v-else-if="mapToolMode === 'DRAW_ROUTE'">
+          <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
             <el-select v-model="drawingRouteDraft.routeType" size="mini" style="width: 122px;">
               <el-option label="小線撿貨路線" value="SMALL" />
               <el-option label="大線撿貨路線" value="LARGE" />
               <el-option label="補貨上架路線" value="REPLENISH" />
               <el-option label="通用動線" value="GENERAL" />
             </el-select>
-            <el-input v-model="drawingRouteDraft.name" size="mini" placeholder="路線名稱（如：7F-A小線主幹道）" style="width: 185px;" />
+            <el-input v-model="drawingRouteDraft.name" size="mini" placeholder="路線名稱..." style="width: 175px;" />
             <span class="text-yellow" style="font-size: 11.5px; font-weight: bold;">
-              👆 依序點擊走道轉角（已點 {{ drawingRouteDraft.points.length }} 點）
+              👆 點擊走道轉角（已點 {{ drawingRouteDraft.points.length }} 點）
             </span>
-            <el-button
-              size="mini"
-              type="success"
-              :disabled="drawingRouteDraft.points.length < 2"
-              @click="finishDrawingRoute"
-            >
+            <el-button size="mini" type="success" :disabled="drawingRouteDraft.points.length < 2" @click="finishDrawingRoute">
               ✔ 完成路線
             </el-button>
-            <el-button
-              v-if="drawingRouteDraft.points.length > 0"
-              size="mini"
-              plain
-              @click="drawingRouteDraft.points.pop()"
-            >
+            <el-button v-if="drawingRouteDraft.points.length > 0" size="mini" plain @click="drawingRouteDraft.points.pop()">
               ↩ 退回一點
             </el-button>
             <el-button size="mini" type="danger" plain @click="cancelDrawingRoute">取消</el-button>
-          </template>
-        </div>
+          </div>
+        </template>
 
-        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-          <span class="text-dim" style="font-size: 11.5px;">
-            本區已設：點位 <strong class="text-green">{{ currentZoneWaypoints.length }}</strong> 個 ／ 路線 <strong class="text-blue">{{ currentZoneRoutes.length }}</strong> 條
+        <div style="display: flex; align-items: center; gap: 6px;">
+          <span class="text-dim" style="font-size: 11px;">
+            本區：點位 <strong class="text-green">{{ currentZoneWaypoints.length }}</strong> ／ 路線 <strong class="text-blue">{{ currentZoneRoutes.length }}</strong>
           </span>
-          <el-button
-            v-if="currentZoneRoutes.length > 0"
-            size="mini"
-            type="danger"
-            plain
-            @click="clearCurrentZoneRoutes"
-          >
-            🗑️ 清除本區路線
+          <el-button v-if="currentZoneRoutes.length > 0" size="mini" type="danger" plain @click="clearCurrentZoneRoutes">
+            🗑️ 清除路線
           </el-button>
         </div>
       </div>
@@ -1794,7 +1700,6 @@ export default {
     formattedFloorZones() {
       const fl = this.selectedMapFloor
       return this.currentFloorZones.map(z => {
-        // 去掉括號內「｜」之後的冗長排號明細，並統一為「7F-A區(撿貨區)」格式
         const compact = String(z.label || '')
           .replace(/\s*\(([^()|]+?)\s*[｜|][^()]*\)/g, '($1)')
           .replace(/\s+\(/g, '(')
@@ -2255,7 +2160,6 @@ export default {
         await this.persistMotionSettings('🧹 已清除本區手繪路線')
       }).catch(() => {})
     },
-    // 計算單段儲位的動線行走距離(m)與預估秒數（優先採用手動微調值，其次吸附手繪撿貨路線，否則計算 出發地➔儲位➔對應出貨區）
     calcNodeMotionMetrics(rawGeom, rule) {
       const fl = String(this.currentRuleFloorKey || this.selectedMapFloor || '7F').trim()
       const speed = Math.max(0.2, Number(this.modeSettings.walk_speed_mps ?? 1.1))
@@ -3499,10 +3403,25 @@ export default {
 </script>
 
 <style scoped>
-.tab-content { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+.tab-content { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
 .panel-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
 .panel-head { background: #0f172a; padding: 7px 12px; font-size: 13px; font-weight: bold; border-bottom: 1px solid #334155; flex-shrink: 0; }
 .row-between { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+
+.compact-fp-toolbar { padding: 6px 10px !important; gap: 6px !important; flex-shrink: 0; }
+.fp-single-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fp-bar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
 
 .fp-route-tool-bar {
   display: flex;
@@ -3511,7 +3430,7 @@ export default {
   gap: 8px;
   flex-wrap: wrap;
   background: rgba(15, 23, 42, 0.92);
-  padding: 6px 10px;
+  padding: 5px 10px;
   border-radius: 6px;
   border: 1px dashed #38bdf8;
 }
@@ -3548,13 +3467,13 @@ export default {
 .zone-reconcile-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 11px;
+  gap: 5px;
+  padding: 3px 9px;
   border-radius: 6px;
   background: rgba(14, 165, 233, 0.14);
   border: 1px solid rgba(56, 189, 248, 0.45);
   color: #e2e8f0;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: bold;
   white-space: nowrap;
 }
@@ -3566,8 +3485,8 @@ export default {
 .zone-lock-box {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 3px 10px;
+  gap: 6px;
+  padding: 2px 8px;
   border-radius: 6px;
   border: 1px solid #475569;
   background: #1e293b;
@@ -3641,19 +3560,7 @@ export default {
 }
 .rack-mini-cap-fill { height: 100%; }
 
-.fp-toolbar { padding: 8px 12px; flex-shrink: 0; gap: 8px; }
-.fp-floor-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
-.fp-fl-btn { background: #0f172a; border: 1px solid #334155; color: #cbd5e1; padding: 5px 12px; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer; }
-.fp-fl-btn.active { background: #2563eb; border-color: #60a5fa; color: #ffffff; }
-.lasso-guide-pill { background: rgba(250, 204, 21, 0.14); border: 1px solid rgba(250, 204, 21, 0.45); color: #fde047; font-size: 11px; font-weight: bold; padding: 4px 9px; border-radius: 5px; white-space: nowrap; }
-
-.fp-zone-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: #0f172a; padding: 6px 10px; border-radius: 6px; border: 1px solid #334155; }
-.zone-bar-title { font-size: 12px; font-weight: bold; color: #38bdf8; white-space: nowrap; }
-.fp-zone-tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.fp-zone-btn { background: #1e293b; border: 1px solid #475569; color: #e2e8f0; padding: 4px 11px; border-radius: 5px; font-size: 12px; font-weight: bold; cursor: pointer; }
-.fp-zone-btn.active { background: linear-gradient(90deg, #0284c7, #0d9488); border-color: #38bdf8; color: #ffffff; }
-
-.fp-legend { display: flex; align-items: center; gap: 12px; font-size: 12px; color: #cbd5e1; flex-wrap: wrap; }
+.fp-legend { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #cbd5e1; flex-wrap: wrap; }
 .leg-item { display: inline-flex; align-items: center; gap: 5px; }
 .leg-dot { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
 .dot-buy { background: #2563eb; border: 1px solid #60a5fa; }
@@ -3661,7 +3568,7 @@ export default {
 .dot-cat { background: #059669; border: 1px solid #34d399; }
 .dot-closed { background: #334155; border: 1px dashed #94a3b8; }
 .dot-err { background: #dc2626; border: 1px solid #f87171; }
-.fp-zoom-controls { display: flex; align-items: center; gap: 6px; }
+.fp-zoom-controls { display: flex; align-items: center; gap: 4px; }
 
 .fp-workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 340px; gap: 10px; }
 .fp-workspace.sandbox-wide { grid-template-columns: 1fr 375px; }
