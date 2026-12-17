@@ -119,12 +119,17 @@ module.exports = function mountSimRoutes(router, db, h) {
 
             const walkSpeedMps = Math.max(0.2, Number(settings.walk_speed_mps || 1.1));
 
+            const allWps = Array.isArray(settings.waypoint_nodes) ? settings.waypoint_nodes : [];
+            const allRoutes = Array.isArray(settings.picking_routes) ? settings.picking_routes : [];
+            const isLoopMode = settings.route_calc_mode === 'LOOP';
+
             const calcRealRoundTripMetrics = (rec, matchedRule) => {
               const f = String(rec.floor || '').toUpperCase().trim();
               const a = String(rec.area || '').toUpperCase().trim();
               const parsed = h.parseBinCode(rec.bin_code);
+              const zId = `${f}-${a}`;
 
-              // 若規則本身已在平面圖手動設定「往返行走距離」或「往返秒數」，優先採用該設定值
+              // 1. 若規則本身已在平面圖手動設定「往返行走距離」或「往返秒數」，優先採用該設定值
               const customDistM = matchedRule ? Number(matchedRule.walk_distance_m || 0) : 0;
               const customSec = matchedRule ? Math.round(Number(matchedRule.round_trip_sec || 0)) : 0;
               const verticalSec = h.getFloorElevatorSec(f, settings);
@@ -149,6 +154,70 @@ module.exports = function mountSimRoutes(router, db, h) {
               }
               const fp = fpList && fpList.length > 0 ? fpList[0] : null;
 
+              // 2. 若該區已在平面圖手繪「撿貨主路線」，優先依主路線 order 順序 ＋ 穿越通道捷徑精算距離
+              const zoneRoutes = allRoutes.filter(r => r.zoneId === zId || r.zoneId === `${zId}-STORAGE`);
+              const mainRoutes = zoneRoutes
+                .filter(r => r.routeType !== 'SHORTCUT' && Array.isArray(r.points) && r.points.length >= 2)
+                .sort((x, y) => (Number(x.order) || 999) - (Number(y.order) || 999));
+              const shortcutRoutes = zoneRoutes.filter(r => r.routeType === 'SHORTCUT' && Array.isArray(r.points) && r.points.length >= 2);
+
+              if (fp && mainRoutes.length > 0) {
+                const targetX = fp.x + fp.w / 2;
+                const targetY = fp.y + fp.h / 2;
+                const rt = mainRoutes[0]; // 取順序最優先(#1)的主路線
+
+                let bestIdx = 0;
+                let minSnapDist = Infinity;
+                rt.points.forEach((p, idx) => {
+                  const d = Math.abs(Number(p.x) - targetX) + Math.abs(Number(p.y) - targetY);
+                  if (d < minSnapDist) {
+                    minSnapDist = d;
+                    bestIdx = idx;
+                  }
+                });
+
+                let pathBefore = 0;
+                for (let i = 1; i <= bestIdx; i++) {
+                  pathBefore += Math.abs(rt.points[i].x - rt.points[i - 1].x) + Math.abs(rt.points[i].y - rt.points[i - 1].y);
+                }
+                let pathAfter = 0;
+                for (let i = bestIdx + 1; i < rt.points.length; i++) {
+                  pathAfter += Math.abs(rt.points[i].x - rt.points[i - 1].x) + Math.abs(rt.points[i].y - rt.points[i - 1].y);
+                }
+                let totalWalkM = pathBefore + minSnapDist * 2 + pathAfter;
+
+                // 納入「橫向穿越通道(SHORTCUT)」捷徑比對
+                shortcutRoutes.forEach(sc => {
+                  const sA = sc.points[0];
+                  const sB = sc.points[sc.points.length - 1];
+                  const scLen = Math.abs(sB.x - sA.x) + Math.abs(sB.y - sA.y);
+                  const startPt = rt.points[0];
+                  const endPt = rt.points[rt.points.length - 1];
+                  const viaAtoB = Math.abs(startPt.x - sA.x) + Math.abs(startPt.y - sA.y) + scLen + Math.abs(sB.x - targetX) + Math.abs(sB.y - targetY) + Math.abs(endPt.x - targetX) + Math.abs(endPt.y - targetY);
+                  const viaBtoA = Math.abs(startPt.x - sB.x) + Math.abs(startPt.y - sB.y) + scLen + Math.abs(sA.x - targetX) + Math.abs(sA.y - targetY) + Math.abs(endPt.x - targetX) + Math.abs(endPt.y - targetY);
+                  totalWalkM = Math.min(totalWalkM, viaAtoB, viaBtoA);
+                });
+
+                if (isLoopMode) {
+                  const firstPt = rt.points[0];
+                  const lastPt = rt.points[rt.points.length - 1];
+                  totalWalkM += Math.abs(lastPt.x - firstPt.x) + Math.abs(lastPt.y - firstPt.y);
+                }
+
+                // 加上本區或跨樓層接駁點的停留秒數
+                const packWp = allWps.find(w => (w.type === 'PACK_SMALL' || w.type === 'PACK_LARGE') && w.zoneId === zId) || { dwellSec: 10 };
+                const roundTripM = Number(totalWalkM.toFixed(1));
+                const roundTripSec = Math.round(roundTripM / walkSpeedMps + verticalSec * (f.startsWith('7F') ? 0 : 2) + Number(packWp.dwellSec || 0));
+                const mins = Math.floor(roundTripSec / 60);
+                const secs = roundTripSec % 60;
+                return {
+                  roundTripM,
+                  roundTripSec,
+                  roundTripTimeLabel: mins > 0 ? `${mins}分${String(secs).padStart(2, '0')}秒` : `${secs}秒`
+                };
+              }
+
+              // 3. 若該區尚未手繪路線，則維持原本的座標估算公式
               const hasCustomLen = matchedRule && matchedRule.rack_length_m > 0 && matchedRule.rack_length_m !== 20;
               const effectiveRackLenM = hasCustomLen ? matchedRule.rack_length_m : (fp ? fp.len : 20);
 
