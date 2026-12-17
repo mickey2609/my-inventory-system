@@ -2296,6 +2296,47 @@ export default {
       if (!existsInFloor || (targetFloor === curFloor && candidateZoneId === rawCurZoneId)) return null
       return { floor: targetFloor, zoneId: candidateZoneId }
     },
+    // 編輯動線點位（可直接修改名稱，或點擊「刪除此點位」移除）
+    confirmDeleteWaypoint(wp) {
+      if (!this.isSysAdmin) return
+      ElMessageBox.prompt(
+        '請輸入新的標示名稱（修改後若符合跨區格式如「往D區」、「C、D區通道」會自動成為傳送門）：',
+        `編輯標示【${wp.name}】`,
+        {
+          inputValue: wp.name,
+          inputPlaceholder: '請輸入點位名稱...',
+          confirmButtonText: '💾 儲存新名稱',
+          cancelButtonText: '🗑️ 刪除此點位',
+          distinguishCancelAndClose: true
+        }
+      ).then(async ({ value }) => {
+        const newName = String(value || '').trim()
+        if (!newName) return ElMessage.warning('名稱不可為空白！')
+        wp.name = newName
+        await this.persistMotionSettings(`✏️ 已將標示更新為【${newName}】`)
+      }).catch(async (action) => {
+        // 按下「刪除此點位」（右上角 X 或 ESC 為 'close'，不刪除）
+        if (action === 'cancel') {
+          this.modeSettings.waypoint_nodes = (this.modeSettings.waypoint_nodes || []).filter(item => item.id !== wp.id)
+          await this.persistMotionSettings(`🗑️ 已移除點位【${wp.name}】`)
+        }
+      })
+    },
+    async onClickWaypointPin(wp, event) {
+      if (this._justDraggedWp) return
+      // 按住 Ctrl 點擊 = 編輯/刪除；一般左鍵點擊傳送門點位 = 直接跳轉目標平面圖
+      const portal = this.resolvePortalTarget(wp)
+      if (portal && !(event && (event.ctrlKey || event.metaKey))) {
+        if (portal.floor !== this.selectedMapFloor) {
+          this.selectMapFloor(portal.floor)
+        }
+        this.selectMapZone(portal.zoneId)
+        ElMessage.success(`↪ 已跳轉至【${portal.floor} - ${portal.zoneId}】平面圖`)
+        return
+      }
+      if (!this.isSysAdmin) return
+      this.confirmDeleteWaypoint(wp)
+    },
     async finishDrawingRoute() {
       if (this.drawingRouteDraft.points.length < 2) return
       const zId = (this.currentZoneObj?.id || '7F-A').replace(/-STORAGE$/, '')
