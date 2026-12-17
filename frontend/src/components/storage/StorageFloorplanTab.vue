@@ -403,16 +403,19 @@
                 v-for="wp in currentZoneWaypoints"
                 :key="wp.id"
                 class="fp-waypoint-pin"
-                :class="[`wp-type-${wp.type}`, { 'is-dragging-wp': draggingWaypoint && draggingWaypoint.id === wp.id }]"
+                :class="[`wp-type-${wp.type}`, { 'is-dragging-wp': draggingWaypoint && draggingWaypoint.id === wp.id, 'is-portal-wp': Boolean(resolvePortalTarget(wp)) }]"
                 :style="{
                   left: `${36 + wp.x * (currentZoneObj?.pxPerM || 20)}px`,
                   top: `${36 + wp.y * (currentZoneObj?.pxPerM || 20)}px`
                 }"
-                :title="`${getWaypointIcon(wp.type)} ${wp.name} (${wp.x}m, ${wp.y}m)｜按住拖曳移動、輕點可移除`"
+                :title="resolvePortalTarget(wp)
+                  ? `${getWaypointIcon(wp.type)} ${wp.name}｜點擊直接跳轉至【${resolvePortalTarget(wp).floor} - ${resolvePortalTarget(wp).zoneId}】｜拖曳移動｜右鍵移除`
+                  : `${getWaypointIcon(wp.type)} ${wp.name} (${wp.x}m, ${wp.y}m)｜按住拖曳移動、輕點或右鍵可移除`"
                 @mousedown.left.stop="onWaypointMouseDown(wp, $event)"
-                @click.stop="onClickWaypointPin(wp)"
+                @click.stop="onClickWaypointPin(wp, $event)"
+                @contextmenu.prevent.stop="confirmDeleteWaypoint(wp)"
               >
-                <span>{{ getWaypointIcon(wp.type) }} {{ wp.name }}</span>
+                <span>{{ getWaypointIcon(wp.type) }} {{ wp.name }}<template v-if="resolvePortalTarget(wp)"> ↗</template></span>
               </div>
 
               <div
@@ -2249,16 +2252,49 @@ export default {
         ElMessage.error('儲存動線設定失敗：' + (e.response?.data?.message || e.message))
       }
     },
-    async onClickWaypointPin(wp) {
-      if (!this.isSysAdmin || this._justDraggedWp) return
-      ElMessageBox.confirm(`要移除動線點位「${wp.name}」嗎？`, '動線點位管理', {
-        confirmButtonText: '移除此點位',
-        cancelButtonText: '保留',
-        type: 'warning'
-      }).then(async () => {
-        this.modeSettings.waypoint_nodes = (this.modeSettings.waypoint_nodes || []).filter(item => item.id !== wp.id)
-        await this.persistMotionSettings(`🗑️ 已移除點位【${wp.name}】`)
-      }).catch(() => {})
+    // 自動解析點位名稱是否指向其他區域（支援同用途連動：庫區→庫區、撿貨區→撿貨區）
+    resolvePortalTarget(wp) {
+      const name = String(wp?.name || '').trim().toUpperCase()
+      const curFloor = this.selectedMapFloor
+      const rawCurZoneId = this.currentZoneObj?.id || ''
+      const curZoneId = rawCurZoneId.replace(/-STORAGE$/, '')
+      const isCurStorage = rawCurZoneId.endsWith('-STORAGE')
+      const curArea = this.currentZoneAreaCode
+
+      let targetFloor = curFloor
+      const flMatch = name.match(/([234678]F)/)
+      if (flMatch) targetFloor = flMatch[1]
+
+      let targetArea = ''
+      const arrowMatch = name.match(/(?:往|->|➔|>)\s*([A-D])\s*區?/)
+      if (arrowMatch) {
+        targetArea = arrowMatch[1]
+      } else {
+        const pairMatch = name.match(/([A-D])[、,\/\-]([A-D])\s*區?/)
+        if (pairMatch) {
+          const [, a1, a2] = pairMatch
+          if (curArea === a1) targetArea = a2
+          else if (curArea === a2) targetArea = a1
+        }
+      }
+
+      if (!targetArea) return null
+
+      // 判斷要跳往「庫區(-STORAGE)」還是「撿貨區」
+      let wantStorage = isCurStorage
+      if (name.includes('庫區') || name.includes('STORAGE')) wantStorage = true
+      else if (name.includes('撿貨') || name.includes('PICK')) wantStorage = false
+
+      const floorZones = FLOOR_MODULES[targetFloor]?.zones || []
+      const baseId = `${targetFloor}-${targetArea}`
+      const storageId = `${baseId}-STORAGE`
+      const candidateZoneId = (wantStorage && floorZones.some(z => z.id === storageId))
+        ? storageId
+        : baseId
+
+      const existsInFloor = floorZones.some(z => z.id === candidateZoneId)
+      if (!existsInFloor || (targetFloor === curFloor && candidateZoneId === rawCurZoneId)) return null
+      return { floor: targetFloor, zoneId: candidateZoneId }
     },
     async finishDrawingRoute() {
       if (this.drawingRouteDraft.points.length < 2) return
