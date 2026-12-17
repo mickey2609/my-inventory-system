@@ -53,6 +53,11 @@
             <el-option label="✏️ 繪製撿貨路線" value="DRAW_ROUTE" />
           </el-select>
 
+          <!-- 新增：平時可隱藏撿貨路線、穿越通道與跨區點位 -->
+          <el-checkbox v-model="showRoutesLayer" size="mini" border title="切換是否顯示手繪撿貨路線、橫向穿越通道與跨區點位">
+            🗺️ 顯示路線
+          </el-checkbox>
+
           <el-popover placement="bottom" :width="340" trigger="click">
             <template #reference>
               <el-button size="mini" plain>⚙️ 選取與圖例</el-button>
@@ -233,9 +238,9 @@
                 </div>
               </div>
 
-              <!-- ✏️ 本區手繪撿貨路線折線層 -->
+              <!-- ✏️ 本區手繪撿貨路線折線層（受 showRoutesLayer 開關控制，畫線或調整轉角時自動顯示） -->
               <svg
-                v-if="currentZoneRoutes.length > 0 || drawingRouteDraft.points.length > 0"
+                v-if="(showRoutesLayer || mapToolMode === 'DRAW_ROUTE' || editingRouteId) && (currentZoneRoutes.length > 0 || drawingRouteDraft.points.length > 0)"
                 class="fp-route-svg-layer"
                 :style="{ width: `${currentFloorCanvas.width}px`, height: `${currentFloorCanvas.height}px` }"
                 :viewBox="`0 0 ${currentFloorCanvas.width} ${currentFloorCanvas.height}`"
@@ -312,9 +317,9 @@
                 </g>
               </svg>
 
-              <!-- 📍 本區動線節點標記 -->
+              <!-- 📍 本區動線節點標記（受 showRoutesLayer 開關控制，畫線或放點位時自動顯示） -->
               <div
-                v-for="wp in currentZoneWaypoints"
+                v-for="wp in (showRoutesLayer || mapToolMode !== 'SELECT' ? currentZoneWaypoints : [])"
                 :key="wp.id"
                 :data-wp-id="wp.id"
                 class="fp-waypoint-pin"
@@ -451,6 +456,7 @@ export default {
       selectedZoneId: '2F-E-A',
       mapZoom: 1.15,
       autoWideAisle: true,
+      showRoutesLayer: false, // 預設隱藏路線與點位，勾選「🗺️ 顯示路線」或進入繪製/放置模式才顯示
       mapColorMode: 'DEFAULT',
       mapMultiSelectMode: false,
       selectedMapRacks: [],
@@ -779,6 +785,9 @@ export default {
     onWaypointMouseDown(wp, event) { if (this.isSysAdmin && event.button === 0) { this.draggingWaypoint = wp; this.draggingWaypointMoved = false } },
     onMapToolModeChange(val) {
       this.drawingHoverPoint = null; this.editingRouteId = null
+      if (val === 'DRAW_ROUTE' || val === 'PLACE_NODE') {
+        this.showRoutesLayer = true
+      }
       if (val === 'DRAW_ROUTE') {
         this.drawingRouteDraft = { name: `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'A'} 撿貨路線`, routeType: 'GENERAL', points: [] }
       } else if (val === 'PLACE_NODE') {
@@ -827,6 +836,7 @@ export default {
       if (portal && !(event && (event.ctrlKey || event.metaKey))) {
         if (portal.floor !== this.selectedMapFloor) this.selectMapFloor(portal.floor)
         this.selectMapZone(portal.zoneId)
+        this.showRoutesLayer = true
         this.$nextTick(() => {
           const matchedWp = (this.currentZoneWaypoints || []).find(item => {
             const back = this.resolvePortalTarget(item)
