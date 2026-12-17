@@ -107,8 +107,15 @@
               <el-option label="📥 集貨場地" value="STAGING" />
               <el-option label="🛗 電梯接駁點" value="ELEVATOR" />
             </el-select>
-            <el-input v-model="newNodeDraft.name" size="mini" placeholder="輸入點位名稱..." style="width: 190px;" />
-            <span class="text-yellow" style="font-size: 11.5px; font-weight: bold;">👆 點擊下方平面圖放置標記</span>
+            <el-autocomplete
+              v-model="newNodeDraft.name"
+              :fetch-suggestions="queryCrossZoneWaypointSuggestions"
+              size="mini"
+              placeholder="點位名稱（或選其他區同名接駁點）..."
+              style="width: 230px;"
+              clearable
+            />
+            <span class="text-yellow" style="font-size: 11.5px; font-weight: bold;">👆 點擊平面圖放置標記（放好後可拖曳調整）</span>
             <el-button size="mini" plain @click="mapToolMode = 'SELECT'">完成返回</el-button>
           </div>
         </template>
@@ -130,7 +137,7 @@
               🔍 寬走道
             </el-checkbox>
             <span class="text-yellow" style="font-size: 11.5px; font-weight: bold;">
-              👆 點擊轉角（已點 {{ drawingRouteDraft.points.length }} 點）
+              👆 點擊轉角（靠近接駁點自動吸附｜已點 {{ drawingRouteDraft.points.length }} 點）
             </span>
             <el-button size="mini" type="success" :disabled="drawingRouteDraft.points.length < 2" @click="finishDrawingRoute">
               ✔ 完成路線
@@ -391,17 +398,18 @@
                 </g>
               </svg>
 
-              <!-- 📍 本區動線節點標記（出發地 / 小線出貨區 / 大線出貨區 / 集貨場地 / 電梯口） -->
+              <!-- 📍 本區動線節點標記（按住左鍵拖曳移動、輕點移除） -->
               <div
                 v-for="wp in currentZoneWaypoints"
                 :key="wp.id"
                 class="fp-waypoint-pin"
-                :class="`wp-type-${wp.type}`"
+                :class="[`wp-type-${wp.type}`, { 'is-dragging-wp': draggingWaypoint && draggingWaypoint.id === wp.id }]"
                 :style="{
                   left: `${36 + wp.x * (currentZoneObj?.pxPerM || 20)}px`,
                   top: `${36 + wp.y * (currentZoneObj?.pxPerM || 20)}px`
                 }"
-                :title="`${getWaypointIcon(wp.type)} ${wp.name} (${wp.x}m, ${wp.y}m)｜點擊可移除`"
+                :title="`${getWaypointIcon(wp.type)} ${wp.name} (${wp.x}m, ${wp.y}m)｜按住拖曳移動、輕點可移除`"
+                @mousedown.left.stop="onWaypointMouseDown(wp, $event)"
                 @click.stop="onClickWaypointPin(wp)"
               >
                 <span>{{ getWaypointIcon(wp.type) }} {{ wp.name }}</span>
@@ -1406,6 +1414,8 @@ export default {
       mapToolMode: 'SELECT',
       orthoSnapEnabled: true,
       drawingHoverPoint: null,
+      draggingWaypoint: null,
+      draggingWaypointMoved: false,
       newNodeDraft: {
         type: 'START',
         name: ''
@@ -1510,7 +1520,6 @@ export default {
     }
   },
   computed: {
-    // 動態貨架瘦身比例（只影響視覺顯示，中心點與真實公尺座標完全不變）
     rackThicknessFactor() {
       if (!this.autoWideAisle) return 1
       if (this.mapToolMode === 'DRAW_ROUTE') return 0.62
@@ -1780,7 +1789,6 @@ export default {
       const hasSlot = this.hasSlotReport
       const slimFactor = this.rackThicknessFactor
 
-      // 讓貨架以中心點為基準瘦身，把空間讓給走道，不影響真實座標
       const applySlimRackGeom = (left, top, w, h) => {
         if (slimFactor >= 0.99) return { left, top, w, h }
         if (h > w * 1.4) {
@@ -2139,12 +2147,42 @@ export default {
     window.removeEventListener('mouseup', this.onCanvasMouseUp)
   },
   methods: {
+    queryCrossZoneWaypointSuggestions(queryString, cb) {
+      const zId = (this.currentZoneObj?.id || '').replace(/-STORAGE$/, '')
+      const allWps = this.modeSettings.waypoint_nodes || []
+      const names = Array.from(new Set(
+        allWps
+          .filter(w => w.zoneId !== zId && w.name)
+          .map(w => String(w.name).trim())
+      ))
+      const results = (queryString ? names.filter(n => n.toLowerCase().includes(queryString.toLowerCase())) : names)
+        .map(n => ({ value: n }))
+      cb(results)
+    },
+    snapToNearbyWaypoint(meterX, meterY) {
+      const wps = this.currentZoneWaypoints || []
+      let best = null
+      let minDist = 1.2
+      for (const wp of wps) {
+        const d = Math.hypot(meterX - Number(wp.x || 0), meterY - Number(wp.y || 0))
+        if (d <= minDist) {
+          minDist = d
+          best = { x: Number(wp.x), y: Number(wp.y) }
+        }
+      }
+      return best
+    },
+    onWaypointMouseDown(wp, event) {
+      if (!this.isSysAdmin || event.button !== 0) return
+      this.draggingWaypoint = wp
+      this.draggingWaypointMoved = false
+    },
     onMapToolModeChange(val) {
       this.drawingHoverPoint = null
       if (val === 'DRAW_ROUTE') {
         this.drawingRouteDraft = {
           name: `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'A'} 撿貨路線`,
-          routeType: this.currentZoneAreaCode === 'A' ? 'SMALL' : 'LARGE',
+          routeType: 'GENERAL',
           points: []
         }
       } else if (val === 'PLACE_NODE') {
@@ -2212,7 +2250,7 @@ export default {
       }
     },
     async onClickWaypointPin(wp) {
-      if (!this.isSysAdmin) return
+      if (!this.isSysAdmin || this._justDraggedWp) return
       ElMessageBox.confirm(`要移除動線點位「${wp.name}」嗎？`, '動線點位管理', {
         confirmButtonText: '移除此點位',
         cancelButtonText: '保留',
@@ -2814,9 +2852,10 @@ export default {
       }
 
       if (this.mapToolMode === 'DRAW_ROUTE') {
+        const wpSnap = this.snapToNearbyWaypoint(meterX, meterY)
         const pts = this.drawingRouteDraft.points
         const prevPt = pts.length > 0 ? pts[pts.length - 1] : null
-        const snapped = this.snapOrthoPoint(meterX, meterY, prevPt, event.shiftKey)
+        const snapped = wpSnap || this.snapOrthoPoint(meterX, meterY, prevPt, event.shiftKey)
         pts.push(snapped)
         this.drawingHoverPoint = snapped
         return
@@ -2831,13 +2870,23 @@ export default {
       this.dragSelect.appendMode = Boolean(this.mapMultiSelectMode || event.ctrlKey || event.metaKey || event.shiftKey)
     },
     onCanvasMouseMove(event) {
+      if (this.draggingWaypoint) {
+        const pt = this.getCanvasUnscaledPoint(event)
+        const px = this.currentZoneObj?.pxPerM || 20
+        this.draggingWaypoint.x = Number(Math.max(0, (pt.x - 36) / px).toFixed(2))
+        this.draggingWaypoint.y = Number(Math.max(0, (pt.y - 36) / px).toFixed(2))
+        this.draggingWaypointMoved = true
+        return
+      }
+
       if (this.mapToolMode === 'DRAW_ROUTE' && this.drawingRouteDraft.points.length > 0) {
         const pt = this.getCanvasUnscaledPoint(event)
         const px = this.currentZoneObj?.pxPerM || 20
         const meterX = Math.max(0, (pt.x - 36) / px)
         const meterY = Math.max(0, (pt.y - 36) / px)
+        const wpSnap = this.snapToNearbyWaypoint(meterX, meterY)
         const pts = this.drawingRouteDraft.points
-        this.drawingHoverPoint = this.snapOrthoPoint(meterX, meterY, pts[pts.length - 1], event.shiftKey)
+        this.drawingHoverPoint = wpSnap || this.snapOrthoPoint(meterX, meterY, pts[pts.length - 1], event.shiftKey)
       }
 
       if (!this.dragSelect.active) return
@@ -2857,6 +2906,19 @@ export default {
       })
     },
     onCanvasMouseUp() {
+      if (this.draggingWaypoint) {
+        const wp = this.draggingWaypoint
+        const moved = this.draggingWaypointMoved
+        this.draggingWaypoint = null
+        this.draggingWaypointMoved = false
+        if (moved) {
+          this._justDraggedWp = true
+          setTimeout(() => { this._justDraggedWp = false }, 80)
+          this.persistMotionSettings(`📍 已移動【${wp.name}】至 (${wp.x}m, ${wp.y}m)`)
+        }
+        return
+      }
+
       if (!this.dragSelect.active) return
       const wasDraggingBox = this.dragSelect.isDraggingBox
       const box = this.dragBoxRect
@@ -3577,13 +3639,18 @@ export default {
   font-size: 11px;
   font-weight: bold;
   white-space: nowrap;
-  cursor: pointer;
+  cursor: grab;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
   transition: transform 0.12s ease;
 }
 .fp-waypoint-pin:hover {
   transform: translate(-50%, -50%) scale(1.1);
   z-index: 35;
+}
+.fp-waypoint-pin.is-dragging-wp {
+  cursor: grabbing !important;
+  z-index: 45;
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.9);
 }
 .wp-type-START { background: #15803d; border: 1.5px solid #4ade80; color: #ffffff; }
 .wp-type-PACK_SMALL { background: #b45309; border: 1.5px solid #facc15; color: #ffffff; }
