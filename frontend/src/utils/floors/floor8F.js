@@ -1,7 +1,6 @@
 // frontend/src/utils/floors/floor8F.js
 import { SHELL_8F } from '../architecturalShells.js';
 
-// 依「偶數排 ↔ 奇數排+1 共用走道，背靠背貼近」動態計算 X 座標
 function buildPairedVerticalQRows(startNum, endNum, startX, endX, y, h, suffix, disabledNums = [], rackW = 0.62) {
   const nums = [];
   const step = startNum >= endNum ? -1 : 1;
@@ -17,7 +16,7 @@ function buildPairedVerticalQRows(startNum, endNum, startX, endX, y, h, suffix, 
     const b = nums[i + 1];
     const minN = Math.min(a, b);
     const isSharedAisle = (minN % 2 === 0);
-    const weight = isSharedAisle ? 2.2 : 0.2;
+    const weight = isSharedAisle ? 2.4 : 0.18;
     gaps.push(weight);
     totalWeight += weight;
   }
@@ -47,62 +46,64 @@ function buildPairedVerticalQRows(startNum, endNum, startX, endX, y, h, suffix, 
   return rows;
 }
 
+// 8F-A R11~R42 同樣套用背靠背貼緊、偶數↔奇數+1 共用走道拉寬
 function build8FARacks() {
   const rows = [
     { x: 6.2, y: 12.6, w: 5.6, h: 4.0, label: '80R43001A~008A(落地儲位*8)', xCode: 'R43' }
   ];
 
-  const cols = [
-    { n: 42, x: 15.6 }, { n: 41, x: 16.5 },
-    { n: 40, x: 17.6 }, { n: 39, x: 18.5 },
-    { n: 38, x: 19.6 }, { n: 37, x: 20.5 },
-    { n: 36, x: 21.6 }, { n: 35, x: 22.5 },
-    { n: 34, x: 24.4, topH: 9.2 }, { n: 33, x: 25.3, topH: 9.2 },
-    { n: 32, x: 26.4 }, { n: 31, x: 27.3 },
-    { n: 30, x: 28.4 }, { n: 29, x: 29.3 },
-    { n: 28, x: 30.4 }, { n: 27, x: 31.3 },
-    { n: 26, x: 32.4 }, { n: 25, x: 33.3 },
-    { n: 24, x: 34.4 }, { n: 23, x: 35.3 },
-    { n: 22, x: 36.4, topY: 2.6, topH: 8.4, topRange: '021~052A~B', botH: 7.4, botRange: '001~015A~B' },
-    { n: 21, x: 37.3, topY: 2.6, topH: 8.4, topRange: '021~052A~B', botH: 7.4, botRange: '001~015A~B' },
-    { n: 20, x: 38.4, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
-    { n: 19, x: 39.3, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
-    { n: 18, x: 40.3, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
-    { n: 17, x: 41.2, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
-    { n: 16, x: 42.2, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
-    { n: 15, x: 43.1, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
-    { n: 14, x: 44.1, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
-    { n: 13, x: 45.0, topY: 2.6, topH: 9.8, topRange: '021~052A~B' },
-    { n: 12, x: 46.0, topY: 2.6, topH: 9.8, topRange: '021~062A~L(小藍格)' },
-    { n: 11, x: 46.9, topY: 2.6, topH: 9.8, topRange: '021~062A~L(小藍格)' }
-  ];
-
-  cols.forEach((c) => {
-    const code = `R${String(c.n).padStart(2, '0')}`;
-    const topY = c.topY ?? 1.2;
-    const topH = c.topH ?? 11.2;
-    const topRange = c.topRange ?? '021~056A~B';
-    const botH = c.botH ?? 9.2;
-    const botRange = c.botRange ?? '001~020A~B';
-
-    rows.push({
-      x: c.x,
-      y: topY,
-      w: 0.85,
-      h: topH,
-      label: `80${code}${topRange}`,
-      xCode: code
-    });
-
-    rows.push({
-      x: c.x,
-      y: 14.2,
-      w: 0.85,
-      h: botH,
-      label: `80${code}${botRange}`,
-      xCode: code
-    });
+  const metaByNum = {};
+  for (let n = 11; n <= 42; n++) {
+    metaByNum[n] = { topY: 1.2, topH: 11.2, topRange: '021~056A~B', botH: 9.2, botRange: '001~020A~B' };
+  }
+  metaByNum[34].topH = 9.2;
+  metaByNum[33].topH = 9.2;
+  [22, 21].forEach(n => {
+    metaByNum[n].topY = 2.6;
+    metaByNum[n].topH = 8.4;
+    metaByNum[n].topRange = '021~052A~B';
+    metaByNum[n].botH = 7.4;
+    metaByNum[n].botRange = '001~015A~B';
   });
+  for (let n = 13; n <= 20; n++) {
+    metaByNum[n].topY = 2.6;
+    metaByNum[n].topH = 9.8;
+    metaByNum[n].topRange = '021~052A~B';
+  }
+  [12, 11].forEach(n => {
+    metaByNum[n].topY = 2.6;
+    metaByNum[n].topH = 9.8;
+    metaByNum[n].topRange = '021~062A~L(小藍格)';
+  });
+
+  const placeRGroup = (startN, endN, startX, endX, rackW = 0.62) => {
+    const nums = [];
+    for (let n = startN; n >= endN; n--) nums.push(n);
+    const gaps = [];
+    let totalWeight = 0;
+    for (let i = 0; i < nums.length - 1; i++) {
+      const minN = Math.min(nums[i], nums[i + 1]);
+      const weight = (minN % 2 === 0) ? 2.4 : 0.18;
+      gaps.push(weight);
+      totalWeight += weight;
+    }
+    const availGapSpan = Math.max(0.2, (endX - startX) - nums.length * rackW);
+    const unitGap = totalWeight > 0 ? availGapSpan / totalWeight : 0;
+
+    let curX = startX;
+    for (let i = 0; i < nums.length; i++) {
+      const n = nums[i];
+      const code = `R${String(n).padStart(2, '0')}`;
+      const m = metaByNum[n];
+      rows.push({ x: Number(curX.toFixed(2)), y: m.topY, w: rackW, h: m.topH, label: `80${code}${m.topRange}`, xCode: code });
+      rows.push({ x: Number(curX.toFixed(2)), y: 14.2, w: rackW, h: m.botH, label: `80${code}${m.botRange}`, xCode: code });
+      if (i < gaps.length) curX += rackW + gaps[i] * unitGap;
+    }
+  };
+
+  placeRGroup(42, 35, 15.6, 23.4, 0.62);
+  placeRGroup(34, 23, 24.4, 36.2, 0.62);
+  placeRGroup(22, 11, 36.5, 47.8, 0.60);
 
   return rows;
 }
@@ -137,7 +138,6 @@ const RACKS_8F_D_R = [
   { x: 36.6, y: 11.0, w: 5.6, h: 1.3, label: '80R05003A~006C', xCode: 'R05' }
 ];
 
-// 8F-D Q01~Q30 整區目前不使用
 const Q_ALL_DISABLED_D = Array.from({ length: 30 }, (_, i) => i + 1);
 
 export const FLOOR_8F = {

@@ -2,7 +2,7 @@
 import { SHELL_6F } from '../architecturalShells.js';
 
 // 依「偶數排 ↔ 奇數排+1 共用走道，背靠背貼近」動態計算 X 座標
-function buildPairedVerticalRows(startNum, endNum, startX, endX, y, h, suffix, disabledNums = [], rackW = 0.62) {
+function buildPairedVerticalRows(startNum, endNum, startX, endX, y, h, suffix, disabledNums = [], rackW = 0.60) {
   const nums = [];
   const step = startNum >= endNum ? -1 : 1;
   for (let n = startNum; step > 0 ? n <= endNum : n >= endNum; n += step) {
@@ -10,7 +10,6 @@ function buildPairedVerticalRows(startNum, endNum, startX, endX, y, h, suffix, d
   }
   if (nums.length === 0) return [];
 
-  // 權重：面對面共用走道(偶數 <-> 奇數+1) = 2.0；背靠背貼緊 = 0.25
   const gaps = [];
   let totalWeight = 0;
   for (let i = 0; i < nums.length - 1; i++) {
@@ -18,7 +17,7 @@ function buildPairedVerticalRows(startNum, endNum, startX, endX, y, h, suffix, d
     const b = nums[i + 1];
     const minN = Math.min(a, b);
     const isSharedAisle = (minN % 2 === 0);
-    const weight = isSharedAisle ? 2.2 : 0.2;
+    const weight = isSharedAisle ? 2.4 : 0.18;
     gaps.push(weight);
     totalWeight += weight;
   }
@@ -48,7 +47,6 @@ function buildPairedVerticalRows(startNum, endNum, startX, endX, y, h, suffix, d
   return rows;
 }
 
-// 6F B區重型層架（K01~K05：K04 左右兩端 14.8m ~ 45.0m 精準切齊 K05 兩端）
 const RACKS_6F_B_K = [
   { x: 13.0, y: 1.2, w: 38.0, h: 1.3, label: '80K01061A~092C', xCode: 'K01' },
   { x: 14.8, y: 4.7, w: 36.2, h: 1.3, label: '80K02061A~090C', xCode: 'K02' },
@@ -59,7 +57,6 @@ const RACKS_6F_B_K = [
   { x: 36.6, y: 11.0, w: 8.4, h: 1.3, label: '80K05067A~072C', xCode: 'K05' }
 ];
 
-// 6F C區重型層架（K01~K05：K04 左右兩端 15.0m ~ 45.2m 精準切齊 K05 兩端）
 const RACKS_6F_C_K = [
   { x: 9.0, y: 1.2, w: 38.0, h: 1.3, label: '80K01027A~058C', xCode: 'K01' },
   { x: 9.0, y: 4.7, w: 36.2, h: 1.3, label: '80K02029A~058C', xCode: 'K02' },
@@ -84,9 +81,10 @@ export const FLOOR_6F = {
   zoneRacks: {
     '6F-B': [
       ...RACKS_6F_B_K,
-      ...buildPairedVerticalRows(84, 75, 13.8, 23.2, 15.6, 8.0, '001A~005F', [84]),
-      ...buildPairedVerticalRows(74, 71, 24.4, 28.1, 15.6, 6.2, '002A~005F'),
-      ...buildPairedVerticalRows(70, 61, 28.6, 37.3, 15.6, 8.0, '001A~005F', [61])
+      ...buildPairedVerticalRows(84, 75, 13.8, 23.1, 15.6, 8.0, '001A~005F', [84]),
+      ...buildPairedVerticalRows(74, 71, 24.4, 27.6, 15.6, 6.2, '002A~005F'),
+      // endX 縮至 35.4，讓最右側 L61 緊貼排煙管道左側不重疊
+      ...buildPairedVerticalRows(70, 61, 28.0, 35.4, 15.6, 8.0, '001A~005F', [61], 0.56)
     ],
     '6F-B-STORAGE': RACKS_6F_B_K,
     '6F-C': [
