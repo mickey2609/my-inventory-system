@@ -1,22 +1,48 @@
 // frontend/src/utils/floors/floor8F.js
 import { SHELL_8F } from '../architecturalShells.js';
 
-function buildVerticalQRows(startNum, endNum, startX, stepX, y, h, suffix, disabledNums = []) {
-  const rows = [];
+// 依「偶數排 ↔ 奇數排+1 共用走道，背靠背貼近」動態計算 X 座標
+function buildPairedVerticalQRows(startNum, endNum, startX, endX, y, h, suffix, disabledNums = [], rackW = 0.62) {
+  const nums = [];
   const step = startNum >= endNum ? -1 : 1;
-  let idx = 0;
   for (let n = startNum; step > 0 ? n <= endNum : n >= endNum; n += step) {
+    nums.push(n);
+  }
+  if (nums.length === 0) return [];
+
+  const gaps = [];
+  let totalWeight = 0;
+  for (let i = 0; i < nums.length - 1; i++) {
+    const a = nums[i];
+    const b = nums[i + 1];
+    const minN = Math.min(a, b);
+    const isSharedAisle = (minN % 2 === 0);
+    const weight = isSharedAisle ? 2.2 : 0.2;
+    gaps.push(weight);
+    totalWeight += weight;
+  }
+
+  const totalSpan = Math.max(0.5, endX - startX);
+  const availGapSpan = Math.max(0.2, totalSpan - nums.length * rackW);
+  const unitGap = totalWeight > 0 ? availGapSpan / totalWeight : 0;
+
+  const rows = [];
+  let curX = startX;
+  for (let i = 0; i < nums.length; i++) {
+    const n = nums[i];
     const code = `Q${String(n).padStart(2, '0')}`;
     const isOff = disabledNums.includes(n);
     rows.push({
-      x: Number((startX + idx * stepX).toFixed(2)),
+      x: Number(curX.toFixed(2)),
       y,
-      w: Number((stepX - 0.1).toFixed(2)),
+      w: Number(rackW.toFixed(2)),
       h,
       label: `${isOff ? '不使用 ' : ''}80${code}${suffix}`,
       xCode: code
     });
-    idx++;
+    if (i < gaps.length) {
+      curX += rackW + gaps[i] * unitGap;
+    }
   }
   return rows;
 }
@@ -81,7 +107,6 @@ function build8FARacks() {
   return rows;
 }
 
-// 8F B區重型層架 R01~R05（2與3背對背、4與5背對背、1-2走道=3-4走道=2.2m、R05底緣切齊中線 y=12m 柱子）
 const RACKS_8F_B_R = [
   { x: 13.0, y: 1.2, w: 44.5, h: 1.3, label: '80R01063A~098C', xCode: 'R01' },
   { x: 15.4, y: 4.7, w: 29.2, h: 1.3, label: '80R02075A~096C', xCode: 'R02' },
@@ -92,7 +117,6 @@ const RACKS_8F_B_R = [
   { x: 36.6, y: 11.0, w: 8.0, h: 1.3, label: '80R05075A~078C', xCode: 'R05' }
 ];
 
-// 8F C區重型層架 R01~R05
 const RACKS_8F_C_R = [
   { x: 1.5, y: 1.2, w: 45.5, h: 1.3, label: '80R01027A~062C', xCode: 'R01' },
   { x: 15.4, y: 4.7, w: 29.2, h: 1.3, label: '80R02029A~050C', xCode: 'R02' },
@@ -103,7 +127,6 @@ const RACKS_8F_C_R = [
   { x: 36.6, y: 11.0, w: 8.0, h: 1.3, label: '80R05029A~034C', xCode: 'R05' }
 ];
 
-// 8F D區重型層架 R01~R05
 const RACKS_8F_D_R = [
   { x: 13.0, y: 1.2, w: 31.6, h: 1.3, label: '80R01001A~026C', xCode: 'R01' },
   { x: 15.4, y: 4.7, w: 26.8, h: 1.3, label: '80R02003A~024C', xCode: 'R02' },
@@ -113,6 +136,9 @@ const RACKS_8F_D_R = [
   { x: 24.6, y: 11.0, w: 10.8, h: 1.3, label: '80R05009A~016C', xCode: 'R05' },
   { x: 36.6, y: 11.0, w: 5.6, h: 1.3, label: '80R05003A~006C', xCode: 'R05' }
 ];
+
+// 8F-D Q01~Q30 整區目前不使用
+const Q_ALL_DISABLED_D = Array.from({ length: 30 }, (_, i) => i + 1);
 
 export const FLOOR_8F = {
   floor: '8F',
@@ -124,31 +150,31 @@ export const FLOOR_8F = {
     { id: '8F-B-STORAGE', label: 'B區 (庫區｜R01~05 C層)', ruleFloor: '8F', defaultRole: 'STORAGE', meterMode: true, pxPerM: 20, shell: SHELL_8F['8F-B'] },
     { id: '8F-C', label: 'C區 (撿貨區｜R01~05 A~B + Q31~60)', ruleFloor: '8F', defaultRole: 'PICK', meterMode: true, pxPerM: 20, shell: SHELL_8F['8F-C'] },
     { id: '8F-C-STORAGE', label: 'C區 (庫區｜R01~05 C層)', ruleFloor: '8F', defaultRole: 'STORAGE', meterMode: true, pxPerM: 20, shell: SHELL_8F['8F-C'] },
-    { id: '8F-D', label: 'D區 (撿貨區｜R01~05 A~B + Q01~30)', ruleFloor: '8F', defaultRole: 'PICK', meterMode: true, pxPerM: 20, shell: SHELL_8F['8F-D'] },
+    { id: '8F-D', label: 'D區 (撿貨區｜R01~05 A~B + Q01~30不使用)', ruleFloor: '8F', defaultRole: 'PICK', meterMode: true, pxPerM: 20, shell: SHELL_8F['8F-D'] },
     { id: '8F-D-STORAGE', label: 'D區 (庫區｜R01~05 C層)', ruleFloor: '8F', defaultRole: 'STORAGE', meterMode: true, pxPerM: 20, shell: SHELL_8F['8F-D'] }
   ],
   zoneRacks: {
     '8F-A': build8FARacks(),
     '8F-B': [
       ...RACKS_8F_B_R,
-      ...buildVerticalQRows(84, 73, 13.6, 0.90, 15.6, 8.0, '001A~005F'),
-      ...buildVerticalQRows(72, 71, 24.4, 0.90, 15.6, 6.2, '002A~005F'),
-      ...buildVerticalQRows(70, 61, 26.2, 0.96, 15.6, 8.0, '001A~005F', [61])
+      ...buildPairedVerticalQRows(84, 73, 13.6, 24.1, 15.6, 8.0, '001A~005F'),
+      ...buildPairedVerticalQRows(72, 71, 24.5, 26.0, 15.6, 6.2, '002A~005F'),
+      ...buildPairedVerticalQRows(70, 61, 26.5, 35.8, 15.6, 8.0, '001A~005F', [61])
     ],
     '8F-B-STORAGE': RACKS_8F_B_R,
     '8F-C': [
       ...RACKS_8F_C_R,
-      ...buildVerticalQRows(60, 51, 24.4, 0.96, 15.6, 8.0, '001A~005E'),
-      ...buildVerticalQRows(50, 49, 34.0, 0.94, 15.6, 6.2, '002A~005E'),
-      ...buildVerticalQRows(48, 37, 36.6, 0.96, 15.6, 8.0, '001A~005E'),
-      ...buildVerticalQRows(36, 31, 48.6, 0.96, 15.6, 8.0, '001A~005E')
+      ...buildPairedVerticalQRows(60, 51, 24.4, 33.8, 15.6, 8.0, '001A~005E'),
+      ...buildPairedVerticalQRows(50, 49, 34.2, 36.0, 15.6, 6.2, '002A~005E'),
+      ...buildPairedVerticalQRows(48, 37, 36.6, 47.9, 15.6, 8.0, '001A~005E'),
+      ...buildPairedVerticalQRows(36, 31, 48.6, 54.4, 15.6, 8.0, '001A~005E')
     ],
     '8F-C-STORAGE': RACKS_8F_C_R,
     '8F-D': [
       ...RACKS_8F_D_R,
-      ...buildVerticalQRows(30, 19, 13.6, 0.90, 15.6, 8.0, '001A~005E'),
-      ...buildVerticalQRows(18, 7, 24.6, 0.96, 15.6, 8.0, '001A~005E'),
-      ...buildVerticalQRows(6, 1, 36.4, 0.90, 15.6, 4.5, '001A~005E', [1])
+      ...buildPairedVerticalQRows(30, 19, 13.6, 24.2, 15.6, 8.0, '001A~005E', Q_ALL_DISABLED_D),
+      ...buildPairedVerticalQRows(18, 7, 24.6, 35.8, 15.6, 8.0, '001A~005E', Q_ALL_DISABLED_D),
+      ...buildPairedVerticalQRows(6, 1, 36.4, 41.8, 15.6, 4.5, '001A~005E', Q_ALL_DISABLED_D)
     ],
     '8F-D-STORAGE': RACKS_8F_D_R
   },
