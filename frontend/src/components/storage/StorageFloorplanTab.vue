@@ -58,6 +58,11 @@
               <el-button size="mini" plain>⚙️ 選取與圖例</el-button>
             </template>
             <div style="display: flex; flex-direction: column; gap: 10px; font-size: 12px;">
+              <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                <el-checkbox v-model="autoWideAisle" size="mini" border title="圖面放大(>100%)或切換到繪製路線時，自動讓貨架瘦身、走道變寬，不影響真實距離">
+                  🔍 放大自動寬走道（繪線好點）
+                </el-checkbox>
+              </div>
               <div v-if="isSysAdmin" style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                 <el-checkbox v-model="mapMultiSelectMode" size="mini" border>累加多選 (Ctrl)</el-checkbox>
                 <el-button size="mini" type="info" plain @click="selectAllRacksInZone">全選本區</el-button>
@@ -120,6 +125,9 @@
             <el-input v-model="drawingRouteDraft.name" size="mini" placeholder="路線或通道名稱..." style="width: 155px;" />
             <el-checkbox v-model="orthoSnapEnabled" size="mini" border title="開啟後自動對齊水平與垂直，畫出90度筆直線段（按住Shift可畫斜線）">
               📐 正交拉直
+            </el-checkbox>
+            <el-checkbox v-model="autoWideAisle" size="mini" border title="讓所有貨架自動瘦身，把空間讓給走道方便畫線">
+              🔍 寬走道
             </el-checkbox>
             <span class="text-yellow" style="font-size: 11.5px; font-weight: bold;">
               👆 點擊轉角（已點 {{ drawingRouteDraft.points.length }} 點）
@@ -1389,6 +1397,7 @@ export default {
       selectedMapFloor: '2F',
       selectedZoneId: '2F-E-A',
       mapZoom: 1.15,
+      autoWideAisle: true,
       mapColorMode: 'DEFAULT',
       mapMultiSelectMode: false,
       selectedMapRacks: [],
@@ -1501,6 +1510,15 @@ export default {
     }
   },
   computed: {
+    // 動態貨架瘦身比例（只影響視覺顯示，中心點與真實公尺座標完全不變）
+    rackThicknessFactor() {
+      if (!this.autoWideAisle) return 1
+      if (this.mapToolMode === 'DRAW_ROUTE') return 0.62
+      if (this.mapZoom > 1.0) {
+        return Math.max(0.6, Number((1 - (this.mapZoom - 1.0) * 0.35).toFixed(2)))
+      }
+      return 1
+    },
     drawingPreviewPoints() {
       const pts = this.drawingRouteDraft.points || []
       if (pts.length === 0) return []
@@ -1760,6 +1778,18 @@ export default {
 
       const isEastRight = floorData.orientation === 'east-right'
       const hasSlot = this.hasSlotReport
+      const slimFactor = this.rackThicknessFactor
+
+      // 讓貨架以中心點為基準瘦身，把空間讓給走道，不影響真實座標
+      const applySlimRackGeom = (left, top, w, h) => {
+        if (slimFactor >= 0.99) return { left, top, w, h }
+        if (h > w * 1.4) {
+          const newW = Math.max(8, w * slimFactor)
+          return { left: left + (w - newW) / 2, top, w: newW, h }
+        }
+        const newH = Math.max(8, h * slimFactor)
+        return { left, top: top + (h - newH) / 2, w, h: newH }
+      }
 
       const resolveEffectiveLabel = (xCode, rawLabel) => {
         const matched = this.findMatchedRuleForRack({ xCode, label: rawLabel })
@@ -1912,23 +1942,26 @@ export default {
         })
 
         racks.forEach((rk, rkIdx) => {
-          const w = rk.w * px - 1
-          const h = rk.h * px - 1
+          const rawW = rk.w * px - 1
+          const rawH = rk.h * px - 1
+          const rawLeft = padLeft + rk.x * px
+          const rawTop = padTop + rk.y * px
+          const g = applySlimRackGeom(rawLeft, rawTop, rawW, rawH)
           const effectiveLabel = resolveEffectiveLabel(rk.xCode, rk.label)
-          const dec = decorateRack(rk.xCode, rk.label, effectiveLabel, w, rk)
+          const dec = decorateRack(rk.xCode, rk.label, effectiveLabel, rawW, rk)
           nodes.push({
             uid: `${zoneObj.id}-rk-${rkIdx}`,
-            left: padLeft + rk.x * px,
-            top: padTop + rk.y * px,
-            width: w,
-            height: h,
+            left: g.left,
+            top: g.top,
+            width: g.w,
+            height: g.h,
             rawGeom: rk,
             label: effectiveLabel,
             rawLabel: rk.label,
             shortLabel: dec.shortLabel,
             xCode: rk.xCode,
             isRack: true,
-            isVertical: h > w * 1.4,
+            isVertical: rawH > rawW * 1.4,
             statusClass: dec.statusClass,
             customBg: dec.customBg,
             capPct: dec.capPct,
@@ -2012,14 +2045,15 @@ export default {
           h = Math.max(18, sr * cellH - (isRack ? 1 : 0))
         }
 
+        const g = isRack ? applySlimRackGeom(left, top, w, h) : { left, top, w, h }
         const effectiveLabel = isRack ? resolveEffectiveLabel(xCode, label) : label
         const dec = isRack ? decorateRack(xCode, label, effectiveLabel, w, null) : { statusClass: '', customBg: '', capPct: null, hasError: false, tooltip: label, shortLabel: label }
         return {
           uid: `${zoneObj.id}-c-${cIdx}`,
-          left,
-          top,
-          width: w,
-          height: h,
+          left: g.left,
+          top: g.top,
+          width: g.w,
+          height: g.h,
           rawGeom: null,
           label: effectiveLabel,
           rawLabel: label,
@@ -2142,7 +2176,6 @@ export default {
         this.drawingHoverPoint = null
       }
     },
-    // 正交拉直演算法：自動對齊上一點的 X 或 Y 軸，確保線段 100% 水平或垂直（按住 Shift 可畫斜線）
     snapOrthoPoint(rawX, rawY, prevPt, shiftPressed = false) {
       const useOrtho = shiftPressed ? !this.orthoSnapEnabled : this.orthoSnapEnabled
       if (!useOrtho || !prevPt) {
@@ -2226,7 +2259,6 @@ export default {
         await this.persistMotionSettings('🧹 已清除本區手繪路線')
       }).catch(() => {})
     },
-    // 計算單段儲位的動線行走距離(m)與預估秒數（支援主路線＋橫向穿越捷徑通道自動縮短距離）
     calcNodeMotionMetrics(rawGeom, rule) {
       const fl = String(this.currentRuleFloorKey || this.selectedMapFloor || '7F').trim()
       const speed = Math.max(0.2, Number(this.modeSettings.walk_speed_mps ?? 1.1))
@@ -2279,7 +2311,6 @@ export default {
 
         if (mainRoutes.length > 0) {
           const rt = mainRoutes[0]
-          // 計算沿主路線走以及透過橫向穿越捷徑通道的最短路徑
           let bestIdx = 0
           let minSnapDist = Infinity
           rt.points.forEach((p, idx) => {
@@ -2299,7 +2330,6 @@ export default {
           }
           totalWalkM = pathBefore + minSnapDist * 2 + pathAfter
 
-          // 若有設定橫向穿越通道，評估從起點經捷徑切入儲位再切出至終點的距離，取較短者
           shortcutRoutes.forEach(sc => {
             if (sc.points.length >= 2) {
               const sA = sc.points[0]
@@ -2764,7 +2794,6 @@ export default {
       const meterX = Number(Math.max(0, (pt.x - 36) / px).toFixed(2))
       const meterY = Number(Math.max(0, (pt.y - 36) / px).toFixed(2))
 
-      // 1. 放置動線節點（出發地 / 小線出貨區 / 大線出貨區 / 集貨場地 / 電梯口）
       if (this.mapToolMode === 'PLACE_NODE') {
         const zId = (this.currentZoneObj?.id || '7F-B').replace(/-STORAGE$/, '')
         if (!Array.isArray(this.modeSettings.waypoint_nodes)) this.modeSettings.waypoint_nodes = []
@@ -2784,7 +2813,6 @@ export default {
         return
       }
 
-      // 2. 繪製撿貨路線轉角點擊（自動正交拉直，按住 Shift 可畫斜線）
       if (this.mapToolMode === 'DRAW_ROUTE') {
         const pts = this.drawingRouteDraft.points
         const prevPt = pts.length > 0 ? pts[pts.length - 1] : null
@@ -2794,7 +2822,6 @@ export default {
         return
       }
 
-      // 3. 預設：框選貨架
       this.dragSelect.active = true
       this.dragSelect.isDraggingBox = false
       this.dragSelect.startX = pt.x
@@ -2804,7 +2831,6 @@ export default {
       this.dragSelect.appendMode = Boolean(this.mapMultiSelectMode || event.ctrlKey || event.metaKey || event.shiftKey)
     },
     onCanvasMouseMove(event) {
-      // 繪製路線時的即時正交預覽
       if (this.mapToolMode === 'DRAW_ROUTE' && this.drawingRouteDraft.points.length > 0) {
         const pt = this.getCanvasUnscaledPoint(event)
         const px = this.currentZoneObj?.pxPerM || 20
@@ -3706,7 +3732,7 @@ export default {
 
 .fp-node { position: absolute; box-sizing: border-box; border-radius: 3px; display: flex; align-items: center; justify-content: center; overflow: hidden; user-select: none; z-index: 2; }
 .fp-landmark-node { background: rgba(51, 65, 85, 0.35); border: 1px dashed #475569; color: #94a3b8; font-size: 11px; font-weight: bold; pointer-events: none; }
-.fp-rack-node { cursor: pointer; font-size: 10px; font-weight: bold; color: #ffffff; }
+.fp-rack-node { cursor: pointer; font-size: 10px; font-weight: bold; color: #ffffff; transition: left 0.18s ease, top 0.18s ease, width 0.18s ease, height 0.18s ease; }
 .fp-rack-node:hover { z-index: 20; transform: scale(1.12); box-shadow: 0 0 10px rgba(56, 189, 248, 0.85); }
 .fp-selected { outline: 2px solid #facc15 !important; box-shadow: 0 0 10px rgba(250, 204, 21, 0.8); z-index: 25; }
 
