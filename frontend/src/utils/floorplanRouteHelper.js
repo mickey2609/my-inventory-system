@@ -257,3 +257,37 @@ export function calcNodeMotionMetrics({
     : (roundTripSec < 120 ? '🥈 T2次級黃金' : (roundTripSec < 180 ? '🥉 T3一般區' : '📦 T4遠端區'))
   return { roundTripM, roundTripSec, tier }
 }
+/**
+ * 計算點 (px, py) 到線段 (ax, ay)-(bx, by) 的最近投影點與距離
+ */
+function closestPointOnSegment(px, py, ax, ay, bx, by) {
+  const abx = bx - ax
+  const aby = by - ay
+  const lenSq = abx * abx + aby * aby
+  if (lenSq < 1e-9) {
+    return { x: ax, y: ay, dist: Math.hypot(px - ax, py - ay) }
+  }
+  const t = Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq))
+  const cx = ax + t * abx
+  const cy = ay + t * aby
+  return { x: cx, y: cy, dist: Math.hypot(px - cx, py - cy) }
+}
+
+/**
+ * 讓主線端點／轉角自動吸附到附近的「粉紅虛線（SHORTCUT）」線上
+ * 確保 T 字貼合或十字交叉時 100% 數學相交
+ */
+export function snapToNearbyRouteSegment(x, y, routes = [], threshold = 0.85, routeTypeFilter = 'SHORTCUT') {
+  let best = null
+  for (const rt of routes) {
+    if (routeTypeFilter && rt.routeType !== routeTypeFilter) continue
+    const pts = rt.points || []
+    for (let i = 0; i < pts.length - 1; i++) {
+      const res = closestPointOnSegment(x, y, Number(pts[i].x), Number(pts[i].y), Number(pts[i + 1].x), Number(pts[i + 1].y))
+      if (res.dist <= threshold && (!best || res.dist < best.dist)) {
+        best = res
+      }
+    }
+  }
+  return best ? { x: Number(best.x.toFixed(2)), y: Number(best.y.toFixed(2)) } : null
+}

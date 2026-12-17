@@ -47,7 +47,15 @@
             <el-option label="📐 規劃模擬（大區＋FIFO）" value="PLANNING_SANDBOX" />
           </el-select>
 
-          <el-select v-if="isSysAdmin" v-model="mapToolMode" size="mini" style="width: 165px;" @change="onMapToolModeChange">
+          <el-select
+            v-if="isSysAdmin"
+            v-model="mapToolMode"
+            size="mini"
+            style="width: 165px;"
+            :disabled="isCurrentZoneLocked"
+            :title="isCurrentZoneLocked ? '🔒 本區已鎖定，路線編輯器同步鎖定中' : '切換地圖操作模式'"
+            @change="onMapToolModeChange"
+          >
             <el-option label="🖱️ 選取／框選貨架" value="SELECT" />
             <el-option label="📍 放置出發/出貨/集貨" value="PLACE_NODE" />
             <el-option label="✏️ 繪製撿貨路線" value="DRAW_ROUTE" />
@@ -419,6 +427,7 @@ import {
   formatRouteSvgPoints,
   isWaypointConnected,
   snapToNearbyWaypoint,
+  snapToNearbyRouteSegment, // 新增這行
   snapOrthoPoint,
   resolvePortalTarget,
   calcNodeMotionMetrics
@@ -503,6 +512,16 @@ export default {
         applyLength: false, rack_length_m: 20, applyWalkDist: false, walk_distance_m: 0, applyRoundTripSec: false,
         round_trip_sec: 0, allowed_trade: 'KEEP', target_type: 'KEEP', allowed_targets: [],
         applyVolumes: false, allowed_volumes: [], applyTiers: false, allowed_sales_tiers: []
+      }
+    }
+  },
+  watch: {
+    isCurrentZoneLocked(val) {
+      if (val) {
+        this.mapToolMode = 'SELECT'
+        this.editingRouteId = null
+        this.drawingHoverPoint = null
+        this.drawingRouteDraft.points = []
       }
     }
   },
@@ -782,7 +801,6 @@ export default {
       const names = Array.from(new Set((this.modeSettings.waypoint_nodes || []).filter(w => w.zoneId !== zId && w.name).map(w => String(w.name).trim())))
       cb((queryString ? names.filter(n => n.toLowerCase().includes(queryString.toLowerCase())) : names).map(n => ({ value: n })))
     },
-    onWaypointMouseDown(wp, event) { if (this.isSysAdmin && event.button === 0) { this.draggingWaypoint = wp; this.draggingWaypointMoved = false } },
     onMapToolModeChange(val) {
       this.drawingHoverPoint = null; this.editingRouteId = null
       if (val === 'DRAW_ROUTE' || val === 'PLACE_NODE') {
@@ -928,11 +946,27 @@ export default {
       const rect = el.getBoundingClientRect(), zoom = this.mapZoom || 1
       return { x: (event.clientX - rect.left) / zoom, y: (event.clientY - rect.top) / zoom }
     },
+    onWaypointMouseDown(wp, event) {
+      if (!this.canEditCurrentZone || event.button !== 0) return
+      // 先記錄起點，等滑鼠移動超過 6px 才真正進入拖曳，避免點擊傳送門時誤移位
+      this.draggingWaypoint = {
+        wp,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        active: false,
+        lastX: Number(wp.x),
+        lastY: Number(wp.y),
+        linkedRoutes: [],
+        linkedWaypoints: []
+      }
+      this.draggingWaypointMoved = false
+    },
     async onCanvasMouseDown(event) {
       if (!this.isSysAdmin || event.button !== 0) return
       const pt = this.getCanvasUnscaledPoint(event), px = this.currentZoneObj?.pxPerM || 20
       const meterX = Number(Math.max(0, (pt.x - 36) / px).toFixed(2)), meterY = Number(Math.max(0, (pt.y - 36) / px).toFixed(2))
       if (this.mapToolMode === 'PLACE_NODE') {
+        if (!this.canEditCurrentZone) return
         const zId = (this.currentZoneObj?.id || '7F-B').replace(/-STORAGE$/, '')
         if (!Array.isArray(this.modeSettings.waypoint_nodes)) this.modeSettings.waypoint_nodes = []
         const nodeName = String(this.newNodeDraft.name || '').trim() || `${zId} 新點位`
@@ -942,9 +976,13 @@ export default {
         return
       }
       if (this.mapToolMode === 'DRAW_ROUTE') {
+        if (!this.canEditCurrentZone) return
         const wpSnap = snapToNearbyWaypoint(meterX, meterY, this.currentZoneWaypoints)
+        const scSnap = this.drawingRouteDraft.routeType !== 'SHORTCUT'
+          ? snapToNearbyRouteSegment(meterX, meterY, this.currentZoneRoutes, 0.85, 'SHORTCUT')
+          : null
         const pts = this.drawingRouteDraft.points
-        const snapped = wpSnap || snapOrthoPoint(meterX, meterY, pts.length > 0 ? pts[pts.length - 1] : null, this.orthoSnapEnabled, event.shiftKey)
+        const snapped = wpSnap || scSnap || snapOrthoPoint(meterX, meterY, pts.length > 0 ? pts[pts.length - 1] : null, this.orthoSnapEnabled, event.shiftKey)
         pts.push(snapped); this.drawingHoverPoint = snapped
         return
       }
@@ -953,16 +991,21 @@ export default {
     },
     onCanvasMouseMove(event) {
       if (this.draggingRouteVertex) {
+        if (!this.canEditCurrentZone) return
         const pt = this.getCanvasUnscaledPoint(event), px = this.currentZoneObj?.pxPerM || 20
         const meterX = Math.max(0, (pt.x - 36) / px), meterY = Math.max(0, (pt.y - 36) / px)
         const { route, index } = this.draggingRouteVertex
         const wpSnap = snapToNearbyWaypoint(meterX, meterY, this.currentZoneWaypoints)
+        const scSnap = route.routeType !== 'SHORTCUT'
+          ? snapToNearbyRouteSegment(meterX, meterY, this.currentZoneRoutes, 0.85, 'SHORTCUT')
+          : null
         const refPt = index > 0 ? route.points[index - 1] : (route.points[index + 1] || null)
-        route.points[index] = wpSnap || snapOrthoPoint(meterX, meterY, refPt, this.orthoSnapEnabled, event.shiftKey)
+        route.points[index] = wpSnap || scSnap || snapOrthoPoint(meterX, meterY, refPt, this.orthoSnapEnabled, event.shiftKey)
         this.draggingRouteVertex.moved = true
         return
       }
       if (this.draggingRouteLine) {
+        if (!this.canEditCurrentZone) return
         const pt = this.getCanvasUnscaledPoint(event), px = this.currentZoneObj?.pxPerM || 20
         const dx = Math.max(0, (pt.x - 36) / px) - this.draggingRouteLine.startMeterX
         const dy = Math.max(0, (pt.y - 36) / px) - this.draggingRouteLine.startMeterY
@@ -973,18 +1016,68 @@ export default {
         return
       }
       if (this.draggingWaypoint) {
+        const dw = this.draggingWaypoint
+        // 必須移動超過 6px 才正式啟動拖曳，確保點擊傳送門順暢跳轉
+        if (!dw.active) {
+          if (Math.hypot(event.clientX - dw.startClientX, event.clientY - dw.startClientY) < 6) return
+          dw.active = true
+          // 啟動拖曳瞬間，找出與此傳送門透過粉紅虛線相連的「另一端傳送門 + 該條虛線」，整組剛體連動平移
+          const wp = dw.wp
+          const linkedRoutes = []
+          const linkedWpSet = new Set()
+          this.currentZoneRoutes.forEach(rt => {
+            if (rt.routeType !== 'SHORTCUT' || !rt.points || rt.points.length < 2) return
+            const touchesThisWp = rt.points.some(p => Math.hypot(Number(p.x) - Number(wp.x), Number(p.y) - Number(wp.y)) < 0.3)
+            if (!touchesThisWp) return
+            const otherWps = this.currentZoneWaypoints.filter(other => {
+              if (other.id === wp.id) return false
+              return rt.points.some(p => Math.hypot(Number(p.x) - Number(other.x), Number(p.y) - Number(other.y)) < 0.3)
+            })
+            if (otherWps.length > 0) {
+              linkedRoutes.push(rt)
+              otherWps.forEach(ow => linkedWpSet.add(ow))
+            }
+          })
+          dw.linkedRoutes = linkedRoutes
+          dw.linkedWaypoints = Array.from(linkedWpSet)
+        }
         const pt = this.getCanvasUnscaledPoint(event), px = this.currentZoneObj?.pxPerM || 20
-        const oldX = Number(this.draggingWaypoint.x), oldY = Number(this.draggingWaypoint.y)
         const newX = Number(Math.max(0, (pt.x - 36) / px).toFixed(2)), newY = Number(Math.max(0, (pt.y - 36) / px).toFixed(2))
-        this.draggingWaypoint.x = newX; this.draggingWaypoint.y = newY; this.draggingWaypointMoved = true
-        this.currentZoneRoutes.forEach(rt => (rt.points || []).forEach(p => { if (Math.hypot(Number(p.x) - oldX, Number(p.y) - oldY) < 0.25) { p.x = newX; p.y = newY } }))
+        const dx = newX - dw.lastX
+        const dy = newY - dw.lastY
+        dw.wp.x = newX; dw.wp.y = newY
+        dw.lastX = newX; dw.lastY = newY
+        this.draggingWaypointMoved = true
+        // 整組連動平移（另一端傳送門＋整條虛線）
+        dw.linkedWaypoints.forEach(ow => {
+          ow.x = Number(Math.max(0, Number(ow.x) + dx).toFixed(2))
+          ow.y = Number(Math.max(0, Number(ow.y) + dy).toFixed(2))
+        })
+        dw.linkedRoutes.forEach(rt => {
+          (rt.points || []).forEach(p => {
+            p.x = Number(Math.max(0, Number(p.x) + dx).toFixed(2))
+            p.y = Number(Math.max(0, Number(p.y) + dy).toFixed(2))
+          })
+        })
+        // 一般單點吸附的路線端點（沒有另一端傳送門）也照常跟著動
+        const linkedRouteIds = new Set(dw.linkedRoutes.map(r => r.id))
+        this.currentZoneRoutes.forEach(rt => {
+          if (linkedRouteIds.has(rt.id)) return
+          ;(rt.points || []).forEach(p => {
+            if (Math.hypot(Number(p.x) - (newX - dx), Number(p.y) - (newY - dy)) < 0.25) { p.x = newX; p.y = newY }
+          })
+        })
         return
       }
       if (this.mapToolMode === 'DRAW_ROUTE' && this.drawingRouteDraft.points.length > 0) {
         const pt = this.getCanvasUnscaledPoint(event), px = this.currentZoneObj?.pxPerM || 20
         const meterX = Math.max(0, (pt.x - 36) / px), meterY = Math.max(0, (pt.y - 36) / px)
         const pts = this.drawingRouteDraft.points
-        this.drawingHoverPoint = snapToNearbyWaypoint(meterX, meterY, this.currentZoneWaypoints) || snapOrthoPoint(meterX, meterY, pts[pts.length - 1], this.orthoSnapEnabled, event.shiftKey)
+        const wpSnap = snapToNearbyWaypoint(meterX, meterY, this.currentZoneWaypoints)
+        const scSnap = this.drawingRouteDraft.routeType !== 'SHORTCUT'
+          ? snapToNearbyRouteSegment(meterX, meterY, this.currentZoneRoutes, 0.85, 'SHORTCUT')
+          : null
+        this.drawingHoverPoint = wpSnap || scSnap || snapOrthoPoint(meterX, meterY, pts[pts.length - 1], this.orthoSnapEnabled, event.shiftKey)
       }
       if (!this.dragSelect.active) return
       const clientX = event.clientX, clientY = event.clientY
@@ -1009,9 +1102,12 @@ export default {
         return
       }
       if (this.draggingWaypoint) {
-        const wp = this.draggingWaypoint, moved = this.draggingWaypointMoved
+        const wp = this.draggingWaypoint.wp, moved = this.draggingWaypointMoved, linkedCnt = this.draggingWaypoint.linkedRoutes.length
         this.draggingWaypoint = null; this.draggingWaypointMoved = false
-        if (moved) { this._justDraggedWp = true; setTimeout(() => { this._justDraggedWp = false }, 80); this.persistMotionSettings(`📍 已移動【${wp.name}】至 (${wp.x}m, ${wp.y}m)`) }
+        if (moved) {
+          this._justDraggedWp = true; setTimeout(() => { this._justDraggedWp = false }, 80)
+          this.persistMotionSettings(linkedCnt > 0 ? `📍 已整組連動平移【${wp.name}】及相連的穿越通道與傳送門` : `📍 已移動【${wp.name}】至 (${wp.x}m, ${wp.y}m)`)
+        }
         return
       }
       if (!this.dragSelect.active) return
