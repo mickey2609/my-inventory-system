@@ -111,8 +111,8 @@
               v-model="newNodeDraft.name"
               :fetch-suggestions="queryCrossZoneWaypointSuggestions"
               size="mini"
-              placeholder="點位名稱（或選其他區同名接駁點）..."
-              style="width: 230px;"
+              placeholder="點位名稱（如：往C區3 或選其他區同名接駁點）..."
+              style="width: 245px;"
               clearable
             />
             <span class="text-yellow" style="font-size: 11.5px; font-weight: bold;">👆 點擊平面圖放置標記（放好後可拖曳調整）</span>
@@ -330,8 +330,23 @@
                   </marker>
                 </defs>
 
-                <!-- 已儲存的撿貨路線與橫向穿越通道 -->
+                <!-- 已儲存的撿貨路線與橫向穿越通道（點擊單條線即可刪除） -->
                 <g v-for="rt in currentZoneRoutes" :key="rt.id">
+                  <!-- 透明加粗感應線：讓細線非常好點，且不擋到下方貨架 -->
+                  <polyline
+                    :points="formatRouteSvgPoints(rt.points)"
+                    fill="none"
+                    stroke="transparent"
+                    stroke-width="14"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    class="fp-route-hit-area"
+                    @mousedown.left.stop
+                    @click.stop="onClickRouteLine(rt)"
+                  >
+                    <title>點擊刪除路線【{{ rt.name }}】</title>
+                  </polyline>
+
                   <polyline
                     :points="formatRouteSvgPoints(rt.points)"
                     fill="none"
@@ -360,6 +375,9 @@
                     font-size="11"
                     font-weight="bold"
                     text-anchor="middle"
+                    class="fp-route-hit-area"
+                    @mousedown.left.stop
+                    @click.stop="onClickRouteLine(rt)"
                   >
                     {{ rt.name }}
                   </text>
@@ -398,24 +416,36 @@
                 </g>
               </svg>
 
-              <!-- 📍 本區動線節點標記（按住左鍵拖曳移動、輕點移除） -->
+              <!-- 📍 本區動線節點標記（拖曳移動連動路線端點、左鍵傳送定位＋高亮、右鍵改名/刪除） -->
               <div
                 v-for="wp in currentZoneWaypoints"
                 :key="wp.id"
+                :data-wp-id="wp.id"
                 class="fp-waypoint-pin"
-                :class="[`wp-type-${wp.type}`, { 'is-dragging-wp': draggingWaypoint && draggingWaypoint.id === wp.id, 'is-portal-wp': Boolean(resolvePortalTarget(wp)) }]"
+                :class="[
+                  `wp-type-${wp.type}`,
+                  {
+                    'is-dragging-wp': draggingWaypoint && draggingWaypoint.id === wp.id,
+                    'is-portal-wp': Boolean(resolvePortalTarget(wp)),
+                    'is-highlighted-wp': highlightedWaypointId === wp.id
+                  }
+                ]"
                 :style="{
                   left: `${36 + wp.x * (currentZoneObj?.pxPerM || 20)}px`,
                   top: `${36 + wp.y * (currentZoneObj?.pxPerM || 20)}px`
                 }"
                 :title="resolvePortalTarget(wp)
-                  ? `${getWaypointIcon(wp.type)} ${wp.name}｜點擊直接跳轉至【${resolvePortalTarget(wp).floor} - ${resolvePortalTarget(wp).zoneId}】｜拖曳移動｜右鍵移除`
-                  : `${getWaypointIcon(wp.type)} ${wp.name} (${wp.x}m, ${wp.y}m)｜按住拖曳移動、輕點或右鍵可移除`"
+                  ? `${getWaypointIcon(wp.type)} ${wp.name}${isWaypointConnected(wp) ? ' [已連接路線]' : ''}｜點擊直接跳轉至【${resolvePortalTarget(wp).floor} - ${resolvePortalTarget(wp).zoneId}${resolvePortalTarget(wp).channelNo ? ' 通道 ' + resolvePortalTarget(wp).channelNo : ''}】｜拖曳移動｜右鍵改名/移除`
+                  : `${getWaypointIcon(wp.type)} ${wp.name}${isWaypointConnected(wp) ? ' [已連接路線]' : ''} (${wp.x}m, ${wp.y}m)｜按住拖曳移動、輕點或右鍵改名/移除`"
                 @mousedown.left.stop="onWaypointMouseDown(wp, $event)"
                 @click.stop="onClickWaypointPin(wp, $event)"
                 @contextmenu.prevent.stop="confirmDeleteWaypoint(wp)"
               >
-                <span>{{ getWaypointIcon(wp.type) }} {{ wp.name }}<template v-if="resolvePortalTarget(wp)"> ↗</template></span>
+                <span>
+                  <template v-if="isWaypointConnected(wp)">🔗 </template>
+                  {{ getWaypointIcon(wp.type) }} {{ wp.name }}
+                  <template v-if="resolvePortalTarget(wp)"> ↗</template>
+                </span>
               </div>
 
               <div
@@ -1419,6 +1449,7 @@ export default {
       drawingHoverPoint: null,
       draggingWaypoint: null,
       draggingWaypointMoved: false,
+      highlightedWaypointId: null,
       newNodeDraft: {
         type: 'START',
         name: ''
@@ -2150,6 +2181,15 @@ export default {
     window.removeEventListener('mouseup', this.onCanvasMouseUp)
   },
   methods: {
+    // 檢查本區是否有任何路線端點已精準接在此標示上
+    isWaypointConnected(wp) {
+      if (!wp) return false
+      const wx = Number(wp.x)
+      const wy = Number(wp.y)
+      return (this.currentZoneRoutes || []).some(rt =>
+        (rt.points || []).some(p => Math.hypot(Number(p.x) - wx, Number(p.y) - wy) < 0.25)
+      )
+    },
     queryCrossZoneWaypointSuggestions(queryString, cb) {
       const zId = (this.currentZoneObj?.id || '').replace(/-STORAGE$/, '')
       const allWps = this.modeSettings.waypoint_nodes || []
@@ -2252,12 +2292,11 @@ export default {
         ElMessage.error('儲存動線設定失敗：' + (e.response?.data?.message || e.message))
       }
     },
-    // 自動解析點位名稱是否指向其他區域（支援同用途連動：庫區→庫區、撿貨區→撿貨區）
+    // 自動解析點位名稱是否指向其他區域（支援同用途連動 ＋ 通道編號 1/2/3 自動提取）
     resolvePortalTarget(wp) {
       const name = String(wp?.name || '').trim().toUpperCase()
       const curFloor = this.selectedMapFloor
       const rawCurZoneId = this.currentZoneObj?.id || ''
-      const curZoneId = rawCurZoneId.replace(/-STORAGE$/, '')
       const isCurStorage = rawCurZoneId.endsWith('-STORAGE')
       const curArea = this.currentZoneAreaCode
 
@@ -2266,21 +2305,24 @@ export default {
       if (flMatch) targetFloor = flMatch[1]
 
       let targetArea = ''
-      const arrowMatch = name.match(/(?:往|->|➔|>)\s*([A-D])\s*區?/)
+      let channelNo = ''
+
+      const arrowMatch = name.match(/(?:往|->|➔|>)\s*([A-D])\s*區?\s*(\d+)?/)
       if (arrowMatch) {
         targetArea = arrowMatch[1]
+        channelNo = arrowMatch[2] || ''
       } else {
-        const pairMatch = name.match(/([A-D])[、,\/\-]([A-D])\s*區?/)
+        const pairMatch = name.match(/([A-D])[、,\/\-]([A-D])\s*區?(?:通道)?\s*(\d+)?/)
         if (pairMatch) {
-          const [, a1, a2] = pairMatch
+          const [, a1, a2, num] = pairMatch
           if (curArea === a1) targetArea = a2
           else if (curArea === a2) targetArea = a1
+          channelNo = num || ''
         }
       }
 
       if (!targetArea) return null
 
-      // 判斷要跳往「庫區(-STORAGE)」還是「撿貨區」
       let wantStorage = isCurStorage
       if (name.includes('庫區') || name.includes('STORAGE')) wantStorage = true
       else if (name.includes('撿貨') || name.includes('PICK')) wantStorage = false
@@ -2294,13 +2336,13 @@ export default {
 
       const existsInFloor = floorZones.some(z => z.id === candidateZoneId)
       if (!existsInFloor || (targetFloor === curFloor && candidateZoneId === rawCurZoneId)) return null
-      return { floor: targetFloor, zoneId: candidateZoneId }
+      return { floor: targetFloor, zoneId: candidateZoneId, fromArea: curArea, channelNo }
     },
     // 編輯動線點位（可直接修改名稱，或點擊「刪除此點位」移除）
     confirmDeleteWaypoint(wp) {
       if (!this.isSysAdmin) return
       ElMessageBox.prompt(
-        '請輸入新的標示名稱（修改後若符合跨區格式如「往D區」、「C、D區通道」會自動成為傳送門）：',
+        '請輸入新的標示名稱（修改後若符合跨區格式如「往C區3」、「C、D區通道」會自動成為傳送門）：',
         `編輯標示【${wp.name}】`,
         {
           inputValue: wp.name,
@@ -2315,7 +2357,6 @@ export default {
         wp.name = newName
         await this.persistMotionSettings(`✏️ 已將標示更新為【${newName}】`)
       }).catch(async (action) => {
-        // 按下「刪除此點位」（右上角 X 或 ESC 為 'close'，不刪除）
         if (action === 'cancel') {
           this.modeSettings.waypoint_nodes = (this.modeSettings.waypoint_nodes || []).filter(item => item.id !== wp.id)
           await this.persistMotionSettings(`🗑️ 已移除點位【${wp.name}】`)
@@ -2324,14 +2365,42 @@ export default {
     },
     async onClickWaypointPin(wp, event) {
       if (this._justDraggedWp) return
-      // 按住 Ctrl 點擊 = 編輯/刪除；一般左鍵點擊傳送門點位 = 直接跳轉目標平面圖
       const portal = this.resolvePortalTarget(wp)
       if (portal && !(event && (event.ctrlKey || event.metaKey))) {
         if (portal.floor !== this.selectedMapFloor) {
           this.selectMapFloor(portal.floor)
         }
         this.selectMapZone(portal.zoneId)
-        ElMessage.success(`↪ 已跳轉至【${portal.floor} - ${portal.zoneId}】平面圖`)
+
+        this.$nextTick(() => {
+          const targetWps = this.currentZoneWaypoints || []
+          const matchedWp = targetWps.find(item => {
+            const backPortal = this.resolvePortalTarget(item)
+            if (!backPortal) return false
+            if (portal.channelNo) {
+              return backPortal.zoneId.includes(portal.fromArea) && backPortal.channelNo === portal.channelNo
+            }
+            return backPortal.zoneId.includes(portal.fromArea)
+          })
+
+          if (matchedWp) {
+            this.highlightedWaypointId = matchedWp.id
+            const el = this.$el?.querySelector?.(`[data-wp-id="${matchedWp.id}"]`)
+            if (el && typeof el.scrollIntoView === 'function') {
+              el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' })
+            }
+            setTimeout(() => {
+              if (this.highlightedWaypointId === matchedWp.id) {
+                this.highlightedWaypointId = null
+              }
+            }, 2200)
+            ElMessage.success(`↪ 已跳轉至【${portal.floor} - ${portal.zoneId}】並定位【${matchedWp.name}】`)
+          } else if (portal.channelNo) {
+            ElMessage.warning(`↪ 已跳轉至【${portal.floor} - ${portal.zoneId}】（尚未建立對應的通道 ${portal.channelNo} 標示）`)
+          } else {
+            ElMessage.success(`↪ 已跳轉至【${portal.floor} - ${portal.zoneId}】平面圖`)
+          }
+        })
         return
       }
       if (!this.isSysAdmin) return
@@ -2372,6 +2441,17 @@ export default {
       }).then(async () => {
         this.modeSettings.picking_routes = (this.modeSettings.picking_routes || []).filter(rt => rt.zoneId !== zId && rt.zoneId !== this.currentZoneObj?.id)
         await this.persistMotionSettings('🧹 已清除本區手繪路線')
+      }).catch(() => {})
+    },
+    async onClickRouteLine(rt) {
+      if (!this.isSysAdmin || this.mapToolMode === 'DRAW_ROUTE') return
+      ElMessageBox.confirm(`確定要刪除這條路線「${rt.name}」嗎？`, '刪除單條路線', {
+        confirmButtonText: '🗑️ 刪除此條路線',
+        cancelButtonText: '保留',
+        type: 'warning'
+      }).then(async () => {
+        this.modeSettings.picking_routes = (this.modeSettings.picking_routes || []).filter(item => item.id !== rt.id)
+        await this.persistMotionSettings(`🗑️ 已刪除路線【${rt.name}】`)
       }).catch(() => {})
     },
     calcNodeMotionMetrics(rawGeom, rule) {
@@ -2950,9 +3030,23 @@ export default {
       if (this.draggingWaypoint) {
         const pt = this.getCanvasUnscaledPoint(event)
         const px = this.currentZoneObj?.pxPerM || 20
-        this.draggingWaypoint.x = Number(Math.max(0, (pt.x - 36) / px).toFixed(2))
-        this.draggingWaypoint.y = Number(Math.max(0, (pt.y - 36) / px).toFixed(2))
+        const oldX = Number(this.draggingWaypoint.x)
+        const oldY = Number(this.draggingWaypoint.y)
+        const newX = Number(Math.max(0, (pt.x - 36) / px).toFixed(2))
+        const newY = Number(Math.max(0, (pt.y - 36) / px).toFixed(2))
+        this.draggingWaypoint.x = newX
+        this.draggingWaypoint.y = newY
         this.draggingWaypointMoved = true
+
+        // 🔗 同步拉動原本就接在這個標示上的所有路線端點
+        this.currentZoneRoutes.forEach(rt => {
+          (rt.points || []).forEach(p => {
+            if (Math.hypot(Number(p.x) - oldX, Number(p.y) - oldY) < 0.25) {
+              p.x = newX
+              p.y = newY
+            }
+          })
+        })
         return
       }
 
@@ -3707,6 +3801,13 @@ export default {
   pointer-events: none;
   z-index: 15;
 }
+.fp-route-hit-area {
+  pointer-events: stroke;
+  cursor: pointer;
+}
+text.fp-route-hit-area {
+  pointer-events: auto;
+}
 .fp-waypoint-pin {
   position: absolute;
   transform: translate(-50%, -50%);
@@ -3728,6 +3829,21 @@ export default {
   cursor: grabbing !important;
   z-index: 45;
   box-shadow: 0 0 12px rgba(250, 204, 21, 0.9);
+}
+.fp-waypoint-pin.is-highlighted-wp {
+  z-index: 50;
+  outline: 3px solid #facc15;
+  animation: wpPulseGlow 0.55s ease-in-out 4;
+}
+@keyframes wpPulseGlow {
+  0%, 100% {
+    transform: translate(-50%, -50%) scale(1);
+    box-shadow: 0 0 8px rgba(250, 204, 21, 0.7);
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.22);
+    box-shadow: 0 0 22px rgba(250, 204, 21, 1);
+  }
 }
 .wp-type-START { background: #15803d; border: 1.5px solid #4ade80; color: #ffffff; }
 .wp-type-PACK_SMALL { background: #b45309; border: 1.5px solid #facc15; color: #ffffff; }
