@@ -129,7 +129,6 @@ module.exports = function mountSimRoutes(router, db, h) {
               const parsed = h.parseBinCode(rec.bin_code);
               const zId = `${f}-${a}`;
 
-              // 1. 若規則本身已在平面圖手動設定「往返行走距離」或「往返秒數」，優先採用該設定值
               const customDistM = matchedRule ? Number(matchedRule.walk_distance_m || 0) : 0;
               const customSec = matchedRule ? Math.round(Number(matchedRule.round_trip_sec || 0)) : 0;
               const verticalSec = h.getFloorElevatorSec(f, settings);
@@ -154,7 +153,6 @@ module.exports = function mountSimRoutes(router, db, h) {
               }
               const fp = fpList && fpList.length > 0 ? fpList[0] : null;
 
-              // 2. 若該區已在平面圖手繪「撿貨主路線」，優先依主路線 order 順序 ＋ 穿越通道捷徑精算距離
               const zoneRoutes = allRoutes.filter(r => r.zoneId === zId || r.zoneId === `${zId}-STORAGE`);
               const mainRoutes = zoneRoutes
                 .filter(r => r.routeType !== 'SHORTCUT' && Array.isArray(r.points) && r.points.length >= 2)
@@ -164,7 +162,7 @@ module.exports = function mountSimRoutes(router, db, h) {
               if (fp && mainRoutes.length > 0) {
                 const targetX = fp.x + fp.w / 2;
                 const targetY = fp.y + fp.h / 2;
-                const rt = mainRoutes[0]; // 取順序最優先(#1)的主路線
+                const rt = mainRoutes[0];
 
                 let bestIdx = 0;
                 let minSnapDist = Infinity;
@@ -186,7 +184,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                 }
                 let totalWalkM = pathBefore + minSnapDist * 2 + pathAfter;
 
-                // 納入「橫向穿越通道(SHORTCUT)」捷徑比對
                 shortcutRoutes.forEach(sc => {
                   const sA = sc.points[0];
                   const sB = sc.points[sc.points.length - 1];
@@ -204,7 +201,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                   totalWalkM += Math.abs(lastPt.x - firstPt.x) + Math.abs(lastPt.y - firstPt.y);
                 }
 
-                // 加上本區或跨樓層接駁點的停留秒數
                 const packWp = allWps.find(w => (w.type === 'PACK_SMALL' || w.type === 'PACK_LARGE') && w.zoneId === zId) || { dwellSec: 10 };
                 const roundTripM = Number(totalWalkM.toFixed(1));
                 const roundTripSec = Math.round(roundTripM / walkSpeedMps + verticalSec * (f.startsWith('7F') ? 0 : 2) + Number(packWp.dwellSec || 0));
@@ -217,7 +213,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                 };
               }
 
-              // 3. 若該區尚未手繪路線，則維持原本的座標估算公式
               const hasCustomLen = matchedRule && matchedRule.rack_length_m > 0 && matchedRule.rack_length_m !== 20;
               const effectiveRackLenM = hasCustomLen ? matchedRule.rack_length_m : (fp ? fp.len : 20);
 
@@ -326,8 +321,6 @@ module.exports = function mountSimRoutes(router, db, h) {
               return { ...rec, matchedRule, zoneRole, roundTripM, roundTripSec, roundTripTimeLabel, pickFreq, isGolden };
             });
 
-            // ==================== 大區 & 小區 × 月銷量級距精算（品項數 / PCS數 / 才數 / 應放儲位數） ====================
-            // 現場規則：只有純「AGV層架」（非紙抽）禁止不同商品前後擺放（一格限放一品、含不同庫齡須分格）；紙抽、中型層架(格)、小藍格、重型架等除外可依才數並放
             const agvSingleSkuOnly = settings.agv_single_sku_per_slot !== false;
             const agvSlotCf = Math.max(0.5, Number(settings.agv_slot_cf ?? 7.1));
             const drawerSlotCf = Math.max(0.2, Number(settings.drawer_slot_cf ?? 1.8));
@@ -353,9 +346,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                   borrowPcs: 0,
                   buyPcs: 0,
                   totalCf: 0,
-                  // 依商品結構拆算應放儲位數：
-                  // 1. 純 AGV 層架商品（非紙抽、小材積且單品總才數 <= agvSlotCf）：一格僅放一品（禁前後混放），依 SKU 與庫齡批數獨立佔格
-                  // 2. 紙抽 / 中型層架(格) / 小藍格 / 重型架商品（允許依才數並放）
                   skuDetailMap: new Map()
                 });
               }
@@ -405,9 +395,9 @@ module.exports = function mountSimRoutes(router, db, h) {
             };
 
             const finalizeBucketMetrics = (b) => {
-              let pureAgvSlots = 0; // 純 AGV 層架格數（禁前後混放，1格1品）
-              let sharedSmallSlots = 0; // 紙抽 / 中型層架(格) / 小藍格 格數（除外，可依才數並放）
-              let heavySlots = 0; // 重型架 / 落地儲位格數（可依才數並放）
+              let pureAgvSlots = 0;
+              let sharedSmallSlots = 0;
+              let heavySlots = 0;
               let sharedSmallCf = 0;
               let heavyCf = 0;
 
@@ -418,7 +408,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                 } else if (sd.isDrawerOrGrid) {
                   sharedSmallCf += sd.totalCf;
                 } else if (sd.isPureAgv || (sd.volType === '小材積' && agvSingleSkuOnly)) {
-                  // 純 AGV 層架：禁止不同商品前後擺放，每品至少佔 1 格（不同庫齡批數須分格，才數超過單格則向上取整）
                   const ageBatches = Math.max(1, sd.ageSet.size);
                   const byCfSlots = Math.max(1, Math.ceil(sd.totalCf / Math.max(0.5, effAgvCap)));
                   pureAgvSlots += Math.max(ageBatches, byCfSlots);
@@ -494,7 +483,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                 catFloorSpread[rec.cat_name].add(rec.floor || '未知');
               }
 
-              // 累計大區 × 銷量級距 & 小區 × 銷量級距
               const zId = String(rec.zone_id || '').trim() || '未編碼';
               const zName = String(rec.zone_name || '未命名小區').trim();
               const cCode = String(rec.cat_code || '').trim() || zId.slice(0, 2) || '未分類';
@@ -648,7 +636,7 @@ module.exports = function mountSimRoutes(router, db, h) {
     });
   });
 
-  // 9. 模擬多筆訂單購買（同步套用自由參數的步行速度、電梯秒數與單筆揀貨秒數）
+  // 9. 模擬多筆訂單購買（已整合讀取平面圖編輯器的 waypoint_nodes 與 picking_routes，支援 T 字／十字自動接通）
   router.post('/simulate-order', (req, res) => {
     h.ensureTables(() => {
       h.getModeSettings((settings) => {
@@ -1046,7 +1034,141 @@ module.exports = function mountSimRoutes(router, db, h) {
                 return { floor: fl, x: idx * 60 + 28.0, y: 12.0 };
               };
 
+              // ===== 讀取平面圖編輯器設定的 7F 節點與路線（並轉換為全樓層 SVG 座標） =====
+              const ZONE_X_OFFSET_7F_MAP = { '7F-A': 0, '7F-B': 60, '7F-C': 120, '7F-D': 180 };
+              const toGlobal7F = (zoneId, rx, ry) => {
+                const baseZ = String(zoneId || '7F-B').replace(/-STORAGE$/, '');
+                const ox = ZONE_X_OFFSET_7F_MAP[baseZ] ?? 60;
+                return {
+                  x: Number((ox + Number(ry || 0)).toFixed(2)),
+                  y: Number((132 - Number(rx || 0)).toFixed(2))
+                };
+              };
+
+              const allWps7F = (Array.isArray(settings.waypoint_nodes) ? settings.waypoint_nodes : [])
+                .filter(w => String(w.zoneId || '').startsWith('7F'))
+                .map(w => ({ ...w, g: toGlobal7F(w.zoneId, w.x, w.y) }));
+
+              const allRoutes7F = (Array.isArray(settings.picking_routes) ? settings.picking_routes : [])
+                .filter(r => String(r.zoneId || '').startsWith('7F') && Array.isArray(r.points) && r.points.length >= 2)
+                .map(r => ({
+                  ...r,
+                  gPoints: r.points.map(p => toGlobal7F(r.zoneId, p.x, p.y))
+                }));
+
+              const customStartWp = allWps7F.find(w => w.type === 'START');
+              const customSmallPackWp = allWps7F.find(w => w.type === 'PACK_SMALL');
+              const customLargePackWp = allWps7F.find(w => w.type === 'PACK_LARGE');
+
+              // 建立 7F 路線網路圖（支援端點、T字接合、十字交叉自動切開接通）
+              const rawSegments = [];
+              allRoutes7F.forEach(rt => {
+                for (let i = 0; i < rt.gPoints.length - 1; i++) {
+                  const a = rt.gPoints[i];
+                  const b = rt.gPoints[i + 1];
+                  if (Math.hypot(b.x - a.x, b.y - a.y) > 0.05) {
+                    rawSegments.push({ a, b });
+                  }
+                }
+              });
+
+              const graphNodes = [];
+              const graphEdges = new Map();
+              const addGraphNode = (x, y) => {
+                const existingIdx = graphNodes.findIndex(n => Math.hypot(n.x - x, n.y - y) < 1.2);
+                if (existingIdx !== -1) return existingIdx;
+                const idx = graphNodes.length;
+                graphNodes.push({ x: Number(x.toFixed(2)), y: Number(y.toFixed(2)) });
+                graphEdges.set(idx, []);
+                return idx;
+              };
+              const addGraphEdge = (a, b) => {
+                if (a === b) return;
+                const list = graphEdges.get(a);
+                if (list.some(e => e.to === b)) return;
+                const w = Math.hypot(graphNodes[b].x - graphNodes[a].x, graphNodes[b].y - graphNodes[a].y);
+                list.push({ to: b, w });
+                graphEdges.get(b).push({ to: a, w });
+              };
+
+              // 計算兩線段是否交叉或 T 字接近，回傳交點
+              const getSegIntersection = (s1, s2) => {
+                const x1 = s1.a.x, y1 = s1.a.y, x2 = s1.b.x, y2 = s1.b.y;
+                const x3 = s2.a.x, y3 = s2.a.y, x4 = s2.b.x, y4 = s2.b.y;
+                const denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+                if (Math.abs(denom) > 1e-6) {
+                  const t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / denom;
+                  const u = -((x1 - x2) * (y1 - y3) - (y1 - y2) * (x1 - x3)) / denom;
+                  if (t >= -0.05 && t <= 1.05 && u >= -0.05 && u <= 1.05) {
+                    return { x: x1 + t * (x2 - x1), y: y1 + t * (y2 - y1) };
+                  }
+                }
+                return null;
+              };
+
+              // 收集每條線段上的所有切分點（含起終點與其他線段的交點）
+              rawSegments.forEach((seg, i) => {
+                const splitPts = [seg.a, seg.b];
+                rawSegments.forEach((other, j) => {
+                  if (i === j) return;
+                  const inter = getSegIntersection(seg, other);
+                  if (inter) splitPts.push(inter);
+                });
+                splitPts.sort((p1, p2) =>
+                  Math.hypot(p1.x - seg.a.x, p1.y - seg.a.y) - Math.hypot(p2.x - seg.a.x, p2.y - seg.a.y)
+                );
+                for (let k = 0; k < splitPts.length - 1; k++) {
+                  const u = addGraphNode(splitPts[k].x, splitPts[k].y);
+                  const v = addGraphNode(splitPts[k + 1].x, splitPts[k + 1].y);
+                  addGraphEdge(u, v);
+                }
+              });
+
+              // Dijkstra 最短路徑：沿著你畫的藍線＋粉紅虛線走
+              const findCustomPath7F = (p1, p2) => {
+                if (graphNodes.length < 2) return null;
+                let startIdx = 0, endIdx = 0, minD1 = Infinity, minD2 = Infinity;
+                graphNodes.forEach((n, idx) => {
+                  const d1 = Math.hypot(n.x - p1.x, n.y - p1.y);
+                  const d2 = Math.hypot(n.x - p2.x, n.y - p2.y);
+                  if (d1 < minD1) { minD1 = d1; startIdx = idx; }
+                  if (d2 < minD2) { minD2 = d2; endIdx = idx; }
+                });
+                if (minD1 > 15 || minD2 > 15) return null;
+
+                const dist = new Array(graphNodes.length).fill(Infinity);
+                const prev = new Array(graphNodes.length).fill(-1);
+                const visited = new Array(graphNodes.length).fill(false);
+                dist[startIdx] = 0;
+
+                for (let step = 0; step < graphNodes.length; step++) {
+                  let u = -1, best = Infinity;
+                  for (let i = 0; i < graphNodes.length; i++) {
+                    if (!visited[i] && dist[i] < best) { best = dist[i]; u = i; }
+                  }
+                  if (u === -1 || u === endIdx) break;
+                  visited[u] = true;
+                  for (const edge of (graphEdges.get(u) || [])) {
+                    if (dist[u] + edge.w < dist[edge.to]) {
+                      dist[edge.to] = dist[u] + edge.w;
+                      prev[edge.to] = u;
+                    }
+                  }
+                }
+                if (dist[endIdx] === Infinity) return null;
+                const path = [{ x: p1.x, y: p1.y }];
+                const nodeChain = [];
+                for (let at = endIdx; at !== -1; at = prev[at]) nodeChain.push(graphNodes[at]);
+                nodeChain.reverse().forEach(n => path.push({ x: n.x, y: n.y }));
+                path.push({ x: p2.x, y: p2.y });
+                return path;
+              };
+
               const build7FDirectedAisleWaypoints = (p1, p2) => {
+                // 優先走你在平面圖編輯器畫好的路線（藍色主線＋粉紅虛線）
+                const customPath = findCustomPath7F(p1, p2);
+                if (customPath && customPath.length >= 2) return customPath;
+
                 const pts = [{ x: p1.x, y: p1.y }];
                 const pushPt = (nx, ny) => {
                   const last = pts[pts.length - 1];
@@ -1185,7 +1307,9 @@ module.exports = function mountSimRoutes(router, db, h) {
               let cumDistanceM = 0;
               let cumDurationSec = 0;
 
-              const startPt7F = { floor: '7F', x: 90.0, y: 54.0 };
+              const startPt7F = customStartWp
+                ? { floor: '7F', x: customStartWp.g.x, y: customStartWp.g.y }
+                : { floor: '7F', x: 90.0, y: 54.0 };
               let cur = { ...startPt7F };
 
               const pushWalkStep = (orderIndex, orderNo, toPt, label, itemInfo = null, pickSec = 0) => {
@@ -1242,8 +1366,20 @@ module.exports = function mountSimRoutes(router, db, h) {
 
                 const isSmallLine = !hasOversizeItem && orderTotalCf <= SMALL_LINE_MAX_CF;
                 const packingLine = isSmallLine
-                  ? { type: 'SMALL', name: '7F-A 小線出貨區 (≤30×21×39cm)', floor: '7F', x: 24.0, y: 30.0 }
-                  : { type: 'LARGE', name: '7F-B 大線出貨區 (>30×21×39cm)', floor: '7F', x: 90.0, y: 41.0 };
+                  ? {
+                      type: 'SMALL',
+                      name: '7F-A 小線出貨區 (≤30×21×39cm)',
+                      floor: '7F',
+                      x: customSmallPackWp ? customSmallPackWp.g.x : 24.0,
+                      y: customSmallPackWp ? customSmallPackWp.g.y : 30.0
+                    }
+                  : {
+                      type: 'LARGE',
+                      name: '7F-B 大線出貨區 (>30×21×39cm)',
+                      floor: '7F',
+                      x: customLargePackWp ? customLargePackWp.g.x : 90.0,
+                      y: customLargePackWp ? customLargePackWp.g.y : 41.0
+                    };
 
                 if (ordIdx > 0) {
                   pushWalkStep(
@@ -1486,7 +1622,6 @@ module.exports = function mountSimRoutes(router, db, h) {
             });
 
             const demandGroups = Array.from(groupAgg.values()).map(g => {
-              // 計算考慮「純 AGV 層架禁前後混放（1格1品）」後的等效佔用才數
               let effectiveOccupiedCf = g.totalCf;
               let requiredSlots = 0;
               if (g.volType === '小材積' && agvSingleSkuOnly) {
