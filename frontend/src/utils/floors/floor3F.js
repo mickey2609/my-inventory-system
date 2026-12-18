@@ -1,7 +1,7 @@
 // frontend/src/utils/floors/floor3F.js
 import { SHELL_3F_BC } from '../architecturalShells.js';
 
-// B/C區重型層架（整體右移 +12m，避開最左側 x=0~12m 的西側電梯/樓梯 與 x=12~24m 的待上架區）
+// B/C區重型層架（維持原本 y 座標與 1.6m 深度不內縮，整體右移 +12m 避開西側電梯/樓梯與待上架區）
 const RACKS_3F_BC = [
   // ==================== B區（北半跨 y = 0m ~ 12m｜80E05 ~ 80E08） ====================
   // 80E08 排（整排貫通，位於北側柱列內側 y = 1.0m）
