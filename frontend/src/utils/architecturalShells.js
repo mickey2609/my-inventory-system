@@ -123,27 +123,34 @@ export const SHELL_2F_WEST = {
   }
 };
 
-// 3F B/C區重型層架作業區（已補上西側 B/C 區電梯圖示）
+// 3F B/C區重型層架作業區（待上架區左側對稱補上樓梯與電梯）
 export const SHELL_3F_BC = {
   widthM: 72,
   depthM: 24,
   columns: buildStructuralColumns(72, 24),
   rooms: [
+    { x: -5.5, y: 0, w: 5.5, h: 12, label: '樓梯 (B區)' },
+    { x: -5.5, y: 12, w: 5.5, h: 12, label: '樓梯 (C區)' },
+    { x: -11.0, y: 2.0, w: 5.5, h: 8.0, label: '電梯 (B區)' },
+    { x: -11.0, y: 14.0, w: 5.5, h: 8.0, label: '電梯 (C區)' },
     { x: 0, y: 0, w: 12, h: 24, label: '待上架區 (12m)' },
-    { x: 0.5, y: 0.5, w: 5.5, h: 4.5, label: '西側B區電梯' },
-    { x: 0.5, y: 19.0, w: 5.5, h: 4.5, label: '西側C區電梯' },
     { x: 60, y: 0, w: 12, h: 24, label: '出貨區 (12m)' }
   ]
 };
 
-// 4F 獨立庫房（已補上 B區電梯圖示）
+// 4F 獨立庫房（比照模擬器 4F-B 區：右側茶水間/廁所、右切齊 48m 貴重區、下方 6F-B 核心筒）
 export const SHELL_4F = {
-  widthM: 7.2,
-  depthM: 6.3,
-  columns: [{ x: 0, y: 0 }, { x: 7.2, y: 0 }, { x: 0, y: 6.3 }, { x: 7.2, y: 6.3 }],
+  widthM: 60,
+  depthM: 24,
+  columns: buildStructuralColumns(60, 24),
   rooms: [
-    { x: 6.0, y: 5.7, w: 1.2, h: 0.6, label: '入口' },
-    { x: 5.4, y: 6.5, w: 1.8, h: 1.2, label: 'B區電梯' }
+    { x: 0, y: 0, w: 12, h: 12, label: '空調機房' },
+    { x: 54.5, y: 0, w: 5.5, h: 12, label: '茶水間、廁所' },
+    { x: 1.5, y: 20.5, w: 3.5, h: 3.5, label: '排煙管道' },
+    { x: 8.5, y: 18, w: 4.5, h: 6, label: '輸送帶預留垂直開口' },
+    ...STANDARD_B_SOUTH_CORE,
+    { x: 39.8, y: 1.5, w: 8.2, h: 7.2, label: '4F 貴重專區 (80H01~18)' },
+    { x: 46.6, y: 8.7, w: 1.4, h: 1.0, label: '入口' }
   ]
 };
 
