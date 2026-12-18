@@ -140,6 +140,8 @@
           </div>
 
           <div class="toolbar-right-group">
+            <el-checkbox v-model="showEditorRoutes" size="mini" border>🗺️ 顯示手繪路線</el-checkbox>
+
             <div class="zoom-controls">
               <el-button size="mini" plain @click="adjustZoom(-0.25)">－</el-button>
               <span class="zoom-val">{{ Math.round(zoomScale * 100) }}%</span>
@@ -357,6 +359,32 @@
               </text>
             </g>
 
+            <!-- 你在平面圖編輯器畫的參考路線（藍線主路線＋粉紅虛線） -->
+            <polyline
+              v-for="rt in editorOverlayRoutes"
+              :key="'ed-rt-' + rt.id"
+              :points="rt.points"
+              fill="none"
+              :stroke="rt.isShortcut ? 'rgba(232, 121, 249, 0.55)' : 'rgba(56, 189, 248, 0.55)'"
+              :stroke-width="rt.isShortcut ? 0.5 : 0.65"
+              :stroke-dasharray="rt.isShortcut ? '1.2,0.9' : 'none'"
+            />
+
+            <!-- 你在平面圖編輯器放置的點位（出發地/大線/小線/集貨/電梯，已排除傳送門） -->
+            <g v-for="wp in editorOverlayWaypoints" :key="'ed-wp-' + wp.id">
+              <circle :cx="wp.x" :cy="wp.y" r="1.15" :fill="wp.bg" stroke="#ffffff" stroke-width="0.25" />
+              <text
+                :x="wp.x"
+                :y="wp.y - 1.8"
+                fill="#f8fafc"
+                font-size="1.65"
+                font-weight="bold"
+                text-anchor="middle"
+              >
+                {{ wp.label }}
+              </text>
+            </g>
+
             <!-- 當前樓層各步直角走道底線（淡虛線，絕無斜穿） -->
             <polyline
               v-for="(segPts, sIdx) in floorFullSegments"
@@ -505,7 +533,7 @@
         </div>
       </div>
 
-      <!-- 🗂️ 各大區 & 大區底下小區 × 銷量級距精算表（品項數 / PCS數 / 才數 / 應放儲位數） -->
+      <!-- 各大區 & 大區底下小區 × 銷量級距精算表 -->
       <div class="panel-card">
         <div class="panel-head" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
@@ -654,6 +682,9 @@ export default {
       simLoading: false,
       orderResult: null,
 
+      showEditorRoutes: true,
+      editorSettings: { waypoint_nodes: [], picking_routes: [] },
+
       activeFloor: '7F',
       isPlaying: false,
       playSpeed: 1,
@@ -692,6 +723,42 @@ export default {
     }
   },
   computed: {
+    editorOverlayRoutes() {
+      if (!this.showEditorRoutes || this.activeFloor !== '7F') return []
+      const ZONE_X_OFFSET_7F = { '7F-A': 0, '7F-B': 60, '7F-C': 120, '7F-D': 180 }
+      const toGlobal = (zId, rx, ry) => {
+        const ox = ZONE_X_OFFSET_7F[String(zId || '7F-B').replace(/-STORAGE$/, '')] ?? 60
+        return `${Number((ox + Number(ry || 0)).toFixed(2))},${Number((132 - Number(rx || 0)).toFixed(2))}`
+      }
+      return (this.editorSettings.picking_routes || [])
+        .filter(r => String(r.zoneId || '').startsWith('7F') && Array.isArray(r.points) && r.points.length >= 2)
+        .map(r => ({
+          id: r.id,
+          isShortcut: r.routeType === 'SHORTCUT',
+          points: r.points.map(p => toGlobal(r.zoneId, p.x, p.y)).join(' ')
+        }))
+    },
+    editorOverlayWaypoints() {
+      if (!this.showEditorRoutes || this.activeFloor !== '7F') return []
+      const ZONE_X_OFFSET_7F = { '7F-A': 0, '7F-B': 60, '7F-C': 120, '7F-D': 180 }
+      const iconMap = { START: '🚩', PACK_SMALL: '🏁', PACK_LARGE: '📦', STAGING: '📥', ELEVATOR: '🛗' }
+      const colorMap = { START: '#15803d', PACK_SMALL: '#b45309', PACK_LARGE: '#c2410c', STAGING: '#0369a1', ELEVATOR: '#0f766e' }
+      return (this.editorSettings.waypoint_nodes || [])
+        .filter(w => String(w.zoneId || '').startsWith('7F') && w.type !== 'CROSS_ZONE')
+        .map(w => {
+          const ox = ZONE_X_OFFSET_7F[String(w.zoneId || '7F-B').replace(/-STORAGE$/, '')] ?? 60
+          const flText = w.type === 'ELEVATOR' && Array.isArray(w.targetFloors) && w.targetFloors.length
+            ? ` → ${w.targetFloors.join('/')}`
+            : ''
+          return {
+            id: w.id,
+            x: Number((ox + Number(w.y || 0)).toFixed(2)),
+            y: Number((132 - Number(w.x || 0)).toFixed(2)),
+            label: `${iconMap[w.type] || '📍'} ${w.name}${flText}`,
+            bg: colorMap[w.type] || '#334155'
+          }
+        })
+    },
     availableCatOptions() {
       const map = new Map()
       ;(this.simData.categoryTierStats || []).forEach(r => {
@@ -810,38 +877,19 @@ export default {
 
         const overlays = [
           {
-            x: 12,
-            y: 24,
-            w: 24,
-            h: 12,
+            x: 12, y: 24, w: 24, h: 12,
             label: '小線出貨區 (≤30×21×39)',
-            fill: 'rgba(250, 204, 21, 0.22)',
-            stroke: '#facc15',
-            textColor: '#fde047',
-            fontSize: 1.9
+            fill: 'rgba(250, 204, 21, 0.22)', stroke: '#facc15', textColor: '#fde047', fontSize: 1.9
           },
           {
-            x: 61,
-            y: 36,
-            w: 58,
-            h: 10,
+            x: 61, y: 36, w: 58, h: 10,
             label: '大線出貨區 (7F-B)',
-            fill: 'rgba(249, 115, 22, 0.24)',
-            stroke: '#fb923c',
-            textColor: '#fdba74',
-            fontSize: 2.2
+            fill: 'rgba(249, 115, 22, 0.24)', stroke: '#fb923c', textColor: '#fdba74', fontSize: 2.2
           },
           {
-            x: 72,
-            y: 48,
-            w: 36,
-            h: 12,
+            x: 72, y: 48, w: 36, h: 12,
             label: '出發區 (綠框起點)',
-            fill: 'rgba(34, 197, 94, 0.25)',
-            stroke: '#22c55e',
-            textColor: '#4ade80',
-            dashed: true,
-            fontSize: 2.2
+            fill: 'rgba(34, 197, 94, 0.25)', stroke: '#22c55e', textColor: '#4ade80', dashed: true, fontSize: 2.2
           }
         ]
 
@@ -855,10 +903,7 @@ export default {
             { key: '6F-C', title: '6F-C 區', ox: 60 },
             { key: '6F-D', title: '6F-D 區', ox: 120 }
           ],
-          SHELL_6F,
-          FLOOR_6F.zoneRacks,
-          180,
-          24
+          SHELL_6F, FLOOR_6F.zoneRacks, 180, 24
         )
       }
 
@@ -870,10 +915,7 @@ export default {
             { key: '8F-C', title: '8F-C 區', ox: 120 },
             { key: '8F-D', title: '8F-D 區', ox: 180 }
           ],
-          SHELL_8F,
-          FLOOR_8F.zoneRacks,
-          240,
-          24
+          SHELL_8F, FLOOR_8F.zoneRacks, 240, 24
         )
       }
 
@@ -884,274 +926,87 @@ export default {
           { key: '7F-C', title: '3F-C 區（AS/RS右庫＋重型架80E01~04）', ox: 120 },
           { key: '7F-D', title: '3F-D 區（自動化工作站＋循環分揀線）', ox: 180 }
         ]
-        const sections = []
-        const rooms = []
-        const columns = []
-        const dividers = []
+        const sections = [], rooms = [], columns = [], dividers = []
 
         zoneKeys.forEach((zk) => {
           const shell = SHELL_7F[zk.key]
           sections.push({ id: zk.key.replace('7F', '3F'), ox: zk.ox, oy: 0, w: 60, h: 132, title: zk.title })
-
           ;(shell.rooms || []).forEach((rm) => {
             rooms.push({
-              x: zk.ox + rm.y,
-              y: 132 - rm.x - rm.w,
-              w: rm.h,
-              h: rm.w,
-              label: rm.label,
-              fill: rm.label.includes('電梯') || rm.label.includes('客梯')
-                ? 'rgba(56, 189, 248, 0.25)'
-                : 'rgba(51, 65, 85, 0.45)',
+              x: zk.ox + rm.y, y: 132 - rm.x - rm.w, w: rm.h, h: rm.w, label: rm.label,
+              fill: rm.label.includes('電梯') || rm.label.includes('客梯') ? 'rgba(56, 189, 248, 0.25)' : 'rgba(51, 65, 85, 0.45)',
               stroke: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#38bdf8' : '#64748b',
               textColor: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#7dd3fc' : '#94a3b8'
             })
           })
-
-          ;(shell.columns || []).forEach((c) => {
-            columns.push({ x: zk.ox + c.y, y: 132 - c.x })
-          })
-
+          ;(shell.columns || []).forEach((c) => { columns.push({ x: zk.ox + c.y, y: 132 - c.x }) })
           dividers.push({ x1: zk.ox, y1: 24, x2: zk.ox + 60, y2: 24 })
         })
 
-        rooms.push({
-          x: 34, y: 11, w: 20, h: 7,
-          label: '跨庫調撥區',
-          fill: 'rgba(34, 197, 94, 0.14)',
-          stroke: '#22c55e',
-          textColor: '#4ade80',
-          fontSize: 2.0
-        })
-
-        rooms.push({
-          x: 12, y: 27, w: 46, h: 82,
-          label: '🤖 3A AGV貨架F 機器人行駛區',
-          fill: 'rgba(16, 185, 129, 0.08)',
-          stroke: '#10b981',
-          textColor: '#34d399',
-          fontSize: 2.2
-        })
-        for (let gx = 18; gx <= 52; gx += 6.8) {
-          dividers.push({ x1: gx, y1: 28, x2: gx, y2: 108 })
-        }
+        rooms.push({ x: 34, y: 11, w: 20, h: 7, label: '跨庫調撥區', fill: 'rgba(34, 197, 94, 0.14)', stroke: '#22c55e', textColor: '#4ade80', fontSize: 2.0 })
+        rooms.push({ x: 12, y: 27, w: 46, h: 82, label: '🤖 3A AGV貨架F 機器人行駛區', fill: 'rgba(16, 185, 129, 0.08)', stroke: '#10b981', textColor: '#34d399', fontSize: 2.2 })
+        for (let gx = 18; gx <= 52; gx += 6.8) dividers.push({ x1: gx, y1: 28, x2: gx, y2: 108 })
         rooms.push({ x: 22, y: 44, w: 3.2, h: 3.2, label: 'AGV', fill: '#10b981', stroke: '#ffffff', textColor: '#020617', fontSize: 1.0 })
         rooms.push({ x: 42, y: 68, w: 3.2, h: 3.2, label: 'AGV', fill: '#10b981', stroke: '#ffffff', textColor: '#020617', fontSize: 1.0 })
         rooms.push({ x: 28, y: 92, w: 3.2, h: 3.2, label: 'AGV', fill: '#10b981', stroke: '#ffffff', textColor: '#020617', fontSize: 1.0 })
-
-        for (let b = 0; b < 5; b++) {
-          rooms.push({
-            x: 18 + b * 8.4, y: 113, w: 7.6, h: 7,
-            label: `緩衝線${b + 1}`,
-            fill: 'rgba(245, 158, 11, 0.16)',
-            stroke: '#f59e0b',
-            textColor: '#fcd34d',
-            fontSize: 1.4
-          })
-        }
-
-        rooms.push({
-          x: 70, y: 36, w: 34, h: 80,
-          label: '自動化立體倉 (AS/RS 左庫)',
-          fill: 'rgba(148, 163, 184, 0.22)',
-          stroke: '#94a3b8',
-          textColor: '#e2e8f0',
-          fontSize: 2.3
-        })
-        rooms.push({
-          x: 136, y: 36, w: 34, h: 80,
-          label: '自動化立體倉 (AS/RS 右庫)',
-          fill: 'rgba(148, 163, 184, 0.22)',
-          stroke: '#94a3b8',
-          textColor: '#e2e8f0',
-          fontSize: 2.3
-        })
-        for (let rx = 74; rx <= 100; rx += 5.2) {
-          dividers.push({ x1: rx, y1: 37, x2: rx, y2: 115 })
-        }
-        for (let rx = 140; rx <= 166; rx += 5.2) {
-          dividers.push({ x1: rx, y1: 37, x2: rx, y2: 115 })
-        }
-
-        rooms.push({
-          x: 64, y: 27.5, w: 152, h: 2.8,
-          label: '═══ 東側自動化主輸送幹線 ═══',
-          fill: 'rgba(249, 115, 22, 0.28)',
-          stroke: '#fb923c',
-          textColor: '#fdba74',
-          fontSize: 1.6
-        })
-        rooms.push({
-          x: 64.5, y: 30.3, w: 2.4, h: 95.2,
-          label: '',
-          fill: 'rgba(245, 158, 11, 0.30)',
-          stroke: '#f59e0b'
-        })
-        rooms.push({
-          x: 174.5, y: 30.3, w: 2.4, h: 95.2,
-          label: '',
-          fill: 'rgba(245, 158, 11, 0.30)',
-          stroke: '#f59e0b'
-        })
-        rooms.push({
-          x: 181.5, y: 30.3, w: 2.4, h: 85.0,
-          label: '',
-          fill: 'rgba(249, 115, 22, 0.28)',
-          stroke: '#fb923c'
-        })
-        rooms.push({
-          x: 64.5, y: 123.0, w: 121.5, h: 2.6,
-          label: '═══ 西側自動化主輸送幹線 ═══',
-          fill: 'rgba(249, 115, 22, 0.28)',
-          stroke: '#fb923c',
-          textColor: '#fdba74',
-          fontSize: 1.6
-        })
-
+        for (let b = 0; b < 5; b++) rooms.push({ x: 18 + b * 8.4, y: 113, w: 7.6, h: 7, label: `緩衝線${b + 1}`, fill: 'rgba(245, 158, 11, 0.16)', stroke: '#f59e0b', textColor: '#fcd34d', fontSize: 1.4 })
+        rooms.push({ x: 70, y: 36, w: 34, h: 80, label: '自動化立體倉 (AS/RS 左庫)', fill: 'rgba(148, 163, 184, 0.22)', stroke: '#94a3b8', textColor: '#e2e8f0', fontSize: 2.3 })
+        rooms.push({ x: 136, y: 36, w: 34, h: 80, label: '自動化立體倉 (AS/RS 右庫)', fill: 'rgba(148, 163, 184, 0.22)', stroke: '#94a3b8', textColor: '#e2e8f0', fontSize: 2.3 })
+        for (let rx = 74; rx <= 100; rx += 5.2) dividers.push({ x1: rx, y1: 37, x2: rx, y2: 115 })
+        for (let rx = 140; rx <= 166; rx += 5.2) dividers.push({ x1: rx, y1: 37, x2: rx, y2: 115 })
+        rooms.push({ x: 64, y: 27.5, w: 152, h: 2.8, label: '═══ 東側自動化主輸送幹線 ═══', fill: 'rgba(249, 115, 22, 0.28)', stroke: '#fb923c', textColor: '#fdba74', fontSize: 1.6 })
+        rooms.push({ x: 64.5, y: 30.3, w: 2.4, h: 95.2, label: '', fill: 'rgba(245, 158, 11, 0.30)', stroke: '#f59e0b' })
+        rooms.push({ x: 174.5, y: 30.3, w: 2.4, h: 95.2, label: '', fill: 'rgba(245, 158, 11, 0.30)', stroke: '#f59e0b' })
+        rooms.push({ x: 181.5, y: 30.3, w: 2.4, h: 85.0, label: '', fill: 'rgba(249, 115, 22, 0.28)', stroke: '#fb923c' })
+        rooms.push({ x: 64.5, y: 123.0, w: 121.5, h: 2.6, label: '═══ 西側自動化主輸送幹線 ═══', fill: 'rgba(249, 115, 22, 0.28)', stroke: '#fb923c', textColor: '#fdba74', fontSize: 1.6 })
         for (let st = 0; st < 6; st++) {
           const wy = 36 + st * 9.0
-          rooms.push({
-            x: 183.9, y: wy + 2.2, w: 2.6, h: 2.0,
-            label: '',
-            fill: 'rgba(249, 115, 22, 0.35)',
-            stroke: '#fb923c'
-          })
-          rooms.push({
-            x: 186.5, y: wy, w: 16, h: 6.5,
-            label: `自動化工作站 #${st + 1}`,
-            fill: 'rgba(34, 197, 94, 0.22)',
-            stroke: '#4ade80',
-            textColor: '#86efac',
-            fontSize: 1.4
-          })
-          rooms.push({
-            x: 206.5, y: wy, w: 16, h: 6.5,
-            label: `分揀滑道 #${st + 1}`,
-            fill: 'rgba(16, 185, 129, 0.18)',
-            stroke: '#34d399',
-            textColor: '#6ee7b7',
-            fontSize: 1.4
-          })
+          rooms.push({ x: 183.9, y: wy + 2.2, w: 2.6, h: 2.0, label: '', fill: 'rgba(249, 115, 22, 0.35)', stroke: '#fb923c' })
+          rooms.push({ x: 186.5, y: wy, w: 16, h: 6.5, label: `自動化工作站 #${st + 1}`, fill: 'rgba(34, 197, 94, 0.22)', stroke: '#4ade80', textColor: '#86efac', fontSize: 1.4 })
+          rooms.push({ x: 206.5, y: wy, w: 16, h: 6.5, label: `分揀滑道 #${st + 1}`, fill: 'rgba(16, 185, 129, 0.18)', stroke: '#34d399', textColor: '#6ee7b7', fontSize: 1.4 })
         }
+        rooms.push({ x: 186.5, y: 93, w: 36, h: 28, label: '自動化循環分揀環線', fill: 'rgba(56, 189, 248, 0.14)', stroke: '#38bdf8', textColor: '#7dd3fc', fontSize: 2.0 })
+        rooms.push({ x: 108, y: 36, w: 24, h: 12, label: '出貨區 (12m)', fill: 'rgba(250, 204, 21, 0.22)', stroke: '#facc15', textColor: '#fde047', fontSize: 2.2 })
+        rooms.push({ x: 108, y: 96, w: 24, h: 12, label: '待上架區 (12m)', fill: 'rgba(56, 189, 248, 0.20)', stroke: '#38bdf8', textColor: '#7dd3fc', fontSize: 2.2 })
 
-        rooms.push({
-          x: 186.5, y: 93, w: 36, h: 28,
-          label: '自動化循環分揀環線',
-          fill: 'rgba(56, 189, 248, 0.14)',
-          stroke: '#38bdf8',
-          textColor: '#7dd3fc',
-          fontSize: 2.0
-        })
-
-        rooms.push({
-          x: 108, y: 36, w: 24, h: 12,
-          label: '出貨區 (12m)',
-          fill: 'rgba(250, 204, 21, 0.22)',
-          stroke: '#facc15',
-          textColor: '#fde047',
-          fontSize: 2.2
-        })
-        rooms.push({
-          x: 108, y: 96, w: 24, h: 12,
-          label: '待上架區 (12m)',
-          fill: 'rgba(56, 189, 248, 0.20)',
-          stroke: '#38bdf8',
-          textColor: '#7dd3fc',
-          fontSize: 2.2
-        })
-
-        const racks3F = FLOOR_3F.zoneRacks['3F-BC-PICK'] || []
-        const racks = racks3F.map((rk) => ({
-          x: 108 + rk.y,
-          y: 108 - rk.x - rk.w,
-          w: rk.h,
-          h: rk.w,
-          label: rk.label,
-          shortLabel: extractShortLabel(rk.label, rk.xCode),
-          fill: '#1e3a8a',
-          stroke: '#60a5fa'
+        const racks = (FLOOR_3F.zoneRacks['3F-BC-PICK'] || []).map((rk) => ({
+          x: 108 + rk.y, y: 108 - rk.x - rk.w, w: rk.h, h: rk.w, label: rk.label,
+          shortLabel: extractShortLabel(rk.label, rk.xCode), fill: '#1e3a8a', stroke: '#60a5fa'
         }))
-
         return { widthM: 240, depthM: 132, sections, rooms, racks, columns, dividers, overlays: [], crossAisles: [] }
       }
 
       if (fl === '4F') {
         const shell4B = SHELL_6F['6F-B']
         const rooms = (shell4B.rooms || []).map((rm) => ({
-          x: rm.x,
-          y: rm.y,
-          w: rm.w,
-          h: rm.h,
-          label: rm.label,
-          fill: rm.label.includes('電梯') || rm.label.includes('客梯')
-            ? 'rgba(192, 132, 252, 0.28)'
-            : 'rgba(51, 65, 85, 0.45)',
+          x: rm.x, y: rm.y, w: rm.w, h: rm.h, label: rm.label,
+          fill: rm.label.includes('電梯') || rm.label.includes('客梯') ? 'rgba(192, 132, 252, 0.28)' : 'rgba(51, 65, 85, 0.45)',
           stroke: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#c084fc' : '#64748b',
           textColor: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#f3e8ff' : '#94a3b8'
         }))
-
-        const vx = 39.8
-        const vy = 1.5
+        const vx = 39.8, vy = 1.5
         rooms.push({ x: vx, y: vy, w: 8.2, h: 7.2, label: '', fill: 'rgba(250, 204, 21, 0.22)', stroke: '#facc15' })
-        rooms.push({
-          x: vx + 6.8,
-          y: vy + 7.2,
-          w: 1.4,
-          h: 1.0,
-          label: '入口',
-          fill: '#f59e0b',
-          stroke: '#fef08a',
-          textColor: '#0f172a',
-          fontSize: 0.8
-        })
-
+        rooms.push({ x: vx + 6.8, y: vy + 7.2, w: 1.4, h: 1.0, label: '入口', fill: '#f59e0b', stroke: '#fef08a', textColor: '#0f172a', fontSize: 0.8 })
         const racks4H = (FLOOR_4F.zoneRacks['4F-MAIN'] || []).map((rk) => ({
-          x: Number((vx + 0.5 + rk.x).toFixed(2)),
-          y: Number((vy + 0.4 + rk.y).toFixed(2)),
-          w: rk.w,
-          h: rk.h,
-          label: rk.label,
-          shortLabel: rk.xCode,
-          fill: '#78350f',
-          stroke: '#facc15'
+          x: Number((vx + 0.5 + rk.x).toFixed(2)), y: Number((vy + 0.4 + rk.y).toFixed(2)), w: rk.w, h: rk.h, label: rk.label, shortLabel: rk.xCode, fill: '#78350f', stroke: '#facc15'
         }))
-
         return {
-          widthM: 60,
-          depthM: 24,
+          widthM: 60, depthM: 24,
           sections: [{ id: '4F-B', ox: 0, oy: 0, w: 60, h: 24, title: '4F-B 區（貴重區 80H01~18 右切齊 48m 柱心）' }],
-          rooms,
-          racks: racks4H,
-          columns: shell4B.columns || [],
-          dividers: [],
-          overlays: [],
-          crossAisles: []
+          rooms, racks: racks4H, columns: shell4B.columns || [], dividers: [], overlays: [], crossAisles: []
         }
       }
 
       if (fl === '2F西') {
         return this.buildHorizontalEastUpPlan(
-          [
-            { key: '2F-W-B', title: '2F西-B 區 (重型2層)', ox: 0 },
-            { key: '2F-W-C', title: '2F西-C 區 (🚫 已關閉)', ox: 60, closed: true }
-          ],
-          SHELL_2F_WEST,
-          FLOOR_2F.zoneRacks,
-          120,
-          24
+          [{ key: '2F-W-B', title: '2F西-B 區 (重型2層)', ox: 0 }, { key: '2F-W-C', title: '2F西-C 區 (🚫 已關閉)', ox: 60, closed: true }],
+          SHELL_2F_WEST, FLOOR_2F.zoneRacks, 120, 24
         )
       }
 
       return this.buildHorizontalEastUpPlan(
-        [
-          { key: '2F-E-A', title: '2F東-A 區 (📦 庫區)', ox: 0 },
-          { key: '2F-E-B', title: '2F東-B 區 (📦 庫區)', ox: 60 },
-          { key: '2F-E-C', title: '2F東-C 區 (🚫 已關閉)', ox: 120, closed: true }
-        ],
-        SHELL_2F_EAST,
-        FLOOR_2F.zoneRacks,
-        180,
-        24
+        [{ key: '2F-E-A', title: '2F東-A 區 (📦 庫區)', ox: 0 }, { key: '2F-E-B', title: '2F東-B 區 (📦 庫區)', ox: 60 }, { key: '2F-E-C', title: '2F東-C 區 (🚫 已關閉)', ox: 120, closed: true }],
+        SHELL_2F_EAST, FLOOR_2F.zoneRacks, 180, 24
       )
     },
     floorPickMarkers() {
@@ -1160,13 +1015,7 @@ export default {
       let seq = 1
       this.orderResult.steps.forEach(st => {
         if (st.type === 'PICK' && st.floor === this.activeFloor) {
-          list.push({
-            seq: seq++,
-            x: st.to.x,
-            y: st.to.y,
-            bin: st.item?.bin_code || '',
-            color: this.orderColors[(st.orderIndex || 0) % this.orderColors.length]
-          })
+          list.push({ seq: seq++, x: st.to.x, y: st.to.y, bin: st.item?.bin_code || '', color: this.orderColors[(st.orderIndex || 0) % this.orderColors.length] })
         }
       })
       return list
@@ -1180,10 +1029,7 @@ export default {
     walkerPos() {
       const st = this.currentStepObj
       if (!st) return null
-      const pts = Array.isArray(st.waypoints) && st.waypoints.length >= 2
-        ? st.waypoints
-        : [st.from, st.to]
-
+      const pts = Array.isArray(st.waypoints) && st.waypoints.length >= 2 ? st.waypoints : [st.from, st.to]
       const segs = []
       let totalLen = 0
       for (let i = 1; i < pts.length; i++) {
@@ -1193,20 +1039,14 @@ export default {
         segs.push({ p1: pts[i - 1], p2: pts[i], len, angleDeg: Math.round((Math.atan2(dy, dx) * 180) / Math.PI) })
         totalLen += len
       }
-
       const speed = Math.max(0.2, Number(this.simData?.settings?.walk_speed_mps || 1.1))
       const walkTimeSec = totalLen > 0 ? totalLen / speed : 0
       const isPicking = st.type === 'PICK' && this.stepElapsedSec >= walkTimeSec
       const walkRatio = walkTimeSec > 0 ? Math.min(1, Math.max(0, this.stepElapsedSec / walkTimeSec)) : 1
-
-      if (totalLen === 0 || segs.length === 0) {
-        return { floor: st.floor, x: st.to.x, y: st.to.y, angleDeg: 0, isPicking, partialPoints: [] }
-      }
-
+      if (totalLen === 0 || segs.length === 0) return { floor: st.floor, x: st.to.x, y: st.to.y, angleDeg: 0, isPicking, partialPoints: [] }
       const targetDist = totalLen * walkRatio
       let acc = 0
       const partialPoints = [{ x: pts[0].x, y: pts[0].y }]
-
       for (const sg of segs) {
         if (acc + sg.len >= targetDist) {
           const r = sg.len > 0 ? (targetDist - acc) / sg.len : 1
@@ -1218,7 +1058,6 @@ export default {
         acc += sg.len
         partialPoints.push({ x: sg.p2.x, y: sg.p2.y })
       }
-
       const last = pts[pts.length - 1]
       return { floor: st.floor, x: last.x, y: last.y, angleDeg: segs[segs.length - 1].angleDeg, isPicking, partialPoints }
     },
@@ -1229,19 +1068,10 @@ export default {
         const st = this.orderResult.steps[i]
         if (!st || st.floor !== this.activeFloor || st.type === 'ELEVATOR') continue
         const color = this.orderColors[(st.orderIndex || 0) % this.orderColors.length]
-
         if (i < this.currentStepIdx) {
-          if (Array.isArray(st.waypoints) && st.waypoints.length >= 2) {
-            resSegs.push({
-              color,
-              points: st.waypoints.map(w => `${w.x},${w.y}`).join(' ')
-            })
-          }
+          if (Array.isArray(st.waypoints) && st.waypoints.length >= 2) resSegs.push({ color, points: st.waypoints.map(w => `${w.x},${w.y}`).join(' ') })
         } else if (this.walkerPos && this.walkerPos.partialPoints.length >= 2) {
-          resSegs.push({
-            color,
-            points: this.walkerPos.partialPoints.map(w => `${w.x},${w.y}`).join(' ')
-          })
+          resSegs.push({ color, points: this.walkerPos.partialPoints.map(w => `${w.x},${w.y}`).join(' ') })
         }
       }
       return resSegs
@@ -1249,11 +1079,20 @@ export default {
   },
   mounted() {
     this.fetchLookupSkus()
+    this.fetchEditorSettings()
   },
   beforeUnmount() {
     this.stopTimer()
   },
   methods: {
+    async fetchEditorSettings() {
+      try {
+        const res = await axios.get('/api/storage-accuracy/mode-settings')
+        if (res.data?.success && res.data.settings) {
+          this.editorSettings = res.data.settings
+        }
+      } catch (e) {}
+    },
     exportTierSlotPlanExcel() {
       const isZone = this.tierDrillLevel === 'ZONE'
       const rows = [
@@ -1262,14 +1101,12 @@ export default {
           : ['大區編', '大區名', '月銷級距', '總品項數(SKU)', '借品項數', '採品項數', '目前儲位筆數', '總PCS數', '借PCS數', '採PCS數', '總才數(才)', '純AGV層架格數(1格1品)', '紙抽/中型格/小藍格數(可並放)', '重型/落地格數(可並放)', '合計應放儲位數(格)']
       ]
       this.activeTierDrillRows.forEach(r => {
-        const base = [
-          r.catCode, r.catName,
-          ...(isZone ? [r.zoneId, r.zoneName] : []),
+        rows.push([
+          r.catCode, r.catName, ...(isZone ? [r.zoneId, r.zoneName] : []),
           r.tierLabel, r.skuCount, r.borrowSkuCount, r.buySkuCount, r.currentBinCount,
           r.totalPcs, r.borrowPcs, r.buyPcs, r.totalCf,
           r.pureAgvSlots, r.sharedSmallSlots, r.heavySlots, r.totalRecommendedSlots
-        ]
-        rows.push(base)
+        ])
       })
       const ws = XLSX.utils.aoa_to_sheet(rows)
       const wb = XLSX.utils.book_new()
@@ -1278,129 +1115,63 @@ export default {
       ElMessage.success('🎉 已匯出銷量級距與應放儲位數精算表 Excel！')
     },
     buildHorizontalEastUpPlan(zoneList, shellMap, rackMap, totalW, totalH) {
-      const sections = []
-      const rooms = []
-      const racks = []
-      const columns = []
-
+      const sections = [], rooms = [], racks = [], columns = []
       zoneList.forEach((zk) => {
         const shell = shellMap[zk.key] || { rooms: [], columns: [] }
         const zRacks = rackMap[zk.key] || []
-        sections.push({
-          id: zk.key,
-          ox: zk.ox,
-          oy: 0,
-          w: 60,
-          h: totalH,
-          title: zk.title,
-          closed: Boolean(zk.closed)
-        })
-
+        sections.push({ id: zk.key, ox: zk.ox, oy: 0, w: 60, h: totalH, title: zk.title, closed: Boolean(zk.closed) })
         ;(shell.rooms || []).forEach((rm) => {
           rooms.push({
-            x: zk.ox + rm.x,
-            y: rm.y,
-            w: rm.w,
-            h: rm.h,
-            label: rm.label,
-            fill: rm.label.includes('電梯') || rm.label.includes('客梯')
-              ? 'rgba(56, 189, 248, 0.25)'
-              : 'rgba(51, 65, 85, 0.45)',
+            x: zk.ox + rm.x, y: rm.y, w: rm.w, h: rm.h, label: rm.label,
+            fill: rm.label.includes('電梯') || rm.label.includes('客梯') ? 'rgba(56, 189, 248, 0.25)' : 'rgba(51, 65, 85, 0.45)',
             stroke: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#38bdf8' : '#64748b',
             textColor: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#7dd3fc' : '#94a3b8'
           })
         })
-
         zRacks.forEach((rk) => {
           const isClosed = zk.closed || String(rk.label || '').includes('不使用')
           const m = String(rk.label || '').match(/80([A-Z0-9]{2,4}\d{2,3})/)
           racks.push({
-            x: zk.ox + rk.x,
-            y: rk.y,
-            w: rk.w,
-            h: rk.h,
-            label: rk.label,
-            shortLabel: m ? m[1] : rk.xCode,
-            fill: isClosed ? '#334155' : '#1e3a8a',
-            stroke: isClosed ? '#94a3b8' : '#60a5fa'
+            x: zk.ox + rk.x, y: rk.y, w: rk.w, h: rk.h, label: rk.label, shortLabel: m ? m[1] : rk.xCode,
+            fill: isClosed ? '#334155' : '#1e3a8a', stroke: isClosed ? '#94a3b8' : '#60a5fa'
           })
         })
-
-        ;(shell.columns || []).forEach((c) => {
-          columns.push({ x: zk.ox + c.x, y: c.y })
-        })
+        ;(shell.columns || []).forEach((c) => { columns.push({ x: zk.ox + c.x, y: c.y }) })
       })
-
       return { widthM: totalW, depthM: totalH, sections, rooms, racks, columns, dividers: [], overlays: [], crossAisles: [] }
     },
     formatSec(sec) {
       const s = Math.max(0, Math.round(Number(sec || 0)))
-      const m = Math.floor(s / 60)
-      const r = s % 60
+      const m = Math.floor(s / 60), r = s % 60
       return m > 0 ? `${m}分${String(r).padStart(2, '0')}秒` : `${r}秒`
     },
-    adjustZoom(delta) {
-      this.zoomScale = Math.min(4.5, Math.max(0.75, Number((this.zoomScale + delta).toFixed(2))))
-    },
-    onWheelZoom(e) {
-      this.adjustZoom(e.deltaY < 0 ? 0.15 : -0.15)
-    },
-    resetViewTransform() {
-      this.zoomScale = 1
-      this.panX = 0
-      this.panY = 0
-    },
-    startPan(e) {
-      this.isPanning = true
-      this.panStartX = e.clientX - this.panX
-      this.panStartY = e.clientY - this.panY
-    },
-    onPan(e) {
-      if (!this.isPanning) return
-      this.panX = e.clientX - this.panStartX
-      this.panY = e.clientY - this.panStartY
-    },
-    endPan() {
-      this.isPanning = false
-    },
+    adjustZoom(delta) { this.zoomScale = Math.min(4.5, Math.max(0.75, Number((this.zoomScale + delta).toFixed(2)))) },
+    onWheelZoom(e) { this.adjustZoom(e.deltaY < 0 ? 0.15 : -0.15) },
+    resetViewTransform() { this.zoomScale = 1; this.panX = 0; this.panY = 0 },
+    startPan(e) { this.isPanning = true; this.panStartX = e.clientX - this.panX; this.panStartY = e.clientY - this.panY },
+    onPan(e) { if (!this.isPanning) return; this.panX = e.clientX - this.panStartX; this.panY = e.clientY - this.panStartY },
+    endPan() { this.isPanning = false },
     addNewOrderTab() {
       const nextNum = this.orderDrafts.length + 1
-      this.orderDrafts.push({
-        id: Date.now() + nextNum,
-        orderNo: `訂單 #${nextNum}`,
-        items: []
-      })
+      this.orderDrafts.push({ id: Date.now() + nextNum, orderNo: `訂單 #${nextNum}`, items: [] })
       this.activeDraftIdx = this.orderDrafts.length - 1
     },
     removeOrderTab(idx) {
       this.orderDrafts.splice(idx, 1)
-      if (this.activeDraftIdx >= this.orderDrafts.length) {
-        this.activeDraftIdx = Math.max(0, this.orderDrafts.length - 1)
-      }
+      if (this.activeDraftIdx >= this.orderDrafts.length) this.activeDraftIdx = Math.max(0, this.orderDrafts.length - 1)
     },
     async fetchLookupSkus() {
       try {
         const res = await axios.get('/api/storage-accuracy/lookup-options')
-        if (res.data?.success) {
-          this.skuOptions = res.data.skus || []
-        }
+        if (res.data?.success) this.skuOptions = res.data.skus || []
       } catch (e) {}
     },
     addCartItem() {
       const found = this.skuOptions.find(s => s.sku_id === this.selectedSkuToAdd)
       if (!found) return
       const existing = this.currentDraft.items.find(c => c.sku_id === found.sku_id)
-      if (existing) {
-        existing.qty += this.addQty
-      } else {
-        this.currentDraft.items.push({
-          sku_id: found.sku_id,
-          sku_name: found.sku_name,
-          qty: this.addQty,
-          floor: '',
-          bin_code: ''
-        })
-      }
+      if (existing) existing.qty += this.addQty
+      else this.currentDraft.items.push({ sku_id: found.sku_id, sku_name: found.sku_name, qty: this.addQty, floor: '', bin_code: '' })
       this.selectedSkuToAdd = ''
       this.addQty = 1
     },
@@ -1412,16 +1183,8 @@ export default {
         if (res.data?.success) {
           this.orderResult = res.data
           this.orderDrafts = (res.data.orders || []).map((ord, idx) => ({
-            id: Date.now() + idx,
-            orderNo: ord.orderNo,
-            items: (ord.items || []).map(it => ({
-              sku_id: it.sku_id,
-              sku_name: it.sku_name,
-              qty: it.order_qty,
-              floor: it.floor,
-              bin_code: it.bin_code,
-              line_cf: it.line_cf
-            }))
+            id: Date.now() + idx, orderNo: ord.orderNo,
+            items: (ord.items || []).map(it => ({ sku_id: it.sku_id, sku_name: it.sku_name, qty: it.order_qty, floor: it.floor, bin_code: it.bin_code, line_cf: it.line_cf }))
           }))
           this.activeDraftIdx = 0
           this.startAnimation()
@@ -1433,14 +1196,8 @@ export default {
       }
     },
     async simulateAllOrders() {
-      const validOrders = this.orderDrafts
-        .filter(o => o.items.length > 0)
-        .map(o => ({
-          orderNo: o.orderNo,
-          items: o.items.map(c => ({ sku_id: c.sku_id, qty: c.qty }))
-        }))
+      const validOrders = this.orderDrafts.filter(o => o.items.length > 0).map(o => ({ orderNo: o.orderNo, items: o.items.map(c => ({ sku_id: c.sku_id, qty: c.qty })) }))
       if (validOrders.length === 0) return
-
       this.simLoading = true
       this.stopTimer()
       try {
@@ -1448,16 +1205,8 @@ export default {
         if (res.data?.success) {
           this.orderResult = res.data
           this.orderDrafts = (res.data.orders || []).map((ord, idx) => ({
-            id: Date.now() + idx,
-            orderNo: ord.orderNo,
-            items: (ord.items || []).map(it => ({
-              sku_id: it.sku_id,
-              sku_name: it.sku_name,
-              qty: it.order_qty,
-              floor: it.floor,
-              bin_code: it.bin_code,
-              line_cf: it.line_cf
-            }))
+            id: Date.now() + idx, orderNo: ord.orderNo,
+            items: (ord.items || []).map(it => ({ sku_id: it.sku_id, sku_name: it.sku_name, qty: it.order_qty, floor: it.floor, bin_code: it.bin_code, line_cf: it.line_cf }))
           }))
           this.startAnimation()
         }
@@ -1470,36 +1219,25 @@ export default {
     startAnimation() {
       this.currentStepIdx = 0
       this.stepElapsedSec = 0
-      if (this.orderResult?.steps?.[0]) {
-        this.activeFloor = this.orderResult.steps[0].floor
-      }
+      if (this.orderResult?.steps?.[0]) this.activeFloor = this.orderResult.steps[0].floor
       this.isPlaying = true
       this.runTimer()
     },
-    resetAnimation() {
-      this.stopTimer()
-      this.startAnimation()
-    },
+    resetAnimation() { this.stopTimer(); this.startAnimation() },
     togglePlay() {
-      if (this.isPlaying) {
-        this.stopTimer()
-      } else {
+      if (this.isPlaying) this.stopTimer()
+      else {
         const steps = this.orderResult?.steps || []
         const lastStep = steps[steps.length - 1]
         if (this.currentStepIdx >= steps.length - 1 && this.stepElapsedSec >= (lastStep?.durationSec || 1)) {
-          this.currentStepIdx = 0
-          this.stepElapsedSec = 0
+          this.currentStepIdx = 0; this.stepElapsedSec = 0
         }
-        this.isPlaying = true
-        this.runTimer()
+        this.isPlaying = true; this.runTimer()
       }
     },
     stopTimer() {
       this.isPlaying = false
-      if (this.animTimer) {
-        clearInterval(this.animTimer)
-        this.animTimer = null
-      }
+      if (this.animTimer) { clearInterval(this.animTimer); this.animTimer = null }
     },
     runTimer() {
       if (this.animTimer) clearInterval(this.animTimer)
@@ -1507,37 +1245,26 @@ export default {
         if (!this.isPlaying || !this.orderResult) return
         const steps = this.orderResult.steps || []
         if (steps.length === 0) return
-
         const curStep = steps[this.currentStepIdx]
         const stepDur = Math.max(1.2, Number(curStep?.durationSec || 2))
         this.stepElapsedSec += 0.25 * this.playSpeed
-
         if (this.stepElapsedSec >= stepDur) {
           if (this.currentStepIdx < steps.length - 1) {
-            this.currentStepIdx++
-            this.stepElapsedSec = 0
+            this.currentStepIdx++; this.stepElapsedSec = 0
             const nextStep = steps[this.currentStepIdx]
-            if (nextStep && nextStep.floor && nextStep.floor !== this.activeFloor) {
-              this.activeFloor = nextStep.floor
-            }
+            if (nextStep && nextStep.floor && nextStep.floor !== this.activeFloor) this.activeFloor = nextStep.floor
           } else {
-            this.stepElapsedSec = stepDur
-            this.stopTimer()
+            this.stepElapsedSec = stepDur; this.stopTimer()
           }
         }
       }, 50)
     },
-    manualSelectFloor(fl) {
-      this.activeFloor = fl
-      this.resetViewTransform()
-    },
+    manualSelectFloor(fl) { this.activeFloor = fl; this.resetViewTransform() },
     async fetchGoldenPlan() {
       this.goldenLoading = true
       try {
         const res = await axios.get('/api/storage-accuracy/golden-zone-plan')
-        if (res.data?.success) {
-          this.goldenData = res.data
-        }
+        if (res.data?.success) this.goldenData = res.data
       } catch (e) {
         ElMessage.error('載入黃金區域配置建議失敗：' + e.message)
       } finally {
@@ -1549,269 +1276,54 @@ export default {
 </script>
 
 <style scoped>
-.sim-lab-wrap {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  background: #0f172a;
-  border: 1px solid #334155;
-  border-radius: 8px;
-  padding: 10px;
-  min-height: 600px;
-}
-
-.route-workspace {
-  flex: 1;
-  display: grid;
-  grid-template-columns: 390px 1fr;
-  gap: 10px;
-  min-height: 540px;
-}
-.order-builder-panel, .route-canvas-panel {
-  background: #1e293b;
-  border: 1px solid #334155;
-  border-radius: 8px;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.panel-head {
-  background: #0f172a;
-  padding: 8px 12px;
-  font-size: 13px;
-  font-weight: bold;
-  border-bottom: 1px solid #334155;
-}
-.preset-btn-group {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px;
-  border-bottom: 1px solid #334155;
-}
-.preset-btn-group .el-button {
-  margin-left: 0 !important;
-  flex: 1 1 auto;
-}
-
-.order-tabs-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  padding: 6px 8px;
-  background: #0f172a;
-  border-bottom: 1px solid #334155;
-}
-.ord-tab-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  background: #1e293b;
-  border: 1px solid #475569;
-  color: #cbd5e1;
-  padding: 3px 8px;
-  border-radius: 12px;
-  font-size: 11px;
-  cursor: pointer;
-}
-.ord-tab-pill.active {
-  border-color: #38bdf8;
-  background: rgba(56, 189, 248, 0.18);
-  color: #ffffff;
-  font-weight: bold;
-}
-.ord-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  display: inline-block;
-}
-.ord-close {
-  color: #94a3b8;
-  font-weight: bold;
-  margin-left: 2px;
-}
+.sim-lab-wrap { flex: 1; display: flex; flex-direction: column; gap: 8px; background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 10px; min-height: 600px; }
+.route-workspace { flex: 1; display: grid; grid-template-columns: 390px 1fr; gap: 10px; min-height: 540px; }
+.order-builder-panel, .route-canvas-panel { background: #1e293b; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
+.panel-head { background: #0f172a; padding: 8px 12px; font-size: 13px; font-weight: bold; border-bottom: 1px solid #334155; }
+.preset-btn-group { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border-bottom: 1px solid #334155; }
+.preset-btn-group .el-button { margin-left: 0 !important; flex: 1 1 auto; }
+.order-tabs-bar { display: flex; flex-wrap: wrap; gap: 5px; padding: 6px 8px; background: #0f172a; border-bottom: 1px solid #334155; }
+.ord-tab-pill { display: inline-flex; align-items: center; gap: 5px; background: #1e293b; border: 1px solid #475569; color: #cbd5e1; padding: 3px 8px; border-radius: 12px; font-size: 11px; cursor: pointer; }
+.ord-tab-pill.active { border-color: #38bdf8; background: rgba(56, 189, 248, 0.18); color: #ffffff; font-weight: bold; }
+.ord-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.ord-close { color: #94a3b8; font-weight: bold; margin-left: 2px; }
 .ord-close:hover { color: #f87171; }
-
-.sku-picker-box {
-  display: flex;
-  gap: 6px;
-  padding: 8px;
-  border-bottom: 1px solid #334155;
-}
-.cart-list {
-  flex: 1;
-  overflow-y: auto;
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-height: 180px;
-}
-.empty-cart-tip {
-  color: #94a3b8;
-  font-size: 12px;
-  text-align: center;
-  padding: 28px 12px;
-  line-height: 1.6;
-}
-.cart-item-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 6px;
-  background: #0f172a;
-  border: 1px solid #334155;
-  border-radius: 6px;
-  padding: 6px 8px;
-}
+.sku-picker-box { display: flex; gap: 6px; padding: 8px; border-bottom: 1px solid #334155; }
+.cart-list { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; min-height: 180px; }
+.empty-cart-tip { color: #94a3b8; font-size: 12px; text-align: center; padding: 28px 12px; line-height: 1.6; }
+.cart-item-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; }
 .ci-title { font-size: 12px; font-weight: bold; color: #f8fafc; }
 .ci-meta { font-size: 11px; color: #94a3b8; margin-top: 2px; }
 .ci-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .cart-footer { padding: 8px; border-top: 1px solid #334155; }
-
-.order-result-card {
-  margin: 0 8px 8px;
-  padding: 8px 10px;
-  background: #0f172a;
-  border: 1px solid #475569;
-  border-radius: 6px;
-  font-size: 12px;
-}
-.or-total-head {
-  padding-bottom: 5px;
-  margin-bottom: 5px;
-  border-bottom: 1px solid #334155;
-}
-.or-sub-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 95px;
-  overflow-y: auto;
-}
-.or-sub-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 11px;
-  color: #cbd5e1;
-}
-
-.canvas-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 8px 10px;
-  background: #0f172a;
-  border-bottom: 1px solid #334155;
-}
+.order-result-card { margin: 0 8px 8px; padding: 8px 10px; background: #0f172a; border: 1px solid #475569; border-radius: 6px; font-size: 12px; }
+.or-total-head { padding-bottom: 5px; margin-bottom: 5px; border-bottom: 1px solid #334155; }
+.or-sub-list { display: flex; flex-direction: column; gap: 4px; max-height: 95px; overflow-y: auto; }
+.or-sub-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: #cbd5e1; }
+.canvas-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 10px; background: #0f172a; border-bottom: 1px solid #334155; }
 .floor-pills { display: flex; flex-wrap: wrap; gap: 4px; }
-.fl-pill {
-  background: #1e293b;
-  color: #94a3b8;
-  border: 1px solid #334155;
-  padding: 4px 9px;
-  border-radius: 4px;
-  font-size: 11px;
-  cursor: pointer;
-}
+.fl-pill { background: #1e293b; color: #94a3b8; border: 1px solid #334155; padding: 4px 9px; border-radius: 4px; font-size: 11px; cursor: pointer; }
 .fl-pill.visited { color: #e2e8f0; border-color: #64748b; }
 .fl-pill.active { background: #0284c7; color: #ffffff; border-color: #38bdf8; font-weight: bold; }
 .dot-ind { color: #4ade80; margin-left: 3px; }
-
 .toolbar-right-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .zoom-controls { display: flex; align-items: center; gap: 4px; }
 .zoom-val { font-size: 11px; color: #cbd5e1; min-width: 38px; text-align: center; }
 .player-controls { display: flex; align-items: center; gap: 6px; }
-
-.step-banner {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  font-size: 12px;
-  background: rgba(56, 189, 248, 0.14);
-  border-bottom: 1px solid #334155;
-  color: #f8fafc;
-}
+.step-banner { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 12px; font-size: 12px; background: rgba(56, 189, 248, 0.14); border-bottom: 1px solid #334155; color: #f8fafc; }
 .step-banner.step-ELEVATOR { background: rgba(192, 132, 252, 0.2); color: #f3e8ff; }
 .sb-idx { font-weight: bold; color: #38bdf8; white-space: nowrap; }
 .sb-text { flex: 1; font-weight: bold; }
 .sb-metrics { white-space: nowrap; color: #cbd5e1; }
-
-.svg-stage {
-  position: relative;
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: #020617;
-  overflow: hidden;
-  cursor: grab;
-  min-height: 490px;
-}
+.svg-stage { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; background: #020617; overflow: hidden; cursor: grab; min-height: 490px; }
 .svg-stage:active { cursor: grabbing; }
-.sim-svg {
-  width: 100%;
-  height: 100%;
-  min-height: 490px;
-  transform-origin: center center;
-  transition: transform 0.05s linear;
-}
-.canvas-tip-overlay {
-  position: absolute;
-  bottom: 8px;
-  right: 10px;
-  background: rgba(15, 23, 42, 0.85);
-  border: 1px solid #334155;
-  padding: 3px 8px;
-  border-radius: 4px;
-  font-size: 11px;
-  color: #94a3b8;
-  pointer-events: none;
-}
-
-.golden-workspace, .stats-workspace {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.golden-header-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  background: #1e293b;
-  padding: 8px 12px;
-  border-radius: 6px;
-  border: 1px solid #334155;
-  font-size: 12px;
-}
-.golden-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 10px;
-  max-height: 540px;
-  overflow-y: auto;
-}
-.golden-zone-card {
-  background: #1e293b;
-  border: 1px solid #334155;
-  border-radius: 8px;
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.golden-zone-card.gz-top {
-  border-color: #facc15;
-  background: linear-gradient(180deg, rgba(250, 204, 21, 0.08) 0%, #1e293b 45%);
-}
+.sim-svg { width: 100%; height: 100%; min-height: 490px; transform-origin: center center; transition: transform 0.05s linear; }
+.canvas-tip-overlay { position: absolute; bottom: 8px; right: 10px; background: rgba(15, 23, 42, 0.85); border: 1px solid #334155; padding: 3px 8px; border-radius: 4px; font-size: 11px; color: #94a3b8; pointer-events: none; }
+.golden-workspace, .stats-workspace { display: flex; flex-direction: column; gap: 10px; }
+.golden-header-bar { display: flex; justify-content: space-between; align-items: center; background: #1e293b; padding: 8px 12px; border-radius: 6px; border: 1px solid #334155; font-size: 12px; }
+.golden-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; max-height: 540px; overflow-y: auto; }
+.golden-zone-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.golden-zone-card.gz-top { border-color: #facc15; background: linear-gradient(180deg, rgba(250, 204, 21, 0.08) 0%, #1e293b 45%); }
 .gz-top-row { display: flex; justify-content: space-between; font-size: 11px; }
 .gz-rank { background: rgba(250, 204, 21, 0.2); color: #fde047; padding: 1px 6px; border-radius: 4px; font-weight: bold; }
 .gz-elev { color: #38bdf8; }
@@ -1823,21 +1335,10 @@ export default {
 .gz-cat-item { background: #0f172a; padding: 5px 8px; border-radius: 4px; border: 1px solid #334155; font-size: 11px; }
 .gz-cat-head { display: flex; justify-content: space-between; }
 .gz-sub-zones { color: #94a3b8; margin-top: 2px; }
-
 .panel-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
 .table-scroll { max-height: 280px; overflow: auto; }
 .dark-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.dark-table th {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  background: #0f172a;
-  color: #cbd5e1;
-  padding: 8px 6px;
-  border-bottom: 1px solid #475569;
-  border-right: 1px solid #334155;
-  white-space: nowrap;
-}
+.dark-table th { position: sticky; top: 0; z-index: 10; background: #0f172a; color: #cbd5e1; padding: 8px 6px; border-bottom: 1px solid #475569; border-right: 1px solid #334155; white-space: nowrap; }
 .dark-table td { padding: 6px 8px; border-bottom: 1px solid #334155; border-right: 1px solid #334155; text-align: center; }
 .text-left { text-align: left !important; }
 .empty-td { padding: 24px !important; color: #94a3b8; }

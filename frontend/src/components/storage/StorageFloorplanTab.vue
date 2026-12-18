@@ -61,7 +61,6 @@
             <el-option label="✏️ 繪製撿貨路線" value="DRAW_ROUTE" />
           </el-select>
 
-          <!-- 新增：平時可隱藏撿貨路線、穿越通道與跨區點位 -->
           <el-checkbox v-model="showRoutesLayer" size="mini" border title="切換是否顯示手繪撿貨路線、橫向穿越通道與跨區點位">
             🗺️ 顯示路線
           </el-checkbox>
@@ -129,6 +128,17 @@
               style="width: 245px;"
               clearable
             />
+            <el-select
+              v-if="newNodeDraft.type === 'ELEVATOR'"
+              v-model="newNodeDraft.targetFloors"
+              multiple
+              collapse-tags
+              size="mini"
+              placeholder="勾選此電梯到達樓層..."
+              style="width: 175px;"
+            >
+              <el-option v-for="fl in ['1F', '2F東', '2F西', '3F', '4F', '6F', '7F', '8F']" :key="fl" :label="fl" :value="fl" />
+            </el-select>
             <span class="text-yellow" style="font-size: 11.5px; font-weight: bold;">👆 點擊平面圖放置標記（放好後可拖曳調整）</span>
             <el-button size="mini" plain @click="mapToolMode = 'SELECT'">完成返回</el-button>
           </div>
@@ -246,7 +256,7 @@
                 </div>
               </div>
 
-              <!-- ✏️ 本區手繪撿貨路線折線層（受 showRoutesLayer 開關控制，畫線或調整轉角時自動顯示） -->
+              <!-- 本區手繪撿貨路線折線層 -->
               <svg
                 v-if="(showRoutesLayer || mapToolMode === 'DRAW_ROUTE' || editingRouteId) && (currentZoneRoutes.length > 0 || drawingRouteDraft.points.length > 0)"
                 class="fp-route-svg-layer"
@@ -285,7 +295,6 @@
                     :marker-end="rt.routeType === 'SHORTCUT' ? undefined : (rt.routeType === 'SMALL' ? 'url(#fpRouteArrowSmall)' : (rt.routeType === 'LARGE' ? 'url(#fpRouteArrowLarge)' : 'url(#fpRouteArrow)'))"
                   />
 
-                  <!-- 轉角節點：強制開啟 pointer-events 確保能拖曳伸縮長短 -->
                   <circle
                     v-for="(pt, pIdx) in rt.points"
                     :key="`${rt.id}-p-${pIdx}`"
@@ -325,7 +334,7 @@
                 </g>
               </svg>
 
-              <!-- 📍 本區動線節點標記（受 showRoutesLayer 開關控制，畫線或放點位時自動顯示） -->
+              <!-- 本區動線節點標記 -->
               <div
                 v-for="wp in (showRoutesLayer || mapToolMode !== 'SELECT' ? currentZoneWaypoints : [])"
                 :key="wp.id"
@@ -333,7 +342,7 @@
                 class="fp-waypoint-pin"
                 :class="[`wp-type-${wp.type}`, { 'is-dragging-wp': draggingWaypoint && draggingWaypoint.id === wp.id, 'is-portal-wp': Boolean(resolvePortalTarget(wp)), 'is-highlighted-wp': highlightedWaypointId === wp.id }]"
                 :style="{ left: `${36 + wp.x * (currentZoneObj?.pxPerM || 20)}px`, top: `${36 + wp.y * (currentZoneObj?.pxPerM || 20)}px` }"
-                :title="resolvePortalTarget(wp) ? `${getWaypointIcon(wp.type)} ${wp.name}${isWaypointConnected(wp) ? ' [已連接路線]' : ''}｜點擊直接跳轉至【${resolvePortalTarget(wp).floor} - ${resolvePortalTarget(wp).zoneId}${resolvePortalTarget(wp).channelNo ? ' 通道 ' + resolvePortalTarget(wp).channelNo : ''}】｜拖曳移動｜右鍵改名/移除` : `${getWaypointIcon(wp.type)} ${wp.name}${isWaypointConnected(wp) ? ' [已連接路線]' : ''} (${wp.x}m, ${wp.y}m)｜按住拖曳移動、輕點或右鍵改名/移除`"
+                :title="resolvePortalTarget(wp) ? `${getWaypointIcon(wp.type)} ${wp.name}${isWaypointConnected(wp) ? ' [已連接路線]' : ''}｜點擊直接跳轉至【${resolvePortalTarget(wp).floor} - ${resolvePortalTarget(wp).zoneId}${resolvePortalTarget(wp).channelNo ? ' 通道 ' + resolvePortalTarget(wp).channelNo : ''}】｜拖曳移動｜右鍵改名/移除` : `${getWaypointIcon(wp.type)} ${wp.name}${wp.type === 'ELEVATOR' && wp.targetFloors?.length ? ' → ' + wp.targetFloors.join('/') : ''}${isWaypointConnected(wp) ? ' [已連接路線]' : ''} (${wp.x}m, ${wp.y}m)｜按住拖曳移動、輕點或右鍵改名/移除`"
                 @mousedown.left.stop="onWaypointMouseDown(wp, $event)"
                 @click.stop="onClickWaypointPin(wp, $event)"
                 @contextmenu.prevent.stop="confirmDeleteWaypoint(wp)"
@@ -341,6 +350,7 @@
                 <span>
                   <i v-if="isWaypointConnected(wp)" class="wp-connected-dot" title="已連接路線"></i>
                   {{ getWaypointIcon(wp.type) }} {{ wp.name }}
+                  <template v-if="wp.type === 'ELEVATOR' && Array.isArray(wp.targetFloors) && wp.targetFloors.length"> → {{ wp.targetFloors.join('/') }}</template>
                   <template v-if="resolvePortalTarget(wp)"> ↗</template>
                 </span>
               </div>
@@ -427,7 +437,7 @@ import {
   formatRouteSvgPoints,
   isWaypointConnected,
   snapToNearbyWaypoint,
-  snapToNearbyRouteSegment, // 新增這行
+  snapToNearbyRouteSegment,
   snapOrthoPoint,
   resolvePortalTarget,
   calcNodeMotionMetrics
@@ -465,7 +475,7 @@ export default {
       selectedZoneId: '2F-E-A',
       mapZoom: 1.15,
       autoWideAisle: true,
-      showRoutesLayer: false, // 預設隱藏路線與點位，勾選「🗺️ 顯示路線」或進入繪製/放置模式才顯示
+      showRoutesLayer: false,
       mapColorMode: 'DEFAULT',
       mapMultiSelectMode: false,
       selectedMapRacks: [],
@@ -479,7 +489,7 @@ export default {
       editingRouteId: null,
       draggingRouteLine: null,
       draggingRouteVertex: null,
-      newNodeDraft: { type: 'START', name: '' },
+      newNodeDraft: { type: 'START', name: '', targetFloors: [] },
       drawingRouteDraft: { name: '', routeType: 'GENERAL', points: [] },
       sandboxLevel: 'CAT',
       sandboxKeyword: '',
@@ -818,6 +828,7 @@ export default {
           ELEVATOR: `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'B'} 電梯接駁點`
         }
         this.newNodeDraft.name = defaultNames[this.newNodeDraft.type] || '新動線點位'
+        if (this.newNodeDraft.type !== 'ELEVATOR') this.newNodeDraft.targetFloors = []
       }
     },
     onDrawingRouteTypeChange(val) {
@@ -948,7 +959,6 @@ export default {
     },
     onWaypointMouseDown(wp, event) {
       if (!this.canEditCurrentZone || event.button !== 0) return
-      // 先記錄起點，等滑鼠移動超過 6px 才真正進入拖曳，避免點擊傳送門時誤移位
       this.draggingWaypoint = {
         wp,
         startClientX: event.clientX,
@@ -970,7 +980,17 @@ export default {
         const zId = (this.currentZoneObj?.id || '7F-B').replace(/-STORAGE$/, '')
         if (!Array.isArray(this.modeSettings.waypoint_nodes)) this.modeSettings.waypoint_nodes = []
         const nodeName = String(this.newNodeDraft.name || '').trim() || `${zId} 新點位`
-        this.modeSettings.waypoint_nodes.push({ id: `wp_${Date.now()}`, type: this.newNodeDraft.type, name: nodeName, floor: this.currentRuleFloorKey, zoneId: zId, x: meterX, y: meterY, dwellSec: this.newNodeDraft.type === 'START' ? 0 : 10 })
+        this.modeSettings.waypoint_nodes.push({
+          id: `wp_${Date.now()}`,
+          type: this.newNodeDraft.type,
+          name: nodeName,
+          floor: this.currentRuleFloorKey,
+          zoneId: zId,
+          x: meterX,
+          y: meterY,
+          targetFloors: this.newNodeDraft.type === 'ELEVATOR' ? [...(this.newNodeDraft.targetFloors || [])] : [],
+          dwellSec: this.newNodeDraft.type === 'START' ? 0 : 10
+        })
         this.mapToolMode = 'SELECT'
         await this.persistMotionSettings(`📍 已於 (${meterX}m, ${meterY}m) 設定【${nodeName}】！`)
         return
@@ -1017,11 +1037,9 @@ export default {
       }
       if (this.draggingWaypoint) {
         const dw = this.draggingWaypoint
-        // 必須移動超過 6px 才正式啟動拖曳，確保點擊傳送門順暢跳轉
         if (!dw.active) {
           if (Math.hypot(event.clientX - dw.startClientX, event.clientY - dw.startClientY) < 6) return
           dw.active = true
-          // 啟動拖曳瞬間，找出與此傳送門透過粉紅虛線相連的「另一端傳送門 + 該條虛線」，整組剛體連動平移
           const wp = dw.wp
           const linkedRoutes = []
           const linkedWpSet = new Set()
@@ -1048,7 +1066,6 @@ export default {
         dw.wp.x = newX; dw.wp.y = newY
         dw.lastX = newX; dw.lastY = newY
         this.draggingWaypointMoved = true
-        // 整組連動平移（另一端傳送門＋整條虛線）
         dw.linkedWaypoints.forEach(ow => {
           ow.x = Number(Math.max(0, Number(ow.x) + dx).toFixed(2))
           ow.y = Number(Math.max(0, Number(ow.y) + dy).toFixed(2))
@@ -1059,7 +1076,6 @@ export default {
             p.y = Number(Math.max(0, Number(p.y) + dy).toFixed(2))
           })
         })
-        // 一般單點吸附的路線端點（沒有另一端傳送門）也照常跟著動
         const linkedRouteIds = new Set(dw.linkedRoutes.map(r => r.id))
         this.currentZoneRoutes.forEach(rt => {
           if (linkedRouteIds.has(rt.id)) return
