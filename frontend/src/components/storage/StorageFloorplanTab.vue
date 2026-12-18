@@ -65,6 +65,16 @@
             🗺️ 顯示路線
           </el-checkbox>
 
+          <el-checkbox
+            v-if="isSysAdmin"
+            v-model="showShortcutHelp"
+            size="mini"
+            border
+            title="顯示／隱藏畫布快捷鍵與方向鍵微調說明"
+          >
+            ⌨️ 快捷鍵
+          </el-checkbox>
+
           <el-popover placement="bottom" :width="340" trigger="click">
             <template #reference>
               <el-button size="mini" plain>⚙️ 選取與圖例</el-button>
@@ -139,7 +149,7 @@
             >
               <el-option v-for="fl in ['1F', '2F東', '2F西', '3F', '4F', '6F', '7F', '8F']" :key="fl" :label="fl" :value="fl" />
             </el-select>
-            <span class="text-yellow" style="font-size: 11.5px; font-weight: bold;">👆 點擊平面圖放置標記（放好後可拖曳調整）</span>
+            <span class="text-yellow" style="font-size: 11.5px; font-weight: bold;">👆 點擊平面圖放置標記（放好後可拖曳或方向鍵微調）</span>
             <el-button size="mini" plain @click="mapToolMode = 'SELECT'">完成返回</el-button>
           </div>
         </template>
@@ -161,7 +171,7 @@
               🔍 寬走道
             </el-checkbox>
             <span class="text-yellow" style="font-size: 11.5px; font-weight: bold;">
-              👆 點擊轉角（靠近接駁點自動吸附｜已點 {{ drawingRouteDraft.points.length }} 點）
+              👆 點擊轉角（主線/虛線/傳送門全方位互吸｜已點 {{ drawingRouteDraft.points.length }} 點）
             </span>
             <el-button size="mini" type="success" :disabled="drawingRouteDraft.points.length < 2" @click="finishDrawingRoute">
               ✔ 完成路線
@@ -186,9 +196,9 @@
       <!-- 單條路線轉角微調提示列 -->
       <div v-if="isSysAdmin && editingRouteId" class="fp-route-tool-bar" style="border-color: #facc15; background: rgba(113, 63, 18, 0.35);">
         <span class="text-yellow" style="font-size: 12px; font-weight: bold;">
-          ✏️ 正在調整路線轉角：請拖曳黃色大圓點拉長/縮短路線（靠近接駁點自動吸附），或按住線段整條平移
+          ✏️ 正在調整路線：拖曳黃色大圓點（支援方向鍵微調）、點藍色小圓點可「中間加點」、右鍵或 Delete 可「刪除節點」
         </span>
-        <el-button size="mini" type="success" @click="editingRouteId = null">✔ 完成調整</el-button>
+        <el-button size="mini" type="success" @click="editingRouteId = null; selectedVertexIdx = -1">✔ 完成調整</el-button>
       </div>
     </div>
 
@@ -295,20 +305,40 @@
                     :marker-end="rt.routeType === 'SHORTCUT' ? undefined : (rt.routeType === 'SMALL' ? 'url(#fpRouteArrowSmall)' : (rt.routeType === 'LARGE' ? 'url(#fpRouteArrowLarge)' : 'url(#fpRouteArrow)'))"
                   />
 
+                  <!-- 編輯模式下：在每段線段的正中央顯示 + 圓點，點擊即可從中間插入新轉角 -->
+                  <g v-if="editingRouteId === rt.id">
+                    <circle
+                      v-for="mid in getRouteMidpoints(rt)"
+                      :key="`${rt.id}-mid-${mid.insertIdx}`"
+                      :cx="36 + mid.x * (currentZoneObj?.pxPerM || 20)"
+                      :cy="36 + mid.y * (currentZoneObj?.pxPerM || 20)"
+                      r="5.5"
+                      fill="#0f172a"
+                      stroke="#38bdf8"
+                      stroke-width="1.8"
+                      style="pointer-events: auto; cursor: copy;"
+                      @click.stop="insertRouteVertex(rt, mid.insertIdx, mid.x, mid.y)"
+                    >
+                      <title>點擊於此處新增一個轉角節點</title>
+                    </circle>
+                  </g>
+
+                  <!-- 轉角節點：左鍵選取／拖曳微調，右鍵刪除該節點 -->
                   <circle
                     v-for="(pt, pIdx) in rt.points"
                     :key="`${rt.id}-p-${pIdx}`"
                     :cx="36 + pt.x * (currentZoneObj?.pxPerM || 20)"
                     :cy="36 + pt.y * (currentZoneObj?.pxPerM || 20)"
-                    :r="editingRouteId === rt.id ? 7.5 : 3.5"
-                    :fill="editingRouteId === rt.id ? '#facc15' : getRouteStrokeColor(rt.routeType)"
+                    :r="editingRouteId === rt.id ? (selectedVertexIdx === pIdx ? 9 : 7.5) : 3.5"
+                    :fill="editingRouteId === rt.id ? (selectedVertexIdx === pIdx ? '#38bdf8' : '#facc15') : getRouteStrokeColor(rt.routeType)"
                     stroke="#0f172a"
                     :stroke-width="editingRouteId === rt.id ? 2 : 1.2"
                     :style="editingRouteId === rt.id ? 'pointer-events: auto; cursor: grab;' : ''"
                     @mousedown.left.stop.prevent="editingRouteId === rt.id && onRouteVertexMouseDown(rt, pIdx, $event)"
-                    @click.stop
+                    @contextmenu.prevent.stop="editingRouteId === rt.id && removeRouteVertex(rt, pIdx)"
+                    @click.stop="editingRouteId === rt.id && (selectedVertexIdx = pIdx)"
                   >
-                    <title v-if="editingRouteId === rt.id">按住拖曳調整第 {{ pIdx + 1 }} 個轉角（拉長/縮短路線，靠近接駁點自動吸附）</title>
+                    <title v-if="editingRouteId === rt.id">左鍵拖曳或方向鍵微調第 {{ pIdx + 1 }} 個轉角｜右鍵或 Delete 刪除此節點</title>
                   </circle>
 
                   <text
@@ -340,9 +370,9 @@
                 :key="wp.id"
                 :data-wp-id="wp.id"
                 class="fp-waypoint-pin"
-                :class="[`wp-type-${wp.type}`, { 'is-dragging-wp': draggingWaypoint && draggingWaypoint.id === wp.id, 'is-portal-wp': Boolean(resolvePortalTarget(wp)), 'is-highlighted-wp': highlightedWaypointId === wp.id }]"
+                :class="[`wp-type-${wp.type}`, { 'is-dragging-wp': draggingWaypoint && draggingWaypoint.wp?.id === wp.id, 'is-portal-wp': Boolean(resolvePortalTarget(wp)), 'is-highlighted-wp': highlightedWaypointId === wp.id, 'is-selected-wp': selectedWaypointId === wp.id }]"
                 :style="{ left: `${36 + wp.x * (currentZoneObj?.pxPerM || 20)}px`, top: `${36 + wp.y * (currentZoneObj?.pxPerM || 20)}px` }"
-                :title="resolvePortalTarget(wp) ? `${getWaypointIcon(wp.type)} ${wp.name}${isWaypointConnected(wp) ? ' [已連接路線]' : ''}｜點擊直接跳轉至【${resolvePortalTarget(wp).floor} - ${resolvePortalTarget(wp).zoneId}${resolvePortalTarget(wp).channelNo ? ' 通道 ' + resolvePortalTarget(wp).channelNo : ''}】｜拖曳移動｜右鍵改名/移除` : `${getWaypointIcon(wp.type)} ${wp.name}${wp.type === 'ELEVATOR' && wp.targetFloors?.length ? ' → ' + wp.targetFloors.join('/') : ''}${isWaypointConnected(wp) ? ' [已連接路線]' : ''} (${wp.x}m, ${wp.y}m)｜按住拖曳移動、輕點或右鍵改名/移除`"
+                :title="resolvePortalTarget(wp) ? `${getWaypointIcon(wp.type)} ${wp.name}${isWaypointConnected(wp) ? ' [已連接路線]' : ''}｜點擊直接跳轉至【${resolvePortalTarget(wp).floor} - ${resolvePortalTarget(wp).zoneId}${resolvePortalTarget(wp).channelNo ? ' 通道 ' + resolvePortalTarget(wp).channelNo : ''}】｜拖曳移動(按住Shift解除連動)｜右鍵改名/移除` : `${getWaypointIcon(wp.type)} ${wp.name}${wp.type === 'ELEVATOR' && wp.targetFloors?.length ? ' → ' + wp.targetFloors.join('/') : ''}${isWaypointConnected(wp) ? ' [已連接路線]' : ''} (${wp.x}m, ${wp.y}m)｜按住拖曳移動、輕點或右鍵改名/移除`"
                 @mousedown.left.stop="onWaypointMouseDown(wp, $event)"
                 @click.stop="onClickWaypointPin(wp, $event)"
                 @contextmenu.prevent.stop="confirmDeleteWaypoint(wp)"
@@ -358,6 +388,20 @@
               <div v-if="dragSelect.isDraggingBox" class="fp-lasso-box" :style="dragBoxStyle"></div>
             </div>
           </div>
+        </div>
+
+        <!-- ⌨️ 快捷鍵提示小卡片 -->
+        <div v-if="isSysAdmin && showShortcutHelp" class="fp-shortcut-card">
+          <div class="sc-title">
+            <span>⌨️ 路線編輯快捷鍵</span>
+            <button type="button" class="sc-close" @click="showShortcutHelp = false">×</button>
+          </div>
+          <div class="sc-row"><kbd>↑ ↓ ← →</kbd> 微調選取點位／轉角／路線 (<strong>0.1m</strong>)</div>
+          <div class="sc-row"><kbd>Shift</kbd> + <kbd>↑ ↓ ← →</kbd> 大步微調 (<strong>1.0m</strong>)</div>
+          <div class="sc-row"><kbd>Shift</kbd> + 拖曳傳送門 解除虛線剛體連動</div>
+          <div class="sc-row"><kbd>右鍵</kbd> / <kbd>Delete</kbd> 刪除選取之轉角點</div>
+          <div class="sc-row"><kbd>Ctrl</kbd> + <kbd>Z</kbd> 退回上一個畫線點位</div>
+          <div class="sc-row"><kbd>Esc</kbd> 退出目前編輯／畫線模式</div>
         </div>
       </div>
 
@@ -476,6 +520,10 @@ export default {
       mapZoom: 1.15,
       autoWideAisle: true,
       showRoutesLayer: false,
+      showShortcutHelp: false,
+      selectedVertexIdx: -1,
+      selectedWaypointId: null,
+      _nudgeSaveTimer: null,
       mapColorMode: 'DEFAULT',
       mapMultiSelectMode: false,
       selectedMapRacks: [],
@@ -530,6 +578,7 @@ export default {
       if (val) {
         this.mapToolMode = 'SELECT'
         this.editingRouteId = null
+        this.selectedVertexIdx = -1
         this.drawingHoverPoint = null
         this.drawingRouteDraft.points = []
       }
@@ -787,11 +836,14 @@ export default {
   mounted() {
     window.addEventListener('mousemove', this.onCanvasMouseMove)
     window.addEventListener('mouseup', this.onCanvasMouseUp)
+    window.addEventListener('keydown', this.onGlobalKeyDown)
   },
   beforeUnmount() {
     if (this._dragRaf) cancelAnimationFrame(this._dragRaf)
+    if (this._nudgeSaveTimer) clearTimeout(this._nudgeSaveTimer)
     window.removeEventListener('mousemove', this.onCanvasMouseMove)
     window.removeEventListener('mouseup', this.onCanvasMouseUp)
+    window.removeEventListener('keydown', this.onGlobalKeyDown)
   },
   methods: {
     getWaypointIcon,
@@ -806,13 +858,137 @@ export default {
         zoneId: this.currentZoneObj?.id || '', modeSettings: this.modeSettings, zoneRoutes: this.currentZoneRoutes
       })
     },
+    // 全方位吸附：優先吸點位/傳送門 -> 既有路線轉角點 -> 任何其他路線線段（虛線/主線互吸） -> 正交拉直
+    snapDrawingPoint(meterX, meterY, refPt, shiftKey, excludeRouteId = null) {
+      const wpSnap = snapToNearbyWaypoint(meterX, meterY, this.currentZoneWaypoints)
+      if (wpSnap) return wpSnap
+
+      const otherRoutes = this.currentZoneRoutes.filter(r => r.id !== excludeRouteId)
+      let bestNode = null, bestNodeDist = 0.85
+      otherRoutes.forEach(rt => {
+        (rt.points || []).forEach(p => {
+          const d = Math.hypot(Number(p.x) - meterX, Number(p.y) - meterY)
+          if (d < bestNodeDist) {
+            bestNodeDist = d
+            bestNode = { x: Number(p.x), y: Number(p.y) }
+          }
+        })
+      })
+      if (bestNode) return bestNode
+
+      const segSnap = snapToNearbyRouteSegment(meterX, meterY, otherRoutes, 0.85)
+      if (segSnap) return segSnap
+
+      return snapOrthoPoint(meterX, meterY, refPt, this.orthoSnapEnabled, shiftKey)
+    },
+    getRouteMidpoints(rt) {
+      const pts = rt?.points || []
+      const mids = []
+      for (let i = 0; i < pts.length - 1; i++) {
+        mids.push({
+          insertIdx: i + 1,
+          x: Number(((Number(pts[i].x) + Number(pts[i + 1].x)) / 2).toFixed(2)),
+          y: Number(((Number(pts[i].y) + Number(pts[i + 1].y)) / 2).toFixed(2))
+        })
+      }
+      return mids
+    },
+    async insertRouteVertex(rt, insertIdx, x, y) {
+      if (!this.canEditCurrentZone || !rt?.points) return
+      rt.points.splice(insertIdx, 0, { x: Number(x), y: Number(y) })
+      this.selectedVertexIdx = insertIdx
+      await this.persistMotionSettings(`➕ 已於【${this.formatRouteDisplayLabel(rt)}】插入新轉角節點`)
+    },
+    async removeRouteVertex(rt, pIdx) {
+      if (!this.canEditCurrentZone || !rt?.points) return
+      if (rt.points.length <= 2) {
+        return ElMessage.warning('路線至少需保留 2 個端點，若要移除整條請點擊線段選擇刪除。')
+      }
+      rt.points.splice(pIdx, 1)
+      this.selectedVertexIdx = -1
+      await this.persistMotionSettings(`🗑️ 已移除【${this.formatRouteDisplayLabel(rt)}】的第 ${pIdx + 1} 個轉角節點`)
+    },
+    scheduleNudgeSave(msg) {
+      if (this._nudgeSaveTimer) clearTimeout(this._nudgeSaveTimer)
+      this._nudgeSaveTimer = setTimeout(() => {
+        this._nudgeSaveTimer = null
+        this.persistMotionSettings(msg)
+      }, 400)
+    },
+    onGlobalKeyDown(event) {
+      if (!this.isSysAdmin || !this.canEditCurrentZone) return
+      const tag = String(event.target?.tagName || '').toUpperCase()
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || event.target?.isContentEditable) return
+
+      if (event.key === 'Escape') {
+        this.editingRouteId = null
+        this.selectedVertexIdx = -1
+        this.selectedWaypointId = null
+        if (this.mapToolMode !== 'SELECT') {
+          this.mapToolMode = 'SELECT'
+          this.drawingRouteDraft.points = []
+          this.drawingHoverPoint = null
+        }
+        return
+      }
+
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && this.mapToolMode === 'DRAW_ROUTE') {
+        event.preventDefault()
+        this.undoLastRoutePoint()
+        return
+      }
+
+      if ((event.key === 'Delete' || event.key === 'Backspace') && this.editingRouteId && this.selectedVertexIdx >= 0) {
+        const rt = this.currentZoneRoutes.find(r => r.id === this.editingRouteId)
+        if (rt) {
+          event.preventDefault()
+          this.removeRouteVertex(rt, this.selectedVertexIdx)
+        }
+        return
+      }
+
+      const dirMap = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }
+      if (!dirMap[event.key]) return
+
+      const step = event.shiftKey ? 1.0 : 0.1
+      const dx = dirMap[event.key][0] * step
+      const dy = dirMap[event.key][1] * step
+
+      if (this.editingRouteId) {
+        const rt = this.currentZoneRoutes.find(r => r.id === this.editingRouteId)
+        if (!rt || !Array.isArray(rt.points)) return
+        event.preventDefault()
+        if (this.selectedVertexIdx >= 0 && rt.points[this.selectedVertexIdx]) {
+          const p = rt.points[this.selectedVertexIdx]
+          p.x = Number(Math.max(0, Number(p.x) + dx).toFixed(2))
+          p.y = Number(Math.max(0, Number(p.y) + dy).toFixed(2))
+          this.scheduleNudgeSave(`⌨️ 已微調轉角節點至 (${p.x}m, ${p.y}m)`)
+        } else {
+          rt.points.forEach(p => {
+            p.x = Number(Math.max(0, Number(p.x) + dx).toFixed(2))
+            p.y = Number(Math.max(0, Number(p.y) + dy).toFixed(2))
+          })
+          this.scheduleNudgeSave(`⌨️ 已整條平移路線【${this.formatRouteDisplayLabel(rt)}】`)
+        }
+        return
+      }
+
+      if (this.selectedWaypointId) {
+        const wp = this.currentZoneWaypoints.find(w => w.id === this.selectedWaypointId)
+        if (!wp) return
+        event.preventDefault()
+        wp.x = Number(Math.max(0, Number(wp.x) + dx).toFixed(2))
+        wp.y = Number(Math.max(0, Number(wp.y) + dy).toFixed(2))
+        this.scheduleNudgeSave(`⌨️ 已微調【${wp.name}】至 (${wp.x}m, ${wp.y}m)`)
+      }
+    },
     queryCrossZoneWaypointSuggestions(queryString, cb) {
       const zId = (this.currentZoneObj?.id || '').replace(/-STORAGE$/, '')
       const names = Array.from(new Set((this.modeSettings.waypoint_nodes || []).filter(w => w.zoneId !== zId && w.name).map(w => String(w.name).trim())))
       cb((queryString ? names.filter(n => n.toLowerCase().includes(queryString.toLowerCase())) : names).map(n => ({ value: n })))
     },
     onMapToolModeChange(val) {
-      this.drawingHoverPoint = null; this.editingRouteId = null
+      this.drawingHoverPoint = null; this.editingRouteId = null; this.selectedVertexIdx = -1
       if (val === 'DRAW_ROUTE' || val === 'PLACE_NODE') {
         this.showRoutesLayer = true
       }
@@ -855,12 +1031,14 @@ export default {
       }).catch(async (action) => {
         if (action === 'cancel') {
           this.modeSettings.waypoint_nodes = (this.modeSettings.waypoint_nodes || []).filter(item => item.id !== wp.id)
+          if (this.selectedWaypointId === wp.id) this.selectedWaypointId = null
           await this.persistMotionSettings(`🗑️ 已移除點位【${wp.name}】`)
         }
       })
     },
     async onClickWaypointPin(wp, event) {
       if (this._justDraggedWp) return
+      this.selectedWaypointId = wp.id
       const portal = this.resolvePortalTarget(wp)
       if (portal && !(event && (event.ctrlKey || event.metaKey))) {
         if (portal.floor !== this.selectedMapFloor) this.selectMapFloor(portal.floor)
@@ -907,16 +1085,17 @@ export default {
       ElMessageBox.confirm('確定要清除本區所有手繪撿貨路線與穿越通道嗎？', '清除路線確認', { confirmButtonText: '確定清除', cancelButtonText: '取消', type: 'warning' })
         .then(async () => {
           this.modeSettings.picking_routes = (this.modeSettings.picking_routes || []).filter(rt => rt.zoneId !== zId && rt.zoneId !== this.currentZoneObj?.id)
-          this.editingRouteId = null
+          this.editingRouteId = null; this.selectedVertexIdx = -1
           await this.persistMotionSettings('🧹 已清除本區手繪路線')
         }).catch(() => {})
     },
     async onClickRouteLine(rt) {
       if (!this.isSysAdmin || this.mapToolMode === 'DRAW_ROUTE' || this._justDraggedRoute) return
+      this.selectedVertexIdx = -1
       const isShortcut = rt.routeType === 'SHORTCUT'
       const defaultInput = !isShortcut && rt.order ? `#${rt.order} ${rt.name}` : rt.name
       ElMessageBox.prompt(
-        isShortcut ? '可直接修改穿越通道名稱；按「儲存並調整轉角」後可拖曳黃色圓點拉長/縮短。' : '可直接修改路線名稱（開頭加上「#數字 」如 #2 路線名 可調整撿貨順序編號）；按「儲存並調整轉角」後可拖曳黃色圓點微調。',
+        isShortcut ? '可直接修改穿越通道名稱；按「儲存並調整轉角」後可拖曳黃色圓點、點藍點加點、右鍵/Delete刪點。' : '可直接修改路線名稱（開頭加上「#數字 」如 #2 路線名 可調整撿貨順序編號）；按「儲存並調整轉角」後可微調。',
         `編輯路線【${this.formatRouteDisplayLabel(rt)}】`,
         { inputValue: defaultInput, confirmButtonText: '💾 儲存並調整轉角', cancelButtonText: '🗑️ 刪除此條路線', distinguishCancelAndClose: true }
       ).then(async ({ value }) => {
@@ -933,11 +1112,11 @@ export default {
           }
         }
         this.editingRouteId = rt.id
-        ElMessage.info(`已開啟【${this.formatRouteDisplayLabel(rt)}】轉角微調：可拖曳黃色大圓點拉長/縮短，或按住線段整條平移`)
+        ElMessage.info(`已開啟【${this.formatRouteDisplayLabel(rt)}】微調：支援方向鍵、藍點中間加點、右鍵/Delete刪點`)
       }).catch(async (action) => {
         if (action === 'cancel') {
           this.modeSettings.picking_routes = (this.modeSettings.picking_routes || []).filter(item => item.id !== rt.id)
-          if (this.editingRouteId === rt.id) this.editingRouteId = null
+          if (this.editingRouteId === rt.id) { this.editingRouteId = null; this.selectedVertexIdx = -1 }
           await this.persistMotionSettings(`🗑️ 已刪除路線【${this.formatRouteDisplayLabel(rt)}】`)
         }
       })
@@ -949,6 +1128,7 @@ export default {
     },
     onRouteVertexMouseDown(rt, pIdx, event) {
       if (!this.isSysAdmin || event.button !== 0) return
+      this.selectedVertexIdx = pIdx
       this.draggingRouteVertex = { route: rt, index: pIdx, moved: false }
     },
     getCanvasUnscaledPoint(event) {
@@ -959,6 +1139,7 @@ export default {
     },
     onWaypointMouseDown(wp, event) {
       if (!this.canEditCurrentZone || event.button !== 0) return
+      this.selectedWaypointId = wp.id
       this.draggingWaypoint = {
         wp,
         startClientX: event.clientX,
@@ -980,7 +1161,7 @@ export default {
         const zId = (this.currentZoneObj?.id || '7F-B').replace(/-STORAGE$/, '')
         if (!Array.isArray(this.modeSettings.waypoint_nodes)) this.modeSettings.waypoint_nodes = []
         const nodeName = String(this.newNodeDraft.name || '').trim() || `${zId} 新點位`
-        this.modeSettings.waypoint_nodes.push({
+        const newWp = {
           id: `wp_${Date.now()}`,
           type: this.newNodeDraft.type,
           name: nodeName,
@@ -990,23 +1171,43 @@ export default {
           y: meterY,
           targetFloors: this.newNodeDraft.type === 'ELEVATOR' ? [...(this.newNodeDraft.targetFloors || [])] : [],
           dwellSec: this.newNodeDraft.type === 'START' ? 0 : 10
-        })
+        }
+        this.modeSettings.waypoint_nodes.push(newWp)
+
+        let mirrorMsg = ''
+        const portal = this.resolvePortalTarget(newWp)
+        if (portal && portal.zoneId && portal.zoneId !== zId) {
+          const reverseName = `往${this.currentZoneAreaCode}區${portal.channelNo || ''}`
+          const alreadyExists = this.modeSettings.waypoint_nodes.some(
+            w => w.zoneId === portal.zoneId && w.name === reverseName
+          )
+          if (!alreadyExists) {
+            this.modeSettings.waypoint_nodes.push({
+              id: `wp_${Date.now() + 1}`,
+              type: 'CROSS_ZONE',
+              name: reverseName,
+              floor: portal.floor || this.currentRuleFloorKey,
+              zoneId: portal.zoneId,
+              x: meterX,
+              y: meterY,
+              targetFloors: [],
+              dwellSec: 0
+            })
+            mirrorMsg = `（並已自動於 ${portal.zoneId} 建立對應傳送門【${reverseName}】）`
+          }
+        }
         this.mapToolMode = 'SELECT'
-        await this.persistMotionSettings(`📍 已於 (${meterX}m, ${meterY}m) 設定【${nodeName}】！`)
+        await this.persistMotionSettings(`📍 已於 (${meterX}m, ${meterY}m) 設定【${nodeName}】${mirrorMsg}！`)
         return
       }
       if (this.mapToolMode === 'DRAW_ROUTE') {
         if (!this.canEditCurrentZone) return
-        const wpSnap = snapToNearbyWaypoint(meterX, meterY, this.currentZoneWaypoints)
-        const scSnap = this.drawingRouteDraft.routeType !== 'SHORTCUT'
-          ? snapToNearbyRouteSegment(meterX, meterY, this.currentZoneRoutes, 0.85, 'SHORTCUT')
-          : null
         const pts = this.drawingRouteDraft.points
-        const snapped = wpSnap || scSnap || snapOrthoPoint(meterX, meterY, pts.length > 0 ? pts[pts.length - 1] : null, this.orthoSnapEnabled, event.shiftKey)
+        const snapped = this.snapDrawingPoint(meterX, meterY, pts.length > 0 ? pts[pts.length - 1] : null, event.shiftKey, null)
         pts.push(snapped); this.drawingHoverPoint = snapped
         return
       }
-      this.editingRouteId = null
+      this.editingRouteId = null; this.selectedVertexIdx = -1; this.selectedWaypointId = null
       this.dragSelect = { active: true, isDraggingBox: false, startX: pt.x, startY: pt.y, currentX: pt.x, currentY: pt.y, appendMode: Boolean(this.mapMultiSelectMode || event.ctrlKey || event.metaKey || event.shiftKey) }
     },
     onCanvasMouseMove(event) {
@@ -1015,12 +1216,8 @@ export default {
         const pt = this.getCanvasUnscaledPoint(event), px = this.currentZoneObj?.pxPerM || 20
         const meterX = Math.max(0, (pt.x - 36) / px), meterY = Math.max(0, (pt.y - 36) / px)
         const { route, index } = this.draggingRouteVertex
-        const wpSnap = snapToNearbyWaypoint(meterX, meterY, this.currentZoneWaypoints)
-        const scSnap = route.routeType !== 'SHORTCUT'
-          ? snapToNearbyRouteSegment(meterX, meterY, this.currentZoneRoutes, 0.85, 'SHORTCUT')
-          : null
         const refPt = index > 0 ? route.points[index - 1] : (route.points[index + 1] || null)
-        route.points[index] = wpSnap || scSnap || snapOrthoPoint(meterX, meterY, refPt, this.orthoSnapEnabled, event.shiftKey)
+        route.points[index] = this.snapDrawingPoint(meterX, meterY, refPt, event.shiftKey, route.id)
         this.draggingRouteVertex.moved = true
         return
       }
@@ -1043,19 +1240,22 @@ export default {
           const wp = dw.wp
           const linkedRoutes = []
           const linkedWpSet = new Set()
-          this.currentZoneRoutes.forEach(rt => {
-            if (rt.routeType !== 'SHORTCUT' || !rt.points || rt.points.length < 2) return
-            const touchesThisWp = rt.points.some(p => Math.hypot(Number(p.x) - Number(wp.x), Number(p.y) - Number(wp.y)) < 0.3)
-            if (!touchesThisWp) return
-            const otherWps = this.currentZoneWaypoints.filter(other => {
-              if (other.id === wp.id) return false
-              return rt.points.some(p => Math.hypot(Number(p.x) - Number(other.x), Number(p.y) - Number(other.y)) < 0.3)
+          // 按住 Shift 拖曳時解除剛體連動，可單獨拉長／縮短虛線
+          if (!event.shiftKey) {
+            this.currentZoneRoutes.forEach(rt => {
+              if (rt.routeType !== 'SHORTCUT' || !rt.points || rt.points.length < 2) return
+              const touchesThisWp = rt.points.some(p => Math.hypot(Number(p.x) - Number(wp.x), Number(p.y) - Number(wp.y)) < 0.3)
+              if (!touchesThisWp) return
+              const otherWps = this.currentZoneWaypoints.filter(other => {
+                if (other.id === wp.id) return false
+                return rt.points.some(p => Math.hypot(Number(p.x) - Number(other.x), Number(p.y) - Number(other.y)) < 0.3)
+              })
+              if (otherWps.length > 0) {
+                linkedRoutes.push(rt)
+                otherWps.forEach(ow => linkedWpSet.add(ow))
+              }
             })
-            if (otherWps.length > 0) {
-              linkedRoutes.push(rt)
-              otherWps.forEach(ow => linkedWpSet.add(ow))
-            }
-          })
+          }
           dw.linkedRoutes = linkedRoutes
           dw.linkedWaypoints = Array.from(linkedWpSet)
         }
@@ -1089,11 +1289,7 @@ export default {
         const pt = this.getCanvasUnscaledPoint(event), px = this.currentZoneObj?.pxPerM || 20
         const meterX = Math.max(0, (pt.x - 36) / px), meterY = Math.max(0, (pt.y - 36) / px)
         const pts = this.drawingRouteDraft.points
-        const wpSnap = snapToNearbyWaypoint(meterX, meterY, this.currentZoneWaypoints)
-        const scSnap = this.drawingRouteDraft.routeType !== 'SHORTCUT'
-          ? snapToNearbyRouteSegment(meterX, meterY, this.currentZoneRoutes, 0.85, 'SHORTCUT')
-          : null
-        this.drawingHoverPoint = wpSnap || scSnap || snapOrthoPoint(meterX, meterY, pts[pts.length - 1], this.orthoSnapEnabled, event.shiftKey)
+        this.drawingHoverPoint = this.snapDrawingPoint(meterX, meterY, pts[pts.length - 1], event.shiftKey, null)
       }
       if (!this.dragSelect.active) return
       const clientX = event.clientX, clientY = event.clientY
@@ -1348,8 +1544,8 @@ export default {
     getSubOptionsByType(t) { return t === 'GROUP' ? (this.modeSettings.sku_groups || []).filter(g => g?.name).map(g => ({ value: `GROUP:${g.name}`, label: `${g.name} (${(g.skus || []).length}品)` })) : (t === 'ZONE' ? (this.lookupOptions.zones || []).map(z => ({ value: z.token, label: z.label })) : (t === 'CAT' ? (this.lookupOptions.categories || []).map(c => ({ value: c.token, label: c.label })) : [])) },
     detectTargetType(targets) { const f = String((Array.isArray(targets) && targets[0]) || ''); return f.startsWith('GROUP:') ? 'GROUP' : (f.startsWith('ZONE:') ? 'ZONE' : (f.startsWith('CAT:') ? 'CAT' : 'NONE')) },
     formatTargetToken(tok) { const s = String(tok || ''); if (s.startsWith('GROUP:')) return `🏷️ ${s.slice(6)}`; if (s.startsWith('ZONE:')) { const [c, n] = s.slice(5).split('|'); return c && n ? `區:${c}-${n}` : `區:${c || n}` } if (s.startsWith('CAT:')) { const [c, n] = s.slice(4).split('|'); return c && n ? `大區:${c}-${n}` : `大區:${c || n}` } return s },
-    selectMapFloor(fl) { this.selectedMapFloor = fl; this.selectedMapRacks = []; this.selectedZoneId = FLOOR_MODULES[fl]?.zones?.[0]?.id || ''; this.mapZoom = 1.15; this.mapToolMode = 'SELECT'; this.drawingHoverPoint = null; this.editingRouteId = null },
-    selectMapZone(zId) { this.selectedZoneId = zId; this.selectedMapRacks = []; this.mapToolMode = 'SELECT'; this.drawingHoverPoint = null; this.editingRouteId = null },
+    selectMapFloor(fl) { this.selectedMapFloor = fl; this.selectedMapRacks = []; this.selectedZoneId = FLOOR_MODULES[fl]?.zones?.[0]?.id || ''; this.mapZoom = 1.15; this.mapToolMode = 'SELECT'; this.drawingHoverPoint = null; this.editingRouteId = null; this.selectedVertexIdx = -1; this.selectedWaypointId = null },
+    selectMapZone(zId) { this.selectedZoneId = zId; this.selectedMapRacks = []; this.mapToolMode = 'SELECT'; this.drawingHoverPoint = null; this.editingRouteId = null; this.selectedVertexIdx = -1; this.selectedWaypointId = null },
     clearMapSelection() { this.selectedMapRacks = [] },
     selectAllRacksInZone() { if (!this.isSysAdmin) return; this.selectedMapRacks = Array.from(new Map((this.currentFloorCanvas.nodes || []).filter(n => n.isRack).map(r => [r.uid || `${r.xCode}|${r.label}`, r])).values()); if (this.selectedMapRacks.length > 0) this.showInspector = true; if (this.mapColorMode !== 'PLANNING_SANDBOX') this.selectedMapRacks.length === 1 ? this.loadSingleRackRule(this.selectedMapRacks[0]) : this.resetMapBatchForm() },
     openRackExceptionDialog(target) { const rk = typeof target === 'object' ? target : { xCode: target, label: target }; this.rackExceptionTitle = `${this.currentRuleFloorKey} - ${rk.label || rk.xCode}`; this.rackExceptionList = this.filterRackExceptions(rk, this.mapColorMode); this.showRackExceptionModal = true },
@@ -1419,6 +1615,7 @@ text.fp-route-hit-area { pointer-events: auto; }
 .fp-waypoint-pin { position: absolute; transform: translate(-50%, -50%); z-index: 30; padding: 3px 8px; border-radius: 12px; font-size: 11px; font-weight: bold; white-space: nowrap; cursor: grab; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.65); transition: transform 0.12s ease; }
 .fp-waypoint-pin:hover { transform: translate(-50%, -50%) scale(1.1); z-index: 35; }
 .fp-waypoint-pin.is-dragging-wp { cursor: grabbing !important; z-index: 45; box-shadow: 0 0 12px rgba(250, 204, 21, 0.9); }
+.fp-waypoint-pin.is-selected-wp { outline: 2px solid #38bdf8; box-shadow: 0 0 12px rgba(56, 189, 248, 0.85); z-index: 40; }
 .fp-waypoint-pin.is-highlighted-wp { z-index: 50; outline: 3px solid #facc15; animation: wpPulseGlow 0.55s ease-in-out 4; }
 @keyframes wpPulseGlow {
   0%, 100% { transform: translate(-50%, -50%) scale(1); box-shadow: 0 0 8px rgba(250, 204, 21, 0.7); }
@@ -1431,6 +1628,12 @@ text.fp-route-hit-area { pointer-events: auto; }
 .wp-type-STAGING { background: #0369a1; border: 1.5px solid #38bdf8; color: #ffffff; }
 .wp-type-CROSS_ZONE { background: #7c3aed; border: 1.5px solid #c4b5fd; color: #ffffff; }
 .wp-type-ELEVATOR { background: #0f766e; border: 1.5px solid #2dd4bf; color: #ffffff; }
+.fp-shortcut-card { position: absolute; left: 14px; bottom: 14px; z-index: 45; background: rgba(15, 23, 42, 0.92); border: 1px solid #38bdf8; border-radius: 8px; padding: 8px 12px; font-size: 11.5px; color: #e2e8f0; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55); min-width: 245px; }
+.sc-title { display: flex; justify-content: space-between; align-items: center; font-weight: bold; color: #38bdf8; margin-bottom: 6px; padding-bottom: 4px; border-bottom: 1px solid #334155; }
+.sc-close { background: transparent; border: none; color: #94a3b8; font-size: 15px; cursor: pointer; line-height: 1; }
+.sc-close:hover { color: #f87171; }
+.sc-row { display: flex; align-items: center; gap: 5px; line-height: 1.85; }
+.fp-shortcut-card kbd { background: #1e293b; border: 1px solid #475569; border-radius: 4px; padding: 0 5px; font-size: 10.5px; color: #fde047; font-family: monospace; }
 .zone-reconcile-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 6px; background: rgba(14, 165, 233, 0.14); border: 1px solid rgba(56, 189, 248, 0.45); color: #e2e8f0; font-size: 11.5px; font-weight: bold; white-space: nowrap; }
 .pill-sep { color: #475569; font-weight: normal; }
 .zone-lock-box { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 6px; border: 1px solid #475569; background: #1e293b; color: #cbd5e1; }

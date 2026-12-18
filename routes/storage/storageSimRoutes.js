@@ -1073,7 +1073,7 @@ module.exports = function mountSimRoutes(router, db, h) {
               const graphNodes = [];
               const graphEdges = new Map();
               const addGraphNode = (x, y) => {
-                const existingIdx = graphNodes.findIndex(n => Math.hypot(n.x - x, n.y - y) < 1.2);
+                const existingIdx = graphNodes.findIndex(n => Math.hypot(n.x - x, n.y - y) < 2.0);
                 if (existingIdx !== -1) return existingIdx;
                 const idx = graphNodes.length;
                 graphNodes.push({ x: Number(x.toFixed(2)), y: Number(y.toFixed(2)) });
@@ -1119,6 +1119,16 @@ module.exports = function mountSimRoutes(router, db, h) {
                   addGraphEdge(u, v);
                 }
               });
+
+              // 自動焊合跨區之間「差一點點沒接上」的水平/垂直通道端點（距離 <= 3.5m）
+              for (let i = 0; i < graphNodes.length; i++) {
+                for (let j = i + 1; j < graphNodes.length; j++) {
+                  const d = Math.hypot(graphNodes[j].x - graphNodes[i].x, graphNodes[j].y - graphNodes[i].y);
+                  if (d > 0.05 && d <= 3.5) {
+                    addGraphEdge(i, j);
+                  }
+                }
+              }
 
               // Dijkstra 最短路徑（放寬終點吸附上限，避免 D 區未畫滿線時退回穿過出貨區的舊規則）
               const findCustomPath7F = (p1, p2) => {
@@ -1180,7 +1190,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                 const isP1Agv = p1.x >= 23.0 && p1.x <= 78.5 && p1.y >= 46.5 && p1.y <= 109.0;
                 const isP2Agv = p2.x >= 23.0 && p2.x <= 78.5 && p2.y >= 46.5 && p2.y <= 109.0;
 
-                // 若真的退回預設走道，從出發區往左出再往下切，絕不往上穿過大線出貨區
                 if (p1.y >= 47 && p1.y <= 60 && p1.x >= 72 && p1.x <= 108 && p2.x >= 60) {
                   pushPt(70.0, p1.y);
                   pushPt(70.0, 73.0);
@@ -1251,7 +1260,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                 const ar = String(area || '').trim().toUpperCase();
                 const waitSec = h.getFloorElevatorSec(fl, settings);
 
-                // 優先讀取你在平面圖編輯器標示並勾選目標樓層的 7F 電梯
                 const customElev = allWps7F.find(w =>
                   w.type === 'ELEVATOR' &&
                   Array.isArray(w.targetFloors) &&
