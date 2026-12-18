@@ -1259,20 +1259,37 @@ module.exports = function mountSimRoutes(router, db, h) {
                 const fl = String(floor || '').trim();
                 const ar = String(area || '').trim().toUpperCase();
                 const waitSec = h.getFloorElevatorSec(fl, settings);
+                const wantSide = (fl.includes('西') || fl === '3F') ? 'WEST' : (fl.includes('東') ? 'EAST' : '');
 
+                // 1. 優先比對「目標樓層 + 同區 + 同側別(東/西)」的 7F 電梯
                 const customElev = allWps7F.find(w =>
+                  w.type === 'ELEVATOR' &&
+                  Array.isArray(w.targetFloors) &&
+                  w.targetFloors.includes(fl) &&
+                  (!wantSide || w.side === wantSide) &&
+                  (!w.area || w.area === ar)
+                ) || allWps7F.find(w =>
                   w.type === 'ELEVATOR' &&
                   Array.isArray(w.targetFloors) &&
                   w.targetFloors.includes(fl)
                 );
+
                 if (customElev) {
+                  const targetSide = customElev.side || wantSide;
+                  const targetArea = customElev.area || ar;
+                  const targetWp = (Array.isArray(settings.waypoint_nodes) ? settings.waypoint_nodes : []).find(w =>
+                    w.type === 'ELEVATOR' &&
+                    (w.floor === fl || String(w.zoneId || '').startsWith(fl.replace('2F東', '2F-E').replace('2F西', '2F-W'))) &&
+                    w.side === targetSide &&
+                    w.area === targetArea
+                  );
                   return {
                     elevatorName: `${customElev.name}（前往 ${fl}）`,
                     waitSec,
                     x7F: customElev.g.x,
                     y7F: customElev.g.y,
-                    xTarget: fl === '4F' ? 49.8 : (fl === '3F' ? 116.0 : 57.0),
-                    yTarget: fl === '4F' ? 21.0 : (fl === '3F' ? 112.0 : 9.0)
+                    xTarget: targetWp ? Number(targetWp.x) : (fl === '4F' ? 49.8 : (fl === '3F' ? 116.0 : 57.0)),
+                    yTarget: targetWp ? Number(targetWp.y) : (fl === '4F' ? 21.0 : (fl === '3F' ? 112.0 : 9.0))
                   };
                 }
 

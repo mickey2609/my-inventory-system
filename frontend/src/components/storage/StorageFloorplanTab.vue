@@ -140,6 +140,16 @@
             />
             <el-select
               v-if="newNodeDraft.type === 'ELEVATOR'"
+              v-model="newNodeDraft.side"
+              size="mini"
+              placeholder="側別"
+              style="width: 90px;"
+            >
+              <el-option label="東側" value="EAST" />
+              <el-option label="西側" value="WEST" />
+            </el-select>
+            <el-select
+              v-if="newNodeDraft.type === 'ELEVATOR'"
               v-model="newNodeDraft.targetFloors"
               multiple
               collapse-tags
@@ -537,7 +547,7 @@ export default {
       editingRouteId: null,
       draggingRouteLine: null,
       draggingRouteVertex: null,
-      newNodeDraft: { type: 'START', name: '', targetFloors: [] },
+      newNodeDraft: { type: 'START', name: '', targetFloors: [], side: 'WEST' },
       drawingRouteDraft: { name: '', routeType: 'GENERAL', points: [] },
       sandboxLevel: 'CAT',
       sandboxKeyword: '',
@@ -1167,6 +1177,8 @@ export default {
           name: nodeName,
           floor: this.currentRuleFloorKey,
           zoneId: zId,
+          side: this.newNodeDraft.type === 'ELEVATOR' ? (this.newNodeDraft.side || 'WEST') : '',
+          area: this.currentZoneAreaCode || 'B',
           x: meterX,
           y: meterY,
           targetFloors: this.newNodeDraft.type === 'ELEVATOR' ? [...(this.newNodeDraft.targetFloors || [])] : [],
@@ -1175,6 +1187,7 @@ export default {
         this.modeSettings.waypoint_nodes.push(newWp)
 
         let mirrorMsg = ''
+        // A. 跨區傳送門成對自動建立
         const portal = this.resolvePortalTarget(newWp)
         if (portal && portal.zoneId && portal.zoneId !== zId) {
           const reverseName = `往${this.currentZoneAreaCode}區${portal.channelNo || ''}`
@@ -1196,6 +1209,44 @@ export default {
             mirrorMsg = `（並已自動於 ${portal.zoneId} 建立對應傳送門【${reverseName}】）`
           }
         }
+
+        // B. 電梯成對自動建立（依側別東/西 ＋ 分區 A~D 對應到目標樓層）
+        if (newWp.type === 'ELEVATOR' && newWp.targetFloors.length > 0) {
+          const sideLabel = newWp.side === 'EAST' ? '東' : '西'
+          const areaCode = newWp.area
+          let createdCount = 0
+          newWp.targetFloors.forEach((tFl, idx) => {
+            let targetZoneId = `${tFl}-${areaCode}`
+            if (tFl === '2F東') targetZoneId = `2F-E-${areaCode}`
+            if (tFl === '2F西') targetZoneId = `2F-W-${areaCode}`
+            if (tFl === '3F') targetZoneId = '3F-BC-PICK'
+            if (tFl === '4F') targetZoneId = '4F-B'
+            const revName = `${sideLabel}${areaCode}電梯(往${this.selectedMapFloor})`
+            const exists = this.modeSettings.waypoint_nodes.some(
+              w => w.type === 'ELEVATOR' && w.zoneId === targetZoneId && w.side === newWp.side && w.area === areaCode
+            )
+            if (!exists) {
+              this.modeSettings.waypoint_nodes.push({
+                id: `wp_${Date.now() + 10 + idx}`,
+                type: 'ELEVATOR',
+                name: revName,
+                floor: tFl,
+                zoneId: targetZoneId,
+                side: newWp.side,
+                area: areaCode,
+                x: meterX,
+                y: meterY,
+                targetFloors: [this.selectedMapFloor],
+                dwellSec: 10
+              })
+              createdCount++
+            }
+          })
+          if (createdCount > 0) {
+            mirrorMsg += `（已自動於 ${createdCount} 個目標樓層建立對應電梯）`
+          }
+        }
+
         this.mapToolMode = 'SELECT'
         await this.persistMotionSettings(`📍 已於 (${meterX}m, ${meterY}m) 設定【${nodeName}】${mirrorMsg}！`)
         return

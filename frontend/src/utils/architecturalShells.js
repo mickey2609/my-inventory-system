@@ -123,26 +123,31 @@ export const SHELL_2F_WEST = {
   }
 };
 
-// 3F B/C區重型層架作業區
+// 3F B/C區重型層架作業區（已補上西側 B/C 區電梯圖示）
 export const SHELL_3F_BC = {
   widthM: 72,
   depthM: 24,
   columns: buildStructuralColumns(72, 24),
   rooms: [
     { x: 0, y: 0, w: 12, h: 24, label: '待上架區 (12m)' },
+    { x: 0.5, y: 0.5, w: 5.5, h: 4.5, label: '西側B區電梯' },
+    { x: 0.5, y: 19.0, w: 5.5, h: 4.5, label: '西側C區電梯' },
     { x: 60, y: 0, w: 12, h: 24, label: '出貨區 (12m)' }
   ]
 };
 
-// 4F 獨立庫房
+// 4F 獨立庫房（已補上 B區電梯圖示）
 export const SHELL_4F = {
   widthM: 7.2,
   depthM: 6.3,
   columns: [{ x: 0, y: 0 }, { x: 7.2, y: 0 }, { x: 0, y: 6.3 }, { x: 7.2, y: 6.3 }],
-  rooms: [{ x: 6.0, y: 5.7, w: 1.2, h: 0.6, label: '入口' }]
+  rooms: [
+    { x: 6.0, y: 5.7, w: 1.2, h: 0.6, label: '入口' },
+    { x: 5.4, y: 6.5, w: 1.8, h: 1.2, label: 'B區電梯' }
+  ]
 };
 
-// 6F 東側夾層標準固定隔間（同步套用加寬機房與貼柱排煙管道）
+// 6F 東側夾層標準固定隔間
 export const SHELL_6F = {
   '6F-B': {
     widthM: 60,
@@ -227,7 +232,6 @@ export const SHELL_7F = {
       { x: 18, y: 48, w: 6, h: 12, label: '樓梯' },
       { x: 108, y: 0, w: 5, h: 4, label: '排煙管道' },
       { x: 110, y: 8, w: 5, h: 5, label: '輸送帶預留垂直開口' },
-      // 排煙管道上緣貼齊 y=36 柱子，機房加高至 h=6.5 無縫銜接樓梯
       { x: 108, y: 36, w: 6, h: 3, label: '排煙管道' },
       { x: 108, y: 39, w: 6, h: 6.5, label: '機房' },
       { x: 108, y: 45.5, w: 6, h: 2.5, label: '樓梯' },
@@ -249,7 +253,6 @@ export const SHELL_7F = {
       { x: 108, y: 5, w: 4, h: 3.5, label: '棧板機' },
       { x: 108, y: 8.5, w: 4, h: 3.5, label: '樓梯' },
       { x: 108, y: 12, w: 6, h: 3.5, label: '樓梯' },
-      // 機房加高至 h=5.5，讓排煙管道下緣剛好貼齊 y=24 柱子
       { x: 108, y: 15.5, w: 6, h: 5.5, label: '機房' },
       { x: 108, y: 21, w: 6, h: 3, label: '排煙管道' },
       { x: 108, y: 56, w: 5, h: 4, label: '排煙管道' }
@@ -269,7 +272,6 @@ export const SHELL_7F = {
       { x: 24, y: 55.2, w: 4.5, h: 4.8, label: '排煙管道' },
       { x: 108, y: 0, w: 5, h: 4, label: '排煙管道' },
       { x: 110, y: 8, w: 5, h: 5, label: '輸送帶預留垂直開口' },
-      // 排煙管道上緣貼齊 y=36 柱子，樓梯往下無縫銜接梯間 y=48
       { x: 108, y: 36, w: 5.5, h: 8.5, label: '排煙管道' },
       { x: 108, y: 44.5, w: 5.5, h: 3.5, label: '樓梯' },
       { x: 108, y: 48, w: 9, h: 12, label: '梯間' },
@@ -279,7 +281,7 @@ export const SHELL_7F = {
   }
 };
 
-// 8F 東側夾層標準固定隔間（B/C區同步套用 SHELL_2F_EAST 的 y: 8.4, h: 3.6 茶水間、廁所與加寬機房）
+// 8F 東側夾層標準固定隔間
 export const SHELL_8F = {
   '8F-A': {
     widthM: 60,
