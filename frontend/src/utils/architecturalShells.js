@@ -123,34 +123,38 @@ export const SHELL_2F_WEST = {
   }
 };
 
-// 3F B/C區重型層架作業區（待上架區左側對稱補上樓梯與電梯）
+// 3F B/C區重型層架作業區（完整包覆左側西側電梯/樓梯，無負數座標不切邊）
 export const SHELL_3F_BC = {
-  widthM: 72,
+  widthM: 84,
   depthM: 24,
-  columns: buildStructuralColumns(72, 24),
+  columns: buildStructuralColumns(84, 24),
   rooms: [
-    { x: -5.5, y: 0, w: 5.5, h: 12, label: '樓梯 (B區)' },
-    { x: -5.5, y: 12, w: 5.5, h: 12, label: '樓梯 (C區)' },
-    { x: -11.0, y: 2.0, w: 5.5, h: 8.0, label: '電梯 (B區)' },
-    { x: -11.0, y: 14.0, w: 5.5, h: 8.0, label: '電梯 (C區)' },
-    { x: 0, y: 0, w: 12, h: 24, label: '待上架區 (12m)' },
-    { x: 60, y: 0, w: 12, h: 24, label: '出貨區 (12m)' }
+    { x: 0.5, y: 2.0, w: 5.5, h: 8.0, label: '電梯 (B區)' },
+    { x: 6.0, y: 0, w: 6.0, h: 12, label: '樓梯 (B區)' },
+    { x: 0.5, y: 14.0, w: 5.5, h: 8.0, label: '電梯 (C區)' },
+    { x: 6.0, y: 12, w: 6.0, h: 12, label: '樓梯 (C區)' },
+    { x: 12, y: 0, w: 12, h: 24, label: '待上架區 (12m)' },
+    { x: 72, y: 0, w: 12, h: 24, label: '出貨區 (12m)' }
   ]
 };
 
-// 4F 獨立庫房（比照模擬器 4F-B 區：右側茶水間/廁所、右切齊 48m 貴重區、下方 6F-B 核心筒）
+// 4F 獨立庫房（比照 6F-B 右半邊 24m × 24m 範圍：原 x=36~60m 平移為 x=0~24m）
 export const SHELL_4F = {
-  widthM: 60,
+  widthM: 24,
   depthM: 24,
-  columns: buildStructuralColumns(60, 24),
+  columns: buildStructuralColumns(24, 24),
   rooms: [
-    { x: 0, y: 0, w: 12, h: 12, label: '空調機房' },
-    { x: 54.5, y: 0, w: 5.5, h: 12, label: '茶水間、廁所' },
-    { x: 1.5, y: 20.5, w: 3.5, h: 3.5, label: '排煙管道' },
-    { x: 8.5, y: 18, w: 4.5, h: 6, label: '輸送帶預留垂直開口' },
-    ...STANDARD_B_SOUTH_CORE,
-    { x: 39.8, y: 1.5, w: 8.2, h: 7.2, label: '4F 貴重專區 (80H01~18)' },
-    { x: 46.6, y: 8.7, w: 1.4, h: 1.0, label: '入口' }
+    { x: 18.5, y: 0, w: 5.5, h: 12, label: '茶水間、廁所' },
+    // 下方 B區南側核心筒（原 x=36~60 平移為 0~24）
+    { x: 0.0, y: 18, w: 3.0, h: 6, label: '排煙管道' },
+    { x: 3.0, y: 18, w: 6.5, h: 6, label: '機房' },
+    { x: 9.5, y: 18, w: 2.5, h: 6, label: '樓梯' },
+    { x: 12.0, y: 20, w: 3.5, h: 4, label: '客梯' },
+    { x: 15.5, y: 20, w: 3.5, h: 4, label: '棧板機' },
+    { x: 19.0, y: 18, w: 5.0, h: 6, label: '電梯' },
+    // 貴重區（右緣切齊 x=12m 柱心）與入口
+    { x: 3.8, y: 1.5, w: 8.2, h: 7.2, label: '4F 貴重專區 (80H01~18)' },
+    { x: 10.6, y: 8.7, w: 1.4, h: 1.0, label: '入口' }
   ]
 };
 
