@@ -581,7 +581,7 @@ export default {
         this.deploying = true;
         const loadingMsg = ElMessage.info({ message: '⏳ 正在打包並上傳部署，請稍候（約需數十秒）...', duration: 0 });
 
-        const res = await axios.post('/api/dev/deploy', { message });
+        const res = await axios.post('/api/dev/deploy', { message }, { baseURL: '' });
         loadingMsg.close();
 
         if (res.data?.success) {

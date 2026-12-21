@@ -13,6 +13,12 @@ export default defineConfig({
     port: 8878,
     host: '127.0.0.1',
     proxy: {
+      // 👇 只有「一鍵上傳部署」走筆電本機 (Port 3000)
+      '/api/dev/deploy': {
+        target: 'http://127.0.0.1:3000',
+        changeOrigin: true
+      },
+      // 👇 其他所有資料庫、登入與設定查詢，維持走原本的 8787
       '/api': {
         target: 'http://127.0.0.1:8787',
         changeOrigin: true

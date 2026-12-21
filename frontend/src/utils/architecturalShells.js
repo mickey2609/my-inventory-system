@@ -123,25 +123,33 @@ export const SHELL_2F_WEST = {
   }
 };
 
-// 3F B/C區重型層架作業區（樓梯並排、電梯並排在樓梯旁；上下各留 2m 貫通走道不貼牆）
+// 3F B/C區重型層架作業區（2m 走道在柱子外側：y=0~2m 與 y=22~24m；柱子位於 y=2 / 12 / 22）
 export const SHELL_3F_BC = {
   widthM: 84,
   depthM: 24,
-  columns: buildStructuralColumns(84, 24),
+  columns: (() => {
+    const cols = [];
+    for (let x = 0; x <= 84; x += 12) {
+      for (const y of [2, 12, 22]) {
+        cols.push({ x, y });
+      }
+    }
+    return cols;
+  })(),
   rooms: [
-    // 兩部電梯並排在左側（y=2~12 為 B區、y=12~22 為 C區），緊鄰樓梯
-    { x: 0.5, y: 2.0, w: 5.5, h: 10.0, label: '電梯 (B區)', roomType: 'ELEVATOR' },
-    { x: 0.5, y: 12.0, w: 5.5, h: 10.0, label: '電梯 (C區)', roomType: 'ELEVATOR' },
+    // 兩部電梯 6m × 6m 背靠背（緊貼中線 y=12）
+    { x: 0, y: 6.0, w: 6.0, h: 6.0, label: '電梯 (B區)', roomType: 'ELEVATOR' },
+    { x: 0, y: 12.0, w: 6.0, h: 6.0, label: '電梯 (C區)', roomType: 'ELEVATOR' },
     // 兩座樓梯並排在電梯旁（x=6~12），與待上架區相接
     { x: 6.0, y: 2.0, w: 6.0, h: 10.0, label: '樓梯 (B區)', roomType: 'STAIR' },
     { x: 6.0, y: 12.0, w: 6.0, h: 10.0, label: '樓梯 (C區)', roomType: 'STAIR' },
-    // 待上架區與出貨區（上下各留 2m 走道貫通左右兩側）
+    // 待上架區與出貨區（緊貼 y=2 與 y=22 柱子內側）
     { x: 12, y: 2.0, w: 12, h: 20.0, label: '待上架區 (12m)' },
     { x: 72, y: 2.0, w: 12, h: 20.0, label: '出貨區 (12m)' }
   ]
 };
 
-// 4F 獨立庫房（維持 8.2m × 7.2m 貴重區灰框不縮小）
+// 4F 獨立庫房（維持 8.2m × 7.2m 貴重區灰框，並補上上方與左側綠色區域）
 export const SHELL_4F = {
   widthM: 24,
   depthM: 24,
@@ -155,6 +163,9 @@ export const SHELL_4F = {
     { x: 12.0, y: 20, w: 3.5, h: 4, label: '客梯' },
     { x: 15.5, y: 20, w: 3.5, h: 4, label: '棧板機' },
     { x: 19.0, y: 18, w: 5.0, h: 6, label: '電梯' },
+    // 補齊：貴重區上方與左側綠底空間
+    { x: 0.0, y: 0.0, w: 16.5, h: 1.5, label: '' },
+    { x: 0.0, y: 1.5, w: 3.8, h: 7.2, label: '' },
     // 貴重區灰框（維持 8.2m × 7.2m，右緣切齊 x=12m 柱心）與入口
     { x: 3.8, y: 1.5, w: 8.2, h: 7.2, label: '4F 貴重專區 (80H01~18)' },
     { x: 10.6, y: 8.7, w: 1.4, h: 1.0, label: '入口' }

@@ -1441,7 +1441,7 @@ app.post('/api/dev/deploy', (req, res) => {
 
   const rawMsg = String(req.body?.message || 'chore: 本機一鍵上傳部署').trim();
   const safeMsg = rawMsg.replace(/["`$\\]/g, '').slice(0, 120) || 'chore: 本機一鍵上傳部署';
-  const projectRoot = path.resolve(__dirname, '..');
+  const projectRoot = 'C:\\Users\\mickey2609\\my-inventory-system';
 
   const psCommand = [
     `Set-Location '${projectRoot}'`,
