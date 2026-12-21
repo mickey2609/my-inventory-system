@@ -123,17 +123,19 @@ export const SHELL_2F_WEST = {
   }
 };
 
-// 3F B/C區重型層架作業區（電梯與樓梯皆避開上下 2m 走道，走道一路延伸至出貨區）
+// 3F B/C區重型層架作業區（樓梯並排、電梯並排在樓梯旁；上下各留 2m 貫通走道不貼牆）
 export const SHELL_3F_BC = {
   widthM: 84,
   depthM: 24,
   columns: buildStructuralColumns(84, 24),
   rooms: [
-    // 上方 y=0~2m 與下方 y=22~24m 全程留空作為貫通走道
-    { x: 0.5, y: 2.0, w: 5.5, h: 10.0, label: '電梯 (B區)' },
-    { x: 6.0, y: 2.0, w: 6.0, h: 10.0, label: '樓梯 (B區)' },
-    { x: 0.5, y: 12.0, w: 5.5, h: 10.0, label: '電梯 (C區)' },
-    { x: 6.0, y: 12.0, w: 6.0, h: 10.0, label: '樓梯 (C區)' },
+    // 兩部電梯並排在左側（y=2~12 為 B區、y=12~22 為 C區），緊鄰樓梯
+    { x: 0.5, y: 2.0, w: 5.5, h: 10.0, label: '電梯 (B區)', roomType: 'ELEVATOR' },
+    { x: 0.5, y: 12.0, w: 5.5, h: 10.0, label: '電梯 (C區)', roomType: 'ELEVATOR' },
+    // 兩座樓梯並排在電梯旁（x=6~12），與待上架區相接
+    { x: 6.0, y: 2.0, w: 6.0, h: 10.0, label: '樓梯 (B區)', roomType: 'STAIR' },
+    { x: 6.0, y: 12.0, w: 6.0, h: 10.0, label: '樓梯 (C區)', roomType: 'STAIR' },
+    // 待上架區與出貨區（上下各留 2m 走道貫通左右兩側）
     { x: 12, y: 2.0, w: 12, h: 20.0, label: '待上架區 (12m)' },
     { x: 72, y: 2.0, w: 12, h: 20.0, label: '出貨區 (12m)' }
   ]

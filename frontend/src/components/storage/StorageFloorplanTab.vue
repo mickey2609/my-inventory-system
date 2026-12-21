@@ -98,6 +98,8 @@
                 <span class="leg-item"><i class="leg-dot dot-borrow"></i> 僅限「借」/ 緊繃 / T3一般(120~179s)</span>
                 <span class="leg-item"><i class="leg-dot dot-err"></i> 異常 / 超載 / T4遠端(≥180s)</span>
                 <span class="leg-item"><i class="leg-dot dot-closed"></i> 🚫 關閉中</span>
+                <span class="leg-item"><i class="leg-dot dot-stair"></i> 🪜 樓梯（階梯線條）</span>
+                <span class="leg-item"><i class="leg-dot dot-elev"></i> 🛗 電梯（交叉符號／門扇）</span>
               </div>
             </div>
           </el-popover>
@@ -265,12 +267,35 @@
                 v-for="(node, idx) in currentFloorCanvas.nodes"
                 :key="node.uid || idx"
                 class="fp-node"
-                :class="[node.isRack ? 'fp-rack-node' : 'fp-landmark-node', node.statusClass, node.isRack && (selectedRackUidSet.has(node.uid) || (dragSelect.isDraggingBox && isNodeInDragBox(node))) ? 'fp-selected' : '']"
+                :class="[
+                  node.isRack ? 'fp-rack-node' : 'fp-landmark-node',
+                  !node.isRack && node.roomType === 'STAIR' ? 'fp-room-stair' : '',
+                  !node.isRack && node.roomType === 'ELEVATOR' ? 'fp-room-elevator' : '',
+                  node.statusClass,
+                  node.isRack && (selectedRackUidSet.has(node.uid) || (dragSelect.isDraggingBox && isNodeInDragBox(node))) ? 'fp-selected' : ''
+                ]"
                 :style="{ left: `${node.left}px`, top: `${node.top}px`, width: `${node.width}px`, height: `${node.height}px`, background: node.customBg || undefined }"
                 :title="node.tooltip"
                 @click="node.isRack && mapToolMode === 'SELECT' && handleRackClick(node, $event)"
               >
-                <span class="fp-node-txt" :class="{ 'fp-vertical-txt': node.isVertical }">{{ node.shortLabel }}</span>
+                <!-- 電梯專用：交叉符號 X 與門扇中線 SVG -->
+                <svg
+                  v-if="!node.isRack && node.roomType === 'ELEVATOR'"
+                  class="fp-room-elev-svg"
+                  viewBox="0 0 100 100"
+                  preserveAspectRatio="none"
+                >
+                  <line x1="6" y1="6" x2="94" y2="94" stroke="rgba(45, 212, 191, 0.45)" stroke-width="2" />
+                  <line x1="94" y1="6" x2="6" y2="94" stroke="rgba(45, 212, 191, 0.45)" stroke-width="2" />
+                  <line x1="94" y1="18" x2="94" y2="82" stroke="#2dd4bf" stroke-width="6" />
+                </svg>
+
+                <span class="fp-node-txt" :class="[{ 'fp-vertical-txt': node.isVertical }, !node.isRack && node.roomType ? 'fp-room-badge-txt' : '']">
+                  <template v-if="!node.isRack && node.roomType === 'STAIR'">🪜 </template>
+                  <template v-else-if="!node.isRack && node.roomType === 'ELEVATOR'">🛗 </template>
+                  {{ node.shortLabel }}
+                </span>
+
                 <div v-if="node.isRack && mapColorMode === 'PLANNING_SANDBOX' && node.capPct !== null" class="rack-mini-cap-bar">
                   <div class="rack-mini-cap-fill" :style="{ width: `${Math.min(100, node.capPct)}%`, background: node.capPct > 100 ? '#f87171' : (node.capPct >= (modeSettings.health_tight_min ?? 85) ? '#facc15' : '#4ade80') }"></div>
                 </div>
@@ -315,7 +340,6 @@
                     :marker-end="rt.routeType === 'SHORTCUT' ? undefined : (rt.routeType === 'SMALL' ? 'url(#fpRouteArrowSmall)' : (rt.routeType === 'LARGE' ? 'url(#fpRouteArrowLarge)' : 'url(#fpRouteArrow)'))"
                   />
 
-                  <!-- 編輯模式下：在每段線段的正中央顯示 + 圓點，點擊即可從中間插入新轉角 -->
                   <g v-if="editingRouteId === rt.id">
                     <circle
                       v-for="mid in getRouteMidpoints(rt)"
@@ -333,7 +357,6 @@
                     </circle>
                   </g>
 
-                  <!-- 轉角節點：左鍵選取／拖曳微調，右鍵刪除該節點 -->
                   <circle
                     v-for="(pt, pIdx) in rt.points"
                     :key="`${rt.id}-p-${pIdx}`"
@@ -723,6 +746,13 @@ export default {
       const floorData = this.currentFloorModule, zoneObj = this.currentZoneObj
       if (!floorData || !zoneObj) return { width: 900, height: 550, nodes: [], outerFrame: null, dividers: [], columns: [] }
       const isEastRight = floorData.orientation === 'east-right', hasSlot = this.hasSlotReport, slimFactor = this.rackThicknessFactor
+      const detectRoomType = (rm) => {
+        if (rm.roomType) return rm.roomType
+        const lbl = String(rm.label || '')
+        if (lbl.includes('樓梯') || lbl.includes('梯間')) return 'STAIR'
+        if (lbl.includes('電梯') || lbl.includes('客梯')) return 'ELEVATOR'
+        return ''
+      }
       const applySlimRackGeom = (left, top, w, h) => {
         if (slimFactor >= 0.99) return { left, top, w, h }
         if (h > w * 1.4) { const nw = Math.max(8, w * slimFactor); return { left: left + (w - nw) / 2, top, w: nw, h } }
@@ -782,7 +812,25 @@ export default {
         const { widthM, depthM, rooms = [], columns = [], cutouts = [], dividers = [] } = zoneObj.shell
         const racks = floorData.zoneRacks?.[zoneObj.id] || []
         const nodes = []
-        rooms.forEach((rm, i) => nodes.push({ uid: `${zoneObj.id}-rm-${i}`, left: padLeft + rm.x * px, top: padTop + rm.y * px, width: rm.w * px, height: rm.h * px, label: rm.label, rawLabel: rm.label, shortLabel: rm.label, xCode: '', isRack: false, isVertical: false, statusClass: '', customBg: '', capPct: null, hasError: false, tooltip: `${rm.label} (${rm.w}m × ${rm.h}m)` }))
+        rooms.forEach((rm, i) => nodes.push({
+          uid: `${zoneObj.id}-rm-${i}`,
+          left: padLeft + rm.x * px,
+          top: padTop + rm.y * px,
+          width: rm.w * px,
+          height: rm.h * px,
+          label: rm.label,
+          rawLabel: rm.label,
+          shortLabel: rm.label,
+          roomType: detectRoomType(rm),
+          xCode: '',
+          isRack: false,
+          isVertical: false,
+          statusClass: '',
+          customBg: '',
+          capPct: null,
+          hasError: false,
+          tooltip: `${rm.label} (${rm.w}m × ${rm.h}m)`
+        }))
         racks.forEach((rk, i) => {
           const rawW = rk.w * px - 1, rawH = rk.h * px - 1
           const g = applySlimRackGeom(padLeft + rk.x * px, padTop + rk.y * px, rawW, rawH)
@@ -815,7 +863,7 @@ export default {
         const g = isRack ? applySlimRackGeom(left, top, w, h) : { left, top, w, h }
         const effectiveLabel = isRack ? resolveEffectiveLabel(xCode, label) : label
         const dec = isRack ? decorateRack(xCode, label, effectiveLabel, w, null) : { statusClass: '', customBg: '', capPct: null, hasError: false, tooltip: label, shortLabel: label }
-        return { uid: `${zoneObj.id}-c-${i}`, left: g.left, top: g.top, width: g.w, height: g.h, rawGeom: null, label: effectiveLabel, rawLabel: label, shortLabel: dec.shortLabel, xCode, isRack, isVertical: h > w * 1.4 && isRack, statusClass: dec.statusClass, customBg: dec.customBg, capPct: dec.capPct, hasError: dec.hasError, tooltip: dec.tooltip }
+        return { uid: `${zoneObj.id}-c-${i}`, left: g.left, top: g.top, width: g.w, height: g.h, rawGeom: null, label: effectiveLabel, rawLabel: label, shortLabel: dec.shortLabel, roomType: !isRack ? detectRoomType({ label }) : '', xCode, isRack, isVertical: h > w * 1.4 && isRack, statusClass: dec.statusClass, customBg: dec.customBg, capPct: dec.capPct, hasError: dec.hasError, tooltip: dec.tooltip }
       })
       return {
         width: Math.max(640, (isEastRight ? (rMax - rMin + 4) * cellW : (cMax - cMin + 4) * cellW) + pad * 2),
@@ -868,38 +916,26 @@ export default {
         zoneId: this.currentZoneObj?.id || '', modeSettings: this.modeSettings, zoneRoutes: this.currentZoneRoutes
       })
     },
-    // 全方位吸附：優先吸點位/傳送門 -> 既有路線轉角點 -> 任何其他路線線段（虛線/主線互吸） -> 正交拉直
     snapDrawingPoint(meterX, meterY, refPt, shiftKey, excludeRouteId = null) {
       const wpSnap = snapToNearbyWaypoint(meterX, meterY, this.currentZoneWaypoints)
       if (wpSnap) return wpSnap
-
       const otherRoutes = this.currentZoneRoutes.filter(r => r.id !== excludeRouteId)
       let bestNode = null, bestNodeDist = 0.85
       otherRoutes.forEach(rt => {
         (rt.points || []).forEach(p => {
           const d = Math.hypot(Number(p.x) - meterX, Number(p.y) - meterY)
-          if (d < bestNodeDist) {
-            bestNodeDist = d
-            bestNode = { x: Number(p.x), y: Number(p.y) }
-          }
+          if (d < bestNodeDist) { bestNodeDist = d; bestNode = { x: Number(p.x), y: Number(p.y) } }
         })
       })
       if (bestNode) return bestNode
-
       const segSnap = snapToNearbyRouteSegment(meterX, meterY, otherRoutes, 0.85)
       if (segSnap) return segSnap
-
       return snapOrthoPoint(meterX, meterY, refPt, this.orthoSnapEnabled, shiftKey)
     },
     getRouteMidpoints(rt) {
-      const pts = rt?.points || []
-      const mids = []
+      const pts = rt?.points || [], mids = []
       for (let i = 0; i < pts.length - 1; i++) {
-        mids.push({
-          insertIdx: i + 1,
-          x: Number(((Number(pts[i].x) + Number(pts[i + 1].x)) / 2).toFixed(2)),
-          y: Number(((Number(pts[i].y) + Number(pts[i + 1].y)) / 2).toFixed(2))
-        })
+        mids.push({ insertIdx: i + 1, x: Number(((Number(pts[i].x) + Number(pts[i + 1].x)) / 2).toFixed(2)), y: Number(((Number(pts[i].y) + Number(pts[i + 1].y)) / 2).toFixed(2)) })
       }
       return mids
     },
@@ -911,84 +947,52 @@ export default {
     },
     async removeRouteVertex(rt, pIdx) {
       if (!this.canEditCurrentZone || !rt?.points) return
-      if (rt.points.length <= 2) {
-        return ElMessage.warning('路線至少需保留 2 個端點，若要移除整條請點擊線段選擇刪除。')
-      }
+      if (rt.points.length <= 2) return ElMessage.warning('路線至少需保留 2 個端點，若要移除整條請點擊線段選擇刪除。')
       rt.points.splice(pIdx, 1)
       this.selectedVertexIdx = -1
       await this.persistMotionSettings(`🗑️ 已移除【${this.formatRouteDisplayLabel(rt)}】的第 ${pIdx + 1} 個轉角節點`)
     },
     scheduleNudgeSave(msg) {
       if (this._nudgeSaveTimer) clearTimeout(this._nudgeSaveTimer)
-      this._nudgeSaveTimer = setTimeout(() => {
-        this._nudgeSaveTimer = null
-        this.persistMotionSettings(msg)
-      }, 400)
+      this._nudgeSaveTimer = setTimeout(() => { this._nudgeSaveTimer = null; this.persistMotionSettings(msg) }, 400)
     },
     onGlobalKeyDown(event) {
       if (!this.isSysAdmin || !this.canEditCurrentZone) return
       const tag = String(event.target?.tagName || '').toUpperCase()
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || event.target?.isContentEditable) return
-
       if (event.key === 'Escape') {
-        this.editingRouteId = null
-        this.selectedVertexIdx = -1
-        this.selectedWaypointId = null
-        if (this.mapToolMode !== 'SELECT') {
-          this.mapToolMode = 'SELECT'
-          this.drawingRouteDraft.points = []
-          this.drawingHoverPoint = null
-        }
+        this.editingRouteId = null; this.selectedVertexIdx = -1; this.selectedWaypointId = null
+        if (this.mapToolMode !== 'SELECT') { this.mapToolMode = 'SELECT'; this.drawingRouteDraft.points = []; this.drawingHoverPoint = null }
         return
       }
-
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && this.mapToolMode === 'DRAW_ROUTE') {
-        event.preventDefault()
-        this.undoLastRoutePoint()
-        return
-      }
-
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && this.mapToolMode === 'DRAW_ROUTE') { event.preventDefault(); this.undoLastRoutePoint(); return }
       if ((event.key === 'Delete' || event.key === 'Backspace') && this.editingRouteId && this.selectedVertexIdx >= 0) {
         const rt = this.currentZoneRoutes.find(r => r.id === this.editingRouteId)
-        if (rt) {
-          event.preventDefault()
-          this.removeRouteVertex(rt, this.selectedVertexIdx)
-        }
+        if (rt) { event.preventDefault(); this.removeRouteVertex(rt, this.selectedVertexIdx) }
         return
       }
-
       const dirMap = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }
       if (!dirMap[event.key]) return
-
-      const step = event.shiftKey ? 1.0 : 0.1
-      const dx = dirMap[event.key][0] * step
-      const dy = dirMap[event.key][1] * step
-
+      const step = event.shiftKey ? 1.0 : 0.1, dx = dirMap[event.key][0] * step, dy = dirMap[event.key][1] * step
       if (this.editingRouteId) {
         const rt = this.currentZoneRoutes.find(r => r.id === this.editingRouteId)
         if (!rt || !Array.isArray(rt.points)) return
         event.preventDefault()
         if (this.selectedVertexIdx >= 0 && rt.points[this.selectedVertexIdx]) {
           const p = rt.points[this.selectedVertexIdx]
-          p.x = Number(Math.max(0, Number(p.x) + dx).toFixed(2))
-          p.y = Number(Math.max(0, Number(p.y) + dy).toFixed(2))
+          p.x = Number(Math.max(0, Number(p.x) + dx).toFixed(2)); p.y = Number(Math.max(0, Number(p.y) + dy).toFixed(2))
           this.scheduleNudgeSave(`⌨️ 已微調轉角節點至 (${p.x}m, ${p.y}m)`)
         } else {
-          rt.points.forEach(p => {
-            p.x = Number(Math.max(0, Number(p.x) + dx).toFixed(2))
-            p.y = Number(Math.max(0, Number(p.y) + dy).toFixed(2))
-          })
+          rt.points.forEach(p => { p.x = Number(Math.max(0, Number(p.x) + dx).toFixed(2)); p.y = Number(Math.max(0, Number(p.y) + dy).toFixed(2)) })
           this.scheduleNudgeSave(`⌨️ 已整條平移路線【${this.formatRouteDisplayLabel(rt)}】`)
         }
         return
       }
-
       if (this.selectedWaypointId) {
         const wp = this.currentZoneWaypoints.find(w => w.id === this.selectedWaypointId)
         if (!wp) return
         event.preventDefault()
-        wp.x = Number(Math.max(0, Number(wp.x) + dx).toFixed(2))
-        wp.y = Number(Math.max(0, Number(wp.y) + dy).toFixed(2))
+        wp.x = Number(Math.max(0, Number(wp.x) + dx).toFixed(2)); wp.y = Number(Math.max(0, Number(wp.y) + dy).toFixed(2))
         this.scheduleNudgeSave(`⌨️ 已微調【${wp.name}】至 (${wp.x}m, ${wp.y}m)`)
       }
     },
@@ -999,9 +1003,7 @@ export default {
     },
     onMapToolModeChange(val) {
       this.drawingHoverPoint = null; this.editingRouteId = null; this.selectedVertexIdx = -1
-      if (val === 'DRAW_ROUTE' || val === 'PLACE_NODE') {
-        this.showRoutesLayer = true
-      }
+      if (val === 'DRAW_ROUTE' || val === 'PLACE_NODE') this.showRoutesLayer = true
       if (val === 'DRAW_ROUTE') {
         this.drawingRouteDraft = { name: `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'A'} 撿貨路線`, routeType: 'GENERAL', points: [] }
       } else if (val === 'PLACE_NODE') {
@@ -1150,16 +1152,7 @@ export default {
     onWaypointMouseDown(wp, event) {
       if (!this.canEditCurrentZone || event.button !== 0) return
       this.selectedWaypointId = wp.id
-      this.draggingWaypoint = {
-        wp,
-        startClientX: event.clientX,
-        startClientY: event.clientY,
-        active: false,
-        lastX: Number(wp.x),
-        lastY: Number(wp.y),
-        linkedRoutes: [],
-        linkedWaypoints: []
-      }
+      this.draggingWaypoint = { wp, startClientX: event.clientX, startClientY: event.clientY, active: false, lastX: Number(wp.x), lastY: Number(wp.y), linkedRoutes: [], linkedWaypoints: [] }
       this.draggingWaypointMoved = false
     },
     async onCanvasMouseDown(event) {
@@ -1172,48 +1165,23 @@ export default {
         if (!Array.isArray(this.modeSettings.waypoint_nodes)) this.modeSettings.waypoint_nodes = []
         const nodeName = String(this.newNodeDraft.name || '').trim() || `${zId} 新點位`
         const newWp = {
-          id: `wp_${Date.now()}`,
-          type: this.newNodeDraft.type,
-          name: nodeName,
-          floor: this.currentRuleFloorKey,
-          zoneId: zId,
-          side: this.newNodeDraft.type === 'ELEVATOR' ? (this.newNodeDraft.side || 'WEST') : '',
-          area: this.currentZoneAreaCode || 'B',
-          x: meterX,
-          y: meterY,
-          targetFloors: this.newNodeDraft.type === 'ELEVATOR' ? [...(this.newNodeDraft.targetFloors || [])] : [],
+          id: `wp_${Date.now()}`, type: this.newNodeDraft.type, name: nodeName, floor: this.currentRuleFloorKey, zoneId: zId,
+          side: this.newNodeDraft.type === 'ELEVATOR' ? (this.newNodeDraft.side || 'WEST') : '', area: this.currentZoneAreaCode || 'B',
+          x: meterX, y: meterY, targetFloors: this.newNodeDraft.type === 'ELEVATOR' ? [...(this.newNodeDraft.targetFloors || [])] : [],
           dwellSec: this.newNodeDraft.type === 'START' ? 0 : 10
         }
         this.modeSettings.waypoint_nodes.push(newWp)
-
         let mirrorMsg = ''
-        // A. 跨區傳送門成對自動建立
         const portal = this.resolvePortalTarget(newWp)
         if (portal && portal.zoneId && portal.zoneId !== zId) {
           const reverseName = `往${this.currentZoneAreaCode}區${portal.channelNo || ''}`
-          const alreadyExists = this.modeSettings.waypoint_nodes.some(
-            w => w.zoneId === portal.zoneId && w.name === reverseName
-          )
-          if (!alreadyExists) {
-            this.modeSettings.waypoint_nodes.push({
-              id: `wp_${Date.now() + 1}`,
-              type: 'CROSS_ZONE',
-              name: reverseName,
-              floor: portal.floor || this.currentRuleFloorKey,
-              zoneId: portal.zoneId,
-              x: meterX,
-              y: meterY,
-              targetFloors: [],
-              dwellSec: 0
-            })
+          if (!this.modeSettings.waypoint_nodes.some(w => w.zoneId === portal.zoneId && w.name === reverseName)) {
+            this.modeSettings.waypoint_nodes.push({ id: `wp_${Date.now() + 1}`, type: 'CROSS_ZONE', name: reverseName, floor: portal.floor || this.currentRuleFloorKey, zoneId: portal.zoneId, x: meterX, y: meterY, targetFloors: [], dwellSec: 0 })
             mirrorMsg = `（並已自動於 ${portal.zoneId} 建立對應傳送門【${reverseName}】）`
           }
         }
-
-        // B. 電梯成對自動建立（依側別東/西 ＋ 分區 A~D 對應到目標樓層）
         if (newWp.type === 'ELEVATOR' && newWp.targetFloors.length > 0) {
-          const sideLabel = newWp.side === 'EAST' ? '東' : '西'
-          const areaCode = newWp.area
+          const sideLabel = newWp.side === 'EAST' ? '東' : '西', areaCode = newWp.area
           let createdCount = 0
           newWp.targetFloors.forEach((tFl, idx) => {
             let targetZoneId = `${tFl}-${areaCode}`
@@ -1221,32 +1189,13 @@ export default {
             if (tFl === '2F西') targetZoneId = `2F-W-${areaCode}`
             if (tFl === '3F') targetZoneId = '3F-BC-PICK'
             if (tFl === '4F') targetZoneId = '4F-B'
-            const revName = `${sideLabel}${areaCode}電梯(往${this.selectedMapFloor})`
-            const exists = this.modeSettings.waypoint_nodes.some(
-              w => w.type === 'ELEVATOR' && w.zoneId === targetZoneId && w.side === newWp.side && w.area === areaCode
-            )
-            if (!exists) {
-              this.modeSettings.waypoint_nodes.push({
-                id: `wp_${Date.now() + 10 + idx}`,
-                type: 'ELEVATOR',
-                name: revName,
-                floor: tFl,
-                zoneId: targetZoneId,
-                side: newWp.side,
-                area: areaCode,
-                x: meterX,
-                y: meterY,
-                targetFloors: [this.selectedMapFloor],
-                dwellSec: 10
-              })
+            if (!this.modeSettings.waypoint_nodes.some(w => w.type === 'ELEVATOR' && w.zoneId === targetZoneId && w.side === newWp.side && w.area === areaCode)) {
+              this.modeSettings.waypoint_nodes.push({ id: `wp_${Date.now() + 10 + idx}`, type: 'ELEVATOR', name: `${sideLabel}${areaCode}電梯(往${this.selectedMapFloor})`, floor: tFl, zoneId: targetZoneId, side: newWp.side, area: areaCode, x: meterX, y: meterY, targetFloors: [this.selectedMapFloor], dwellSec: 10 })
               createdCount++
             }
           })
-          if (createdCount > 0) {
-            mirrorMsg += `（已自動於 ${createdCount} 個目標樓層建立對應電梯）`
-          }
+          if (createdCount > 0) mirrorMsg += `（已自動於 ${createdCount} 個目標樓層建立對應電梯）`
         }
-
         this.mapToolMode = 'SELECT'
         await this.persistMotionSettings(`📍 已於 (${meterX}m, ${meterY}m) 設定【${nodeName}】${mirrorMsg}！`)
         return
@@ -1288,51 +1237,27 @@ export default {
         if (!dw.active) {
           if (Math.hypot(event.clientX - dw.startClientX, event.clientY - dw.startClientY) < 6) return
           dw.active = true
-          const wp = dw.wp
-          const linkedRoutes = []
-          const linkedWpSet = new Set()
-          // 按住 Shift 拖曳時解除剛體連動，可單獨拉長／縮短虛線
+          const wp = dw.wp, linkedRoutes = [], linkedWpSet = new Set()
           if (!event.shiftKey) {
             this.currentZoneRoutes.forEach(rt => {
               if (rt.routeType !== 'SHORTCUT' || !rt.points || rt.points.length < 2) return
-              const touchesThisWp = rt.points.some(p => Math.hypot(Number(p.x) - Number(wp.x), Number(p.y) - Number(wp.y)) < 0.3)
-              if (!touchesThisWp) return
-              const otherWps = this.currentZoneWaypoints.filter(other => {
-                if (other.id === wp.id) return false
-                return rt.points.some(p => Math.hypot(Number(p.x) - Number(other.x), Number(p.y) - Number(other.y)) < 0.3)
-              })
-              if (otherWps.length > 0) {
-                linkedRoutes.push(rt)
-                otherWps.forEach(ow => linkedWpSet.add(ow))
-              }
+              if (!rt.points.some(p => Math.hypot(Number(p.x) - Number(wp.x), Number(p.y) - Number(wp.y)) < 0.3)) return
+              const otherWps = this.currentZoneWaypoints.filter(other => other.id !== wp.id && rt.points.some(p => Math.hypot(Number(p.x) - Number(other.x), Number(p.y) - Number(other.y)) < 0.3))
+              if (otherWps.length > 0) { linkedRoutes.push(rt); otherWps.forEach(ow => linkedWpSet.add(ow)) }
             })
           }
-          dw.linkedRoutes = linkedRoutes
-          dw.linkedWaypoints = Array.from(linkedWpSet)
+          dw.linkedRoutes = linkedRoutes; dw.linkedWaypoints = Array.from(linkedWpSet)
         }
         const pt = this.getCanvasUnscaledPoint(event), px = this.currentZoneObj?.pxPerM || 20
         const newX = Number(Math.max(0, (pt.x - 36) / px).toFixed(2)), newY = Number(Math.max(0, (pt.y - 36) / px).toFixed(2))
-        const dx = newX - dw.lastX
-        const dy = newY - dw.lastY
-        dw.wp.x = newX; dw.wp.y = newY
-        dw.lastX = newX; dw.lastY = newY
-        this.draggingWaypointMoved = true
-        dw.linkedWaypoints.forEach(ow => {
-          ow.x = Number(Math.max(0, Number(ow.x) + dx).toFixed(2))
-          ow.y = Number(Math.max(0, Number(ow.y) + dy).toFixed(2))
-        })
-        dw.linkedRoutes.forEach(rt => {
-          (rt.points || []).forEach(p => {
-            p.x = Number(Math.max(0, Number(p.x) + dx).toFixed(2))
-            p.y = Number(Math.max(0, Number(p.y) + dy).toFixed(2))
-          })
-        })
+        const dx = newX - dw.lastX, dy = newY - dw.lastY
+        dw.wp.x = newX; dw.wp.y = newY; dw.lastX = newX; dw.lastY = newY; this.draggingWaypointMoved = true
+        dw.linkedWaypoints.forEach(ow => { ow.x = Number(Math.max(0, Number(ow.x) + dx).toFixed(2)); ow.y = Number(Math.max(0, Number(ow.y) + dy).toFixed(2)) })
+        dw.linkedRoutes.forEach(rt => { (rt.points || []).forEach(p => { p.x = Number(Math.max(0, Number(p.x) + dx).toFixed(2)); p.y = Number(Math.max(0, Number(p.y) + dy).toFixed(2)) }) })
         const linkedRouteIds = new Set(dw.linkedRoutes.map(r => r.id))
         this.currentZoneRoutes.forEach(rt => {
           if (linkedRouteIds.has(rt.id)) return
-          ;(rt.points || []).forEach(p => {
-            if (Math.hypot(Number(p.x) - (newX - dx), Number(p.y) - (newY - dy)) < 0.25) { p.x = newX; p.y = newY }
-          })
+          ;(rt.points || []).forEach(p => { if (Math.hypot(Number(p.x) - (newX - dx), Number(p.y) - (newY - dy)) < 0.25) { p.x = newX; p.y = newY } })
         })
         return
       }
@@ -1699,6 +1624,8 @@ text.fp-route-hit-area { pointer-events: auto; }
 .dot-cat { background: #059669; border: 1px solid #34d399; }
 .dot-closed { background: #334155; border: 1px dashed #94a3b8; }
 .dot-err { background: #dc2626; border: 1px solid #f87171; }
+.dot-stair { background: repeating-linear-gradient(180deg, rgba(245, 158, 11, 0.38) 0px, rgba(245, 158, 11, 0.38) 2px, transparent 2px, transparent 4px); border: 1px solid #f59e0b; }
+.dot-elev { background: rgba(20, 184, 166, 0.28); border: 1px solid #2dd4bf; }
 .fp-zoom-controls { display: flex; align-items: center; gap: 4px; }
 .fp-workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 340px; gap: 10px; }
 .fp-workspace.sandbox-wide { grid-template-columns: 1fr 375px; }
@@ -1728,6 +1655,43 @@ text.fp-route-hit-area { pointer-events: auto; }
 .fp-struct-col { position: absolute; width: 10px; height: 10px; background: #020617; border: 1.5px solid #94a3b8; z-index: 6; pointer-events: none; }
 .fp-node { position: absolute; box-sizing: border-box; border-radius: 3px; display: flex; align-items: center; justify-content: center; overflow: hidden; user-select: none; z-index: 2; }
 .fp-landmark-node { background: rgba(51, 65, 85, 0.35); border: 1px dashed #475569; color: #94a3b8; font-size: 11px; font-weight: bold; pointer-events: none; }
+
+/* 樓梯專用樣式：暖琥珀色階梯條紋 */
+.fp-room-stair {
+  background: repeating-linear-gradient(
+    180deg,
+    rgba(245, 158, 11, 0.24) 0px,
+    rgba(245, 158, 11, 0.24) 2px,
+    rgba(120, 53, 15, 0.22) 2px,
+    rgba(120, 53, 15, 0.22) 10px
+  ) !important;
+  border: 1.5px solid #f59e0b !important;
+  color: #fde68a !important;
+}
+
+/* 電梯專用樣式：青綠色底框搭配交叉 SVG */
+.fp-room-elevator {
+  background: rgba(15, 118, 110, 0.22) !important;
+  border: 1.5px solid #2dd4bf !important;
+  color: #99f6e4 !important;
+}
+.fp-room-elev-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+}
+.fp-room-badge-txt {
+  position: relative;
+  z-index: 1;
+  background: rgba(15, 23, 42, 0.78);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+}
+
 .fp-rack-node { cursor: pointer; font-size: 10px; font-weight: bold; color: #ffffff; transition: left 0.18s ease, top 0.18s ease, width 0.18s ease, height 0.18s ease; }
 .fp-rack-node:hover { z-index: 20; transform: scale(1.12); box-shadow: 0 0 10px rgba(56, 189, 248, 0.85); }
 .fp-selected { outline: 2px solid #facc15 !important; box-shadow: 0 0 10px rgba(250, 204, 21, 0.8); z-index: 25; }
