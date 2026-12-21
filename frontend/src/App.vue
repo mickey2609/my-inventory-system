@@ -250,12 +250,23 @@
       :is-sys-admin="isSysAdmin" :enable-sort-config="false"
       @open-param-menu="showParamMenuDialog = true" @big-zone-change="onBigZoneChange" @submit-search="handleSearch"
     />
+
+    <!-- 僅限本機開發環境 (localhost) 與系統管理員顯示的一鍵部署按鈕 -->
+    <button
+      v-if="isLocalDev && isSysAdmin"
+      class="dev-deploy-fab"
+      :disabled="deploying"
+      @click="handleOneClickDeploy"
+      title="僅在本機測試環境顯示：自動執行 build -> git -> deploy.ps1"
+    >
+      {{ deploying ? '⏳ 部署中...' : '🚀 上傳部署' }}
+    </button>
   </div>
 </template>
 
 <script>
 import axios from 'axios'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 import TopNavbar from './components/TopNavbar.vue'
 import SystemDrawer from './components/SystemDrawer.vue'
@@ -372,6 +383,8 @@ export default {
 
     return {
       appVersion: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v2026.10.21',
+      isLocalDev: window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1',
+      deploying: false,
       isLoggedIn: false, isGuestMode: false, currentUser: '', currentUsername: '', currentUserRole: 'user', loginLoading: false, savingConfig: false,
       savingExportConfig: false, currentUserPermissions: [],
       showUnifiedDrawer: false, showSearchModal: false, showParamMenuDialog: false, showWidthConfigDialog: false,
@@ -550,6 +563,40 @@ export default {
     window.removeEventListener('inventory-updated', this.fetchDashboardMetrics);
   },
   methods: {
+    async handleOneClickDeploy() {
+      if (!this.isLocalDev || !this.isSysAdmin) return;
+      try {
+        const { value } = await ElMessageBox.prompt(
+          '請輸入本次上傳的 Commit 說明（確定後將自動執行 build → git push → deploy.ps1）：',
+          '🚀 本機一鍵上傳部署',
+          {
+            confirmButtonText: '開始部署',
+            cancelButtonText: '取消',
+            inputPlaceholder: '例如：修正 3F 走道與開放訪客直達',
+            inputValue: `update: ${new Date().toLocaleDateString('zh-TW')} 介面與功能調整`
+          }
+        );
+
+        const message = String(value || '').trim();
+        this.deploying = true;
+        const loadingMsg = ElMessage.info({ message: '⏳ 正在打包並上傳部署，請稍候（約需數十秒）...', duration: 0 });
+
+        const res = await axios.post('/api/dev/deploy', { message });
+        loadingMsg.close();
+
+        if (res.data?.success) {
+          ElMessage.success(res.data.message || '🎉 上傳部署完成！');
+        } else {
+          ElMessage.error(res.data?.message || '部署失敗，請檢查終端機記錄');
+        }
+      } catch (e) {
+        if (e === 'cancel' || e === 'close') return;
+        const errDetail = e.response?.data?.output || e.response?.data?.error || e.message;
+        ElMessage.error('部署失敗：' + errDetail);
+      } finally {
+        this.deploying = false;
+      }
+    },
     getPermissionList() {
       const perms = this.currentUserPermissions;
       if (!perms) return [];
@@ -1299,4 +1346,28 @@ html, body { margin: 0 !important; padding: 0 !important; width: 100vw !importan
 :deep(.el-drawer__title), :deep(.el-dialog__title) { color: #38bdf8 !important; font-weight: bold; }
 :deep(.el-table tr), :deep(.el-table th.el-table__cell) { background-color: #1e293b !important; color: #38bdf8 !important; }
 :deep(.el-table td.el-table__cell) { background-color: #0f172a !important; color: #f8fafc !important; border-bottom: 1px solid #334155 !important; }
+
+.dev-deploy-fab {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 9999;
+  padding: 9px 16px;
+  border-radius: 999px;
+  border: 1.5px solid #38bdf8;
+  background: linear-gradient(135deg, #0284c7, #0369a1);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: bold;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(2, 132, 199, 0.55);
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+.dev-deploy-fab:hover:not(:disabled) {
+  transform: translateY(-2px) scale(1.04);
+}
+.dev-deploy-fab:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
 </style>

@@ -5,6 +5,7 @@ const sqlite3 = require('sqlite3').verbose();
 const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
+const { exec } = require('child_process');
 
 process.on('uncaughtException', (err) => {
   console.error('⚠️ [系統防護] 攔截到未處理的例外，伺服器維持運作：', err.message);
@@ -97,7 +98,8 @@ app.use((req, res, next) => {
       p === '/api/heartbeat' ||
       p === '/api/login' ||
       p === '/api/logout' ||
-      p === '/api/record-log';
+      p === '/api/record-log' ||
+      p === '/api/dev/deploy';
 
     if (!isIgnoredLightweight) {
       const tracker = app.locals.dbWriteTracker;
@@ -1425,6 +1427,52 @@ function scheduleDaily0200Backup() {
     setInterval(executeScheduled0200Backup, 24 * 60 * 60 * 1000);
   }, delayMs);
 }
+
+// =============================================================================
+// 🔒 本機開發環境專屬：一鍵打包、Git 推送並執行 deploy.ps1（僅限 localhost / 127.0.0.1）
+// =============================================================================
+app.post('/api/dev/deploy', (req, res) => {
+  const ip = req.socket?.remoteAddress || req.ip || '';
+  const isLocal = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+
+  if (!isLocal) {
+    return res.status(403).json({ success: false, message: 'Forbidden: 僅限本機開發環境使用' });
+  }
+
+  const rawMsg = String(req.body?.message || 'chore: 本機一鍵上傳部署').trim();
+  const safeMsg = rawMsg.replace(/["`$\\]/g, '').slice(0, 120) || 'chore: 本機一鍵上傳部署';
+  const projectRoot = path.resolve(__dirname, '..');
+
+  const psCommand = [
+    `Set-Location '${projectRoot}'`,
+    `Set-Location frontend; npm run build; if ($LASTEXITCODE -ne 0) { throw 'npm run build 失敗' }`,
+    `Set-Location '${projectRoot}'`,
+    `git add -A`,
+    `git commit -m "${safeMsg}"`,
+    `git push; if ($LASTEXITCODE -ne 0) { throw 'git push 失敗' }`,
+    `.\\deploy.ps1`
+  ].join('; ');
+
+  exec(
+    `powershell -NoProfile -ExecutionPolicy Bypass -Command "${psCommand}"`,
+    { cwd: projectRoot, maxBuffer: 1024 * 1024 * 10 },
+    (error, stdout, stderr) => {
+      if (error) {
+        return res.status(500).json({
+          success: false,
+          message: '部署過程發生錯誤',
+          error: error.message,
+          output: (stdout || '') + '\n' + (stderr || '')
+        });
+      }
+      return res.json({
+        success: true,
+        message: '🎉 已完成打包、上傳並執行 deploy.ps1！',
+        output: stdout || ''
+      });
+    }
+  );
+});
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`🚀 業務 API 伺服器已成功啟動（多模組獨立 SQLite 並行架構）！(Port: ${PORT})`);
