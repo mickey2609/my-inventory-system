@@ -7,19 +7,34 @@
     </div>
 
     <template v-else>
-      <!-- 可收合的三模式精簡比較橫條 -->
+      <!-- 可整塊收合的三模式比較橫條 -->
       <div class="modes-compact-wrapper">
-        <div class="modes-compact-header">
+        <div class="modes-compact-header" :class="{ 'is-collapsed': !showModesPanel }">
           <div class="mch-left">
             <span class="mch-title">🧠 儲位擺放模式評估</span>
-            <span class="mch-sub">（點擊模式可一鍵套用，詳細優缺點可展開檢視）</span>
+            <span class="mch-sub">（點擊展開可比較與切換 3 種模式）</span>
           </div>
-          <el-button size="mini" type="text" @click="showModeDetails = !showModeDetails">
-            {{ showModeDetails ? '▲ 收合詳細優缺點' : '▼ 展開詳細優缺點' }}
-          </el-button>
+          <div class="mch-actions">
+            <el-button
+              v-if="showModesPanel"
+              size="mini"
+              type="text"
+              @click="showModeDetails = !showModeDetails"
+            >
+              {{ showModeDetails ? '▲ 收合優缺點' : '▼ 展開優缺點' }}
+            </el-button>
+            <el-button
+              size="mini"
+              type="primary"
+              plain
+              @click="showModesPanel = !showModesPanel"
+            >
+              {{ showModesPanel ? '▲ 收合模式評估' : '▼ 展開模式評估' }}
+            </el-button>
+          </div>
         </div>
 
-        <div class="sim-modes-grid">
+        <div v-show="showModesPanel" class="sim-modes-grid">
           <div
             v-for="m in simData.modesComparison"
             :key="m.mode"
@@ -109,6 +124,7 @@ export default {
   data() {
     return {
       simLoading: false,
+      showModesPanel: false,
       showModeDetails: false,
       simData: {
         hasData: false,
@@ -155,7 +171,7 @@ export default {
   background: #1e293b;
   border: 1px solid #334155;
   border-radius: 8px;
-  padding: 8px 10px;
+  padding: 6px 10px;
   flex-shrink: 0;
 }
 .modes-compact-header {
@@ -163,6 +179,14 @@ export default {
   justify-content: space-between;
   align-items: center;
   margin-bottom: 6px;
+}
+.modes-compact-header.is-collapsed {
+  margin-bottom: 0;
+}
+.mch-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .mch-title { font-size: 13px; font-weight: bold; color: #f8fafc; }
 .mch-sub { font-size: 11px; color: #94a3b8; }

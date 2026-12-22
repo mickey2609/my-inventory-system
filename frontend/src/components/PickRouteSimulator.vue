@@ -2,14 +2,26 @@
 <template>
   <div class="sim-lab-wrap">
     <!-- ==================== 視角 1：模擬多筆下單購買 ＋ 動態撿貨路線 ==================== -->
-    <div v-if="subView === 'ROUTE'" class="route-workspace">
+    <div v-if="subView === 'ROUTE'" class="route-workspace" :class="{ 'builder-collapsed': !showOrderBuilder }">
+      <!-- 左側收合後的展開按鈕 -->
+      <button
+        v-if="!showOrderBuilder"
+        type="button"
+        class="reopen-builder-btn"
+        title="展開模擬下訂單面板"
+        @click="showOrderBuilder = true"
+      >
+        ▶ 展開下單面板
+      </button>
+
       <!-- 左側：3大模式撿貨單建構面板 -->
-      <div class="order-builder-panel">
-        <div class="panel-head" style="display: flex; justify-content: space-between; align-items: center;">
-          <span>🛒 模擬下訂單購買（支援 FIFO 跨儲位）</span>
-          <div style="display: flex; gap: 6px;">
+      <div v-show="showOrderBuilder" class="order-builder-panel">
+        <div class="panel-head" style="display: flex; justify-content: space-between; align-items: center; gap: 6px;">
+          <span>🛒 模擬下訂單購買</span>
+          <div style="display: flex; gap: 5px; align-items: center;">
             <el-button v-if="orderResult" size="mini" type="danger" plain @click="clearSimulation">🗑️ 清除</el-button>
-            <el-button v-if="orderMode === 'MANUAL'" size="mini" type="primary" plain @click="addNewOrderTab">+ 新增訂單</el-button>
+            <el-button v-if="orderMode === 'MANUAL'" size="mini" type="primary" plain @click="addNewOrderTab">+ 新增</el-button>
+            <el-button size="mini" plain title="收合下單面板讓地圖變大" @click="showOrderBuilder = false">◀ 收合</el-button>
           </div>
         </div>
 
@@ -95,7 +107,7 @@
           </div>
         </div>
 
-        <!-- 模式 1：輸入 ID / 多筆訂單頁籤 -->
+        <!-- 模式 1：輸入 ID / 多筆訂單頁籤（僅手動模式保留商品清單） -->
         <template v-else>
           <div class="order-tabs-bar">
             <div
@@ -136,56 +148,45 @@
               +加入
             </el-button>
           </div>
-        </template>
 
-        <!-- 產生結果後的頁籤列（模式2、模式3產生完也能點選查看各張單） -->
-        <div v-if="orderMode !== 'MANUAL' && orderDrafts.some(o => o.items.length > 0)" class="order-tabs-bar">
-          <div
-            v-for="(ord, oIdx) in orderDrafts"
-            :key="ord.id"
-            class="ord-tab-pill"
-            :class="{ active: activeDraftIdx === oIdx }"
-            @click="activeDraftIdx = oIdx"
-          >
-            <span class="ord-dot" :style="{ background: orderColors[oIdx % orderColors.length] }"></span>
-            <span>{{ ord.orderNo }} ({{ ord.items.length }})</span>
-          </div>
-        </div>
-
-        <!-- 目前訂單的商品明細（含跨儲位拆單標籤） -->
-        <div class="cart-list">
-          <div v-if="currentDraft.items.length === 0" class="empty-cart-tip">
-            請選擇上方模式產生撿貨單，系統將自動依 <strong>庫齡優先 (FIFO)</strong> 並於儲位數量不足時 <strong>自動拆單至下一儲位</strong>！
-          </div>
-          <div v-for="(item, idx) in currentDraft.items" :key="item.sku_id + '-' + (item.bin_code || '') + '-' + idx" class="cart-item-row">
-            <div class="ci-main">
-              <div class="ci-title">{{ item.sku_id }}｜{{ item.sku_name }}</div>
-              <div class="ci-meta">
-                樓層：<strong class="text-blue">{{ item.floor || '7F' }}</strong>
-                ｜儲位：<strong class="text-yellow">{{ item.bin_code || '-' }}</strong>
-                <span v-if="item.age !== undefined && item.age !== null">｜庫齡：<strong class="text-green">{{ item.age }}天</strong></span>
-                <span v-if="item.isSplit">｜<strong class="text-orange">拆單補撿</strong></span>
+          <div class="cart-list">
+            <div v-if="currentDraft.items.length === 0" class="empty-cart-tip">
+              請搜尋商品 ID 加入訂單，系統將自動依 <strong>庫齡優先 (FIFO)</strong> 並於儲位數量不足時 <strong>自動拆單至下一儲位</strong>！
+            </div>
+            <div v-for="(item, idx) in currentDraft.items" :key="item.sku_id + '-' + (item.bin_code || '') + '-' + idx" class="cart-item-row">
+              <div class="ci-main">
+                <div class="ci-title">{{ item.sku_id }}｜{{ item.sku_name }}</div>
+                <div class="ci-meta">
+                  樓層：<strong class="text-blue">{{ item.floor || '7F' }}</strong>
+                  ｜儲位：<strong class="text-yellow">{{ item.bin_code || '-' }}</strong>
+                  <span v-if="item.age !== undefined && item.age !== null">｜庫齡：<strong class="text-green">{{ item.age }}天</strong></span>
+                  <span v-if="item.isSplit">｜<strong class="text-orange">拆單補撿</strong></span>
+                </div>
+              </div>
+              <div class="ci-actions">
+                <el-input-number v-model="item.qty" :min="1" :max="20" size="mini" style="width: 72px;" />
+                <el-button size="mini" type="danger" icon="el-icon-delete" circle @click="currentDraft.items.splice(idx, 1)" />
               </div>
             </div>
-            <div class="ci-actions">
-              <el-input-number v-if="orderMode === 'MANUAL'" v-model="item.qty" :min="1" :max="20" size="mini" style="width: 72px;" />
-              <span v-else class="pick-qty-badge">{{ item.qty }} PCS</span>
-              <el-button v-if="orderMode === 'MANUAL'" size="mini" type="danger" icon="el-icon-delete" circle @click="currentDraft.items.splice(idx, 1)" />
-            </div>
           </div>
-        </div>
 
-        <div v-if="orderMode === 'MANUAL'" class="cart-footer">
-          <el-button
-            type="success"
-            size="small"
-            style="width: 100%; font-weight: bold;"
-            :loading="simLoading"
-            :disabled="!hasAnyDraftItem"
-            @click="simulateAllOrders"
-          >
-            🚀 模擬全部 {{ validDraftCount }} 筆訂單動態路線
-          </el-button>
+          <div class="cart-footer">
+            <el-button
+              type="success"
+              size="small"
+              style="width: 100%; font-weight: bold;"
+              :loading="simLoading"
+              :disabled="!hasAnyDraftItem"
+              @click="simulateAllOrders"
+            >
+              🚀 模擬全部 {{ validDraftCount }} 筆訂單動態路線
+            </el-button>
+          </div>
+        </template>
+
+        <!-- 非手動模式：清爽提示，不再顯示一長串商品 ID 卡片 -->
+        <div v-if="orderMode !== 'MANUAL' && !orderResult" class="clean-hint-box">
+          產生完成後，請點擊下方 <strong>「📋 撿貨清單明細」</strong> 檢視完整商品ID、儲位、庫齡、月銷量與匯出 Excel。
         </div>
 
         <!-- 各筆訂單分流與耗時摘要 -->
@@ -196,7 +197,7 @@
               ｜總步行 <strong class="text-blue">{{ orderResult.orderSummary.totalDistanceM }} m</strong>
               ｜總耗時 <strong class="text-green">{{ formatSec(orderResult.orderSummary.totalDurationSec) }}</strong>
             </div>
-            <el-button size="mini" type="primary" plain @click="showPickListModal = true">
+            <el-button size="mini" type="primary" @click="showPickListModal = true">
               📋 撿貨清單明細
             </el-button>
           </div>
@@ -281,6 +282,7 @@
             preserveAspectRatio="xMidYMid meet"
             class="sim-svg"
             :style="{ transform: `translate(${panX}px, ${panY}px) scale(${zoomScale})` }"
+            @click="selectedMarkerSeq = null"
           >
             <!-- 頂部東側碼頭橫幅 -->
             <rect
@@ -503,11 +505,40 @@
               stroke-linejoin="round"
             />
 
-            <!-- 目標儲位標記點 -->
-            <g v-for="(pt, idx) in floorPickMarkers" :key="'mk' + idx">
-              <circle :cx="pt.x" :cy="pt.y" r="1.35" :fill="pt.color" stroke="#0f172a" stroke-width="0.3" />
-              <text :x="pt.x + 1.8" :y="pt.y + 0.7" fill="#fef08a" font-size="2.0" font-weight="bold">
-                #{{ pt.seq }} {{ pt.bin }}
+            <!-- 目標儲位標記點（平時簡潔顯示編號，點擊後才放大顯示 #順序＋儲位） -->
+            <g
+              v-for="(pt, idx) in floorPickMarkers"
+              :key="'mk' + idx"
+              style="cursor: pointer;"
+              @click.stop="selectedMarkerSeq = (selectedMarkerSeq === pt.seq ? null : pt.seq)"
+            >
+              <circle
+                v-if="selectedMarkerSeq === pt.seq"
+                :cx="pt.x"
+                :cy="pt.y"
+                r="2.8"
+                fill="rgba(250, 204, 21, 0.28)"
+                stroke="#facc15"
+                stroke-width="0.4"
+              />
+              <circle
+                :cx="pt.x"
+                :cy="pt.y"
+                :r="selectedMarkerSeq === pt.seq ? 1.85 : 1.35"
+                :fill="selectedMarkerSeq === pt.seq ? '#facc15' : pt.color"
+                stroke="#0f172a"
+                stroke-width="0.32"
+              />
+              <text
+                :x="pt.x"
+                :y="pt.y + 0.55"
+                fill="#020617"
+                font-size="1.4"
+                font-weight="bold"
+                text-anchor="middle"
+                style="pointer-events: none;"
+              >
+                {{ pt.seq }}
               </text>
             </g>
 
@@ -538,8 +569,36 @@
                 {{ walkerPos.isPicking ? '✋ 拿貨中...' : '🚶 步行中' }}
               </text>
             </g>
+
+            <!-- 選中點位的浮動放大標籤（放最上層，保證不被其他綠點或路線蓋住） -->
+            <g
+              v-if="selectedMarkerObj"
+              :transform="`translate(${selectedMarkerObj.x}, ${selectedMarkerObj.y - 4.2})`"
+              style="pointer-events: none;"
+            >
+              <rect
+                x="-11.5"
+                y="-3.2"
+                width="23"
+                height="4.4"
+                rx="0.8"
+                fill="rgba(15, 23, 42, 0.96)"
+                stroke="#facc15"
+                stroke-width="0.4"
+              />
+              <text
+                x="0"
+                y="-0.3"
+                fill="#fef08a"
+                font-size="2.2"
+                font-weight="bold"
+                text-anchor="middle"
+              >
+                #{{ selectedMarkerObj.seq }} {{ selectedMarkerObj.bin }}
+              </text>
+            </g>
           </svg>
-          <div class="canvas-tip-overlay">💡 滾輪無段放大、按住左鍵拖曳平移 ｜ 路線嚴格沿走道與單向動線直角行進</div>
+          <div class="canvas-tip-overlay">💡 滾輪無段放大、拖曳平移 ｜ 點擊綠點可查看 #順序與儲位</div>
         </div>
       </div>
     </div>
@@ -831,6 +890,8 @@ export default {
   },
   data() {
     return {
+      showOrderBuilder: true,
+      selectedMarkerSeq: null,
       orderMode: 'CONDITIONAL',
       isConsolidatedMode: false,
       showPickListModal: false,
@@ -896,10 +957,13 @@ export default {
     }
   },
   computed: {
+    selectedMarkerObj() {
+      if (this.selectedMarkerSeq === null) return null
+      return this.floorPickMarkers.find(p => p.seq === this.selectedMarkerSeq) || null
+    },
     pickListRows() {
       if (!this.orderResult) return []
       const rows = []
-      // 優先從已經排好實際動線順序的 steps 抓取 PICK 步驟，固定下來的 pickSeq 就會與地圖 100% 一致
       if (Array.isArray(this.orderResult.steps) && this.orderResult.steps.length > 0) {
         let seq = 1
         this.orderResult.steps.forEach(st => {
@@ -920,7 +984,6 @@ export default {
         })
         if (rows.length > 0) return rows
       }
-      // 備援：若無 steps 才從 orders 抓取
       let seq = 1
       ;(this.orderResult.orders || []).forEach(ord => {
         ;(ord.items || []).forEach(it => {
@@ -1428,6 +1491,7 @@ export default {
     },
     clearSimulation() {
       this.stopTimer()
+      this.selectedMarkerSeq = null
       this.orderResult = null
       this.isConsolidatedMode = false
       this.showPickListModal = false
@@ -1463,6 +1527,7 @@ export default {
         })
         if (res.data?.success) {
           this.isConsolidatedMode = true
+          this.selectedMarkerSeq = null
           this.orderResult = res.data
           this.startAnimation()
           ElMessage.success('📋 已產生彙整總單，並以單一動線從頭撿到尾！')
@@ -1476,6 +1541,7 @@ export default {
     async runConditionalOrders() {
       this.simLoading = true
       this.isConsolidatedMode = false
+      this.selectedMarkerSeq = null
       this.stopTimer()
       try {
         const res = await axios.post('/api/storage-accuracy/simulate-order', {
@@ -1520,6 +1586,7 @@ export default {
     async runPresetOrder(preset) {
       this.simLoading = true
       this.isConsolidatedMode = false
+      this.selectedMarkerSeq = null
       this.stopTimer()
       try {
         const res = await axios.post('/api/storage-accuracy/simulate-order', {
@@ -1556,6 +1623,7 @@ export default {
       if (validOrders.length === 0) return
       this.simLoading = true
       this.isConsolidatedMode = false
+      this.selectedMarkerSeq = null
       this.stopTimer()
       try {
         const res = await axios.post('/api/storage-accuracy/simulate-order', {
@@ -1629,7 +1697,7 @@ export default {
         }
       }, 50)
     },
-    manualSelectFloor(fl) { this.activeFloor = fl; this.resetViewTransform() },
+    manualSelectFloor(fl) { this.activeFloor = fl; this.selectedMarkerSeq = null; this.resetViewTransform() },
     async fetchGoldenPlan() {
       this.goldenLoading = true
       try {
@@ -1646,10 +1714,38 @@ export default {
 </script>
 
 <style scoped>
-.sim-lab-wrap { flex: 1; display: flex; flex-direction: column; gap: 8px; background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 10px; min-height: 600px; }
-.route-workspace { flex: 1; display: grid; grid-template-columns: 390px 1fr; gap: 10px; min-height: 540px; }
+.sim-lab-wrap { flex: 1; display: flex; flex-direction: column; gap: 8px; background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 10px; min-height: 600px; position: relative; }
+.route-workspace { flex: 1; display: grid; grid-template-columns: 360px 1fr; gap: 10px; min-height: 540px; position: relative; }
+.route-workspace.builder-collapsed { grid-template-columns: 1fr; }
+.reopen-builder-btn {
+  position: absolute;
+  top: 52px;
+  left: 10px;
+  z-index: 40;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid #38bdf8;
+  color: #38bdf8;
+  font-size: 12px;
+  font-weight: bold;
+  padding: 6px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+.reopen-builder-btn:hover { background: #0284c7; color: #ffffff; }
+.clean-hint-box {
+  padding: 12px;
+  margin: 10px;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px dashed #475569;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #94a3b8;
+  line-height: 1.6;
+  text-align: center;
+}
 .order-builder-panel, .route-canvas-panel { background: #1e293b; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
-.panel-head { background: #0f172a; padding: 8px 12px; font-size: 13px; font-weight: bold; border-bottom: 1px solid #334155; }
+.panel-head { background: #0f172a; padding: 8px 10px; font-size: 13px; font-weight: bold; border-bottom: 1px solid #334155; }
 .mode-switch-bar { padding: 8px; border-bottom: 1px solid #334155; background: #0f172a; }
 .cond-form-box { padding: 10px; border-bottom: 1px solid #334155; display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
 .cond-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -1660,7 +1756,6 @@ export default {
 .cg-item { display: flex; flex-direction: column; gap: 3px; }
 .cg-label { font-size: 10.5px; color: #94a3b8; text-align: center; }
 .random-tip { font-size: 11.5px; color: #94a3b8; line-height: 1.5; background: rgba(15, 23, 42, 0.7); padding: 6px 8px; border-radius: 6px; border: 1px dashed #475569; }
-.pick-qty-badge { background: rgba(56, 189, 248, 0.16); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.45); padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: bold; }
 .preset-btn-group { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border-bottom: 1px solid #334155; }
 .preset-btn-group .el-button { margin-left: 0 !important; flex: 1 1 auto; }
 .order-tabs-bar { display: flex; flex-wrap: wrap; gap: 5px; padding: 6px 8px; background: #0f172a; border-bottom: 1px solid #334155; }
@@ -1677,10 +1772,10 @@ export default {
 .ci-meta { font-size: 11px; color: #94a3b8; margin-top: 2px; }
 .ci-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .cart-footer { padding: 8px; border-top: 1px solid #334155; }
-.order-result-card { margin: 0 8px 8px; padding: 8px 10px; background: #0f172a; border: 1px solid #475569; border-radius: 6px; font-size: 12px; }
-.or-total-head { padding-bottom: 5px; margin-bottom: 5px; border-bottom: 1px solid #334155; }
-.or-sub-list { display: flex; flex-direction: column; gap: 4px; max-height: 95px; overflow-y: auto; }
-.or-sub-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: #cbd5e1; }
+.order-result-card { margin: 8px; padding: 10px; background: #0f172a; border: 1px solid #475569; border-radius: 6px; font-size: 12px; }
+.or-total-head { padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px solid #334155; }
+.or-sub-list { display: flex; flex-direction: column; gap: 5px; max-height: 220px; overflow-y: auto; }
+.or-sub-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11.5px; color: #cbd5e1; }
 .canvas-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 10px; background: #0f172a; border-bottom: 1px solid #334155; }
 .floor-pills { display: flex; flex-wrap: wrap; gap: 4px; }
 .fl-pill { background: #1e293b; color: #94a3b8; border: 1px solid #334155; padding: 4px 9px; border-radius: 4px; font-size: 11px; cursor: pointer; }

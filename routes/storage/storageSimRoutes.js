@@ -634,7 +634,7 @@ module.exports = function mountSimRoutes(router, db, h) {
     });
   });
 
-  // 9. 模擬多筆訂單購買（支援 3 大模式、FIFO 庫齡優先、跨儲位自動拆單、以及彙整總單從頭撿到尾）
+  // 9. 模擬多筆訂單購買（支援 3 大模式、FIFO 庫齡優先、跨儲位自動拆單、手繪主路線排序、彙整總單、虛擬儲位重排 A/B 實戰對比）
   router.post('/simulate-order', (req, res) => {
     h.ensureTables(() => {
       h.getModeSettings((settings) => {
@@ -690,7 +690,8 @@ module.exports = function mountSimRoutes(router, db, h) {
                 orderCount = 1,
                 maxItemsPerOrder = 20,
                 maxPcsPerItem = 10,
-                consolidateBatch = false
+                consolidateBatch = false,
+                simMode = 'CURRENT' // 'CURRENT' | 'SALES_TRADE' | 'CAT_SALES_TRADE'
               } = req.body || {};
 
               // ===== 建立共用暫存庫存表（嚴格執行 FIFO 庫齡優先 + 跨儲位自動扣減）=====
@@ -716,7 +717,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                     r.sku_id === skuId && (remainingQtyMap.get(r._binKey) || 0) > 0
                   );
                 }
-                // 嚴格依庫齡由大到小 (FIFO)，同庫齡再依庫存數量由少到多（優先清零零散格）
                 candidates.sort((a, b) =>
                   (Number(b.age || 0) - Number(a.age || 0)) ||
                   ((remainingQtyMap.get(a._binKey) || 0) - (remainingQtyMap.get(b._binKey) || 0))
@@ -1160,6 +1160,52 @@ module.exports = function mountSimRoutes(router, db, h) {
                   gPoints: r.points.map(p => toGlobal7F(r.zoneId, p.x, p.y))
                 }));
 
+              // ===== 依手繪主路線 (#1 -> #2 -> #3...) 的累積里程，幫每個儲位定位順序 =====
+              const orderedMainRoutes7F = allRoutes7F
+                .filter(r => r.routeType !== 'SHORTCUT')
+                .sort((a, b) => (Number(a.order) || 999) - (Number(b.order) || 999));
+
+              const mainRouteSegs7F = [];
+              let routeCumDist = 0;
+              orderedMainRoutes7F.forEach((rt, rIdx) => {
+                for (let i = 0; i < rt.gPoints.length - 1; i++) {
+                  const a = rt.gPoints[i];
+                  const b = rt.gPoints[i + 1];
+                  const len = Math.hypot(b.x - a.x, b.y - a.y);
+                  if (len > 0.05) {
+                    mainRouteSegs7F.push({
+                      routeOrder: Number(rt.order) || (rIdx + 1),
+                      a,
+                      b,
+                      len,
+                      startDist: routeCumDist
+                    });
+                    routeCumDist += len;
+                  }
+                }
+              });
+
+              const getRouteProgress7F = (p) => {
+                if (mainRouteSegs7F.length === 0) return Infinity;
+                let bestDistToSeg = Infinity;
+                let bestProgress = Infinity;
+                mainRouteSegs7F.forEach(seg => {
+                  const dx = seg.b.x - seg.a.x;
+                  const dy = seg.b.y - seg.a.y;
+                  const lenSq = dx * dx + dy * dy;
+                  let t = lenSq > 0 ? ((p.x - seg.a.x) * dx + (p.y - seg.a.y) * dy) / lenSq : 0;
+                  t = Math.max(0, Math.min(1, t));
+                  const projX = seg.a.x + t * dx;
+                  const projY = seg.a.y + t * dy;
+                  const d = Math.hypot(p.x - projX, p.y - projY);
+                  if (d < bestDistToSeg) {
+                    bestDistToSeg = d;
+                    bestProgress = seg.startDist + t * seg.len;
+                  }
+                });
+                return bestProgress;
+              };
+
               const customStartWp = allWps7F.find(w => w.type === 'START');
               const customSmallPackWp = allWps7F.find(w => w.type === 'PACK_SMALL');
               const customLargePackWp = allWps7F.find(w => w.type === 'PACK_LARGE');
@@ -1234,6 +1280,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                 }
               }
 
+              // 進出走道一律先垂直／水平貼齊橫向通道，嚴禁斜線穿越 7A 小層架
               const findCustomPath7F = (p1, p2) => {
                 if (graphNodes.length < 2) return null;
                 let startIdx = 0, endIdx = 0, minD1 = Infinity, minD2 = Infinity;
@@ -1274,14 +1321,12 @@ module.exports = function mountSimRoutes(router, db, h) {
                 const lastNode = nodeChain[nodeChain.length - 1];
                 const path = [{ x: p1.x, y: p1.y }];
 
-                // ✅ 關鍵修正 1：從起點儲位 p1 出來時，先沿「該條走道」直走到橫向通道，絕不斜切層架
                 if (firstNode && Math.abs(p1.x - firstNode.x) > 0.3 && Math.abs(p1.y - firstNode.y) > 0.3) {
                   path.push({ x: p1.x, y: firstNode.y });
                 }
 
                 nodeChain.forEach(n => path.push({ x: n.x, y: n.y }));
 
-                // ✅ 關鍵修正 2：進入終點儲位 p2 前，先沿橫向通道對齊目標走道 x，再垂直走進去
                 if (lastNode && Math.abs(p2.x - lastNode.x) > 0.3 && Math.abs(p2.y - lastNode.y) > 0.3) {
                   path.push({ x: p2.x, y: lastNode.y });
                 }
@@ -1561,30 +1606,84 @@ module.exports = function mountSimRoutes(router, db, h) {
                   durationSec: 0,
                   cumDistanceM,
                   cumDurationSec,
-                  label: `🚩 【${ord.orderNo}】從 7F-B 綠框出發（D區重型架 ➔ A區AGV｜預計送往：${packingLine.name}）`
+                  label: `🚩 【${ord.orderNo}】從 7F-B 綠框出發（預計送往：${packingLine.name}）`
                 });
 
                 const locatedItems = ord.items.map(it => ({ ...it, loc: locateItemOnMap(it) }));
 
+                // ===== 虛擬儲位重排演算 (A/B 實戰對比，不動資料庫) =====
+                if (simMode === 'SALES_TRADE' || simMode === 'CAT_SALES_TRADE') {
+                  locatedItems.forEach((it, vIdx) => {
+                    const tier = h.classifySalesTier(it.monthly_sales, settings);
+                    if (tier !== 'A' && tier !== 'B') return; // 只前移 A/B 級爆品
+
+                    const isFar7F = it.loc.floor === '7F' && (it.loc.x > 130 || it.loc.y > 95);
+                    const isOtherFloor = it.loc.floor !== '7F';
+                    const shouldMove = simMode === 'SALES_TRADE'
+                      ? (isOtherFloor || it.loc.x > 85 || it.loc.y > 72)
+                      : (isOtherFloor || isFar7F);
+
+                    if (shouldMove) {
+                      const isHeavy = it.volume_type === '大材積' || it.volume_type === '超大材';
+                      if (isHeavy) {
+                        // 大材爆品虛擬前移至 7F-B 緊鄰大線出貨區 (N45~N50 前段)
+                        const vx = 72 + (vIdx % 5) * 3.8;
+                        const vy = 49 + ((vIdx * 3) % 16);
+                        it.loc = {
+                          floor: '7F',
+                          zoneType: 'HEAVY',
+                          area: 'B',
+                          x: Number(vx.toFixed(2)),
+                          y: Number(vy.toFixed(2)),
+                          rowCode: '虛擬前移-B區',
+                          rowOrder: 38 + (vIdx % 5)
+                        };
+                      } else {
+                        // 小材爆品虛擬前移至 7F-A AGV 前段黃金走道 (M10~M20)
+                        const vx = 38 + (vIdx % 6) * 2.8;
+                        const vy = 52 + ((vIdx * 2) % 14);
+                        it.loc = {
+                          floor: '7F',
+                          zoneType: 'AGV',
+                          area: 'A',
+                          x: Number(vx.toFixed(2)),
+                          y: Number(vy.toFixed(2)),
+                          aisleName: '虛擬黃金區-A前段',
+                          aisleIdx: 8 + (vIdx % 6),
+                          segIdx: 1
+                        };
+                      }
+                      it.isVirtualMoved = true;
+                    }
+                  });
+                }
+
                 const items7F = locatedItems
                   .filter(it => it.loc.floor === '7F')
+                  .map(it => ({ ...it, routeProgress: getRouteProgress7F(it.loc) }))
                   .sort((a, b) => {
+                    // 只要有畫手繪主路線，就 100% 依照你畫的路線順序（累積里程由小到大）去撿
+                    if (Number.isFinite(a.routeProgress) && Number.isFinite(b.routeProgress) && Math.abs(a.routeProgress - b.routeProgress) > 0.05) {
+                      return a.routeProgress - b.routeProgress;
+                    }
+                    // 備援：如果該區沒畫主路線，才用原本的「最右邊 N01 往左撿 → A區 AGV」規則
                     const typeA = a.loc.zoneType === 'AGV' ? 2 : 1;
                     const typeB = b.loc.zoneType === 'AGV' ? 2 : 1;
                     if (typeA !== typeB) return typeA - typeB;
                     if (typeA === 1) {
-                      return (a.loc.rowOrder - b.loc.rowOrder) || (a.loc.y - b.loc.y);
+                      return (b.loc.x - a.loc.x) || (a.loc.y - b.loc.y);
                     }
                     return (a.loc.aisleIdx - b.loc.aisleIdx) || (a.loc.y - b.loc.y);
                   });
 
                 items7F.forEach((it, idx) => {
                   const aisleHint = it.loc.aisleName ? ` [${it.loc.aisleName}]` : (it.loc.rowCode ? ` [${it.loc.area}區-${it.loc.rowCode}]` : '');
+                  const vHint = it.isVirtualMoved ? ' [✨虛擬前移]' : '';
                   pushWalkStep(
                     ordIdx,
                     ord.orderNo,
                     it.loc,
-                    `📦 [${ord.orderNo}] 7F 揀貨 (${idx + 1}/${items7F.length})${aisleHint}：${it.bin_code}｜${it.sku_name} ×${it.order_qty}${it.isSplit ? ' [拆單補撿]' : ''}`,
+                    `📦 [${ord.orderNo}] 7F 揀貨 (${idx + 1}/${items7F.length})${aisleHint}：${it.bin_code}｜${it.sku_name} ×${it.order_qty}${it.isSplit ? ' [拆單補撿]' : ''}${vHint}`,
                     it,
                     pickSecPerItem
                   );
@@ -1687,6 +1786,7 @@ module.exports = function mountSimRoutes(router, db, h) {
 
               res.json({
                 success: true,
+                simMode,
                 orderSummary: {
                   orderCount: orderQueue.length,
                   itemCount: orderQueue.reduce((s, o) => s + o.items.length, 0),
