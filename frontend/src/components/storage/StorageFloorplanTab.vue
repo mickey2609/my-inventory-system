@@ -323,6 +323,7 @@
                     stroke-linecap="round"
                     stroke-linejoin="round"
                     class="fp-route-hit-area"
+                    :style="{ pointerEvents: (editingRouteId && editingRouteId !== rt.id) ? 'none' : 'stroke' }"
                     @mousedown.left.stop="onRouteLineMouseDown(rt, $event)"
                     @click.stop="onClickRouteLine(rt)"
                   >
@@ -384,6 +385,7 @@
                     font-weight="bold"
                     text-anchor="middle"
                     class="fp-route-hit-area"
+                    :style="{ pointerEvents: (editingRouteId && editingRouteId !== rt.id) ? 'none' : 'auto' }"
                     @mousedown.left.stop="onRouteLineMouseDown(rt, $event)"
                     @click.stop="onClickRouteLine(rt)"
                   >
@@ -1180,6 +1182,8 @@ export default {
     },
     onRouteLineMouseDown(rt, event) {
       if (!this.isSysAdmin || this.mapToolMode === 'DRAW_ROUTE' || event.button !== 0) return
+      // 正在調整某一條路線時，禁止誤拖曳其他路線
+      if (this.editingRouteId && this.editingRouteId !== rt.id) return
       const pt = this.getCanvasUnscaledPoint(event), px = this.currentZoneObj?.pxPerM || 20
       this.draggingRouteLine = { route: rt, startMeterX: Math.max(0, (pt.x - 36) / px), startMeterY: Math.max(0, (pt.y - 36) / px), origPoints: rt.points.map(p => ({ x: Number(p.x), y: Number(p.y) })), moved: false }
     },
