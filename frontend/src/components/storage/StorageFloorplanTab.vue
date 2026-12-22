@@ -351,6 +351,7 @@
                       stroke="#38bdf8"
                       stroke-width="1.8"
                       style="pointer-events: auto; cursor: copy;"
+                      @mousedown.left.stop.prevent
                       @click.stop="insertRouteVertex(rt, mid.insertIdx, mid.x, mid.y)"
                     >
                       <title>點擊於此處新增一個轉角節點</title>

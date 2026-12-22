@@ -1453,6 +1453,9 @@ app.post('/api/dev/deploy', (req, res) => {
   };
 
   const psScript = [
+    `chcp 65001 | Out-Null`,
+    `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8`,
+    `$OutputEncoding = [System.Text.Encoding]::UTF8`,
     `Write-Host '=== [1/4] 切換至 frontend 並執行 npm run build ==='`,
     `Set-Location '${projectRoot}\\frontend'`,
     `npm run build; if ($LASTEXITCODE -ne 0) { Write-Host '❌ npm run build 失敗'; exit 1 }`,

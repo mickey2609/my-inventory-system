@@ -284,9 +284,19 @@
       </div>
       <pre ref="deployLogBox" class="deploy-terminal-box">{{ deployLogs }}</pre>
       <template #footer>
-        <el-button type="primary" :disabled="deploying" @click="showDeployTerminal = false">
-          {{ deploying ? '⏳ 部署執行中...' : '關閉視窗' }}
-        </el-button>
+        <div style="display: flex; justify-content: space-between; width: 100%; align-items: center;">
+          <div>
+            <el-button size="small" :disabled="!deployLogs" @click="copyDeployLogs">
+              📋 複製記錄
+            </el-button>
+            <el-button size="small" type="success" plain :disabled="!deployLogs" @click="exportDeployLogs">
+              📥 匯出 .txt
+            </el-button>
+          </div>
+          <el-button type="primary" :disabled="deploying" @click="showDeployTerminal = false">
+            {{ deploying ? '⏳ 部署執行中...' : '關閉視窗' }}
+          </el-button>
+        </div>
       </template>
     </el-dialog>
   </div>
@@ -679,6 +689,27 @@ export default {
       } finally {
         this.deploying = false;
       }
+    },
+    copyDeployLogs() {
+      if (!this.deployLogs) return;
+      navigator.clipboard.writeText(this.deployLogs)
+        .then(() => ElMessage.success('📋 已複製部署記錄！'))
+        .catch(() => ElMessage.error('複製失敗，請改用匯出 .txt'));
+    },
+    exportDeployLogs() {
+      if (!this.deployLogs) return;
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+      // 加上 \uFEFF (UTF-8 BOM)，確保用 Windows 記事本打開中文也不會亂碼
+      const blob = new Blob(['\uFEFF' + this.deployLogs], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `deploy_log_${stamp}.txt`;
+      a.click();
+      URL.revokeObjectURL(url);
+      ElMessage.success('📥 已匯出部署記錄檔！');
     },
     getPermissionList() {
       const perms = this.currentUserPermissions;
