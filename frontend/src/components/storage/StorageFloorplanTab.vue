@@ -61,9 +61,28 @@
             <el-option label="✏️ 繪製撿貨路線" value="DRAW_ROUTE" />
           </el-select>
 
-          <el-checkbox v-model="showRoutesLayer" size="mini" border title="切換是否顯示手繪撿貨路線、橫向穿越通道與跨區點位">
-            🗺️ 顯示路線
-          </el-checkbox>
+          <!-- 圖層顯示篩選（取代原本的「顯示路線」勾選框） -->
+          <el-popover placement="bottom" :width="210" trigger="click">
+            <template #reference>
+              <el-button size="mini" :type="visibleLayers.length > 0 ? 'primary' : 'default'" plain>
+                🗺️ 顯示圖層 ({{ visibleLayers.length }}/{{ layerOptions.length }})
+              </el-button>
+            </template>
+            <div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #334155; padding-bottom: 6px;">
+                <span style="font-weight: bold;">選擇要顯示的圖層</span>
+                <div>
+                  <el-button link type="primary" size="small" @click="selectAllLayers">全選</el-button>
+                  <el-button link type="info" size="small" @click="visibleLayers = []">全不選</el-button>
+                </div>
+              </div>
+              <el-checkbox-group v-model="visibleLayers" style="display: flex; flex-direction: column; gap: 6px;">
+                <el-checkbox v-for="opt in layerOptions" :key="opt.value" :label="opt.value">
+                  {{ opt.label }}
+                </el-checkbox>
+              </el-checkbox-group>
+            </div>
+          </el-popover>
 
           <el-checkbox
             v-if="isSysAdmin"
@@ -303,7 +322,7 @@
 
               <!-- 本區手繪撿貨路線折線層 -->
               <svg
-                v-if="(showRoutesLayer || mapToolMode === 'DRAW_ROUTE' || editingRouteId) && (currentZoneRoutes.length > 0 || drawingRouteDraft.points.length > 0)"
+                v-if="(visibleLayers.includes('MAIN_ROUTE') || visibleLayers.includes('SHORTCUT') || mapToolMode === 'DRAW_ROUTE' || editingRouteId) && (currentZoneRoutes.length > 0 || drawingRouteDraft.points.length > 0)"
                 class="fp-route-svg-layer"
                 :style="{ width: `${currentFloorCanvas.width}px`, height: `${currentFloorCanvas.height}px` }"
                 :viewBox="`0 0 ${currentFloorCanvas.width} ${currentFloorCanvas.height}`"
@@ -314,7 +333,7 @@
                   <marker id="fpRouteArrowLarge" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#fb923c" /></marker>
                 </defs>
 
-                <g v-for="rt in currentZoneRoutes" :key="rt.id">
+                <g v-for="rt in currentZoneRoutes" :key="rt.id" v-show="isRouteVisible(rt)">
                   <polyline
                     :points="formatRouteSvgPoints(rt.points)"
                     fill="none"
@@ -402,7 +421,8 @@
 
               <!-- 本區動線節點標記 -->
               <div
-                v-for="wp in (showRoutesLayer || mapToolMode !== 'SELECT' ? currentZoneWaypoints : [])"
+                v-for="wp in currentZoneWaypoints"
+                v-show="isWaypointVisible(wp) || mapToolMode !== 'SELECT'"
                 :key="wp.id"
                 :data-wp-id="wp.id"
                 class="fp-waypoint-pin"
@@ -560,7 +580,14 @@ export default {
       selectedZoneId: '2F-E-A',
       mapZoom: 1.15,
       autoWideAisle: true,
-      showRoutesLayer: false,
+      layerOptions: [
+        { value: 'MAIN_ROUTE', label: '🔵 主撿貨路線' },
+        { value: 'SHORTCUT', label: '🟣 橫向捷徑／虛線' },
+        { value: 'PORTAL', label: '🌀 跨區傳送門' },
+        { value: 'WAYPOINT', label: '🚩 出發／出貨／集貨點' },
+        { value: 'ELEVATOR', label: '🛗 電梯點位' }
+      ],
+      visibleLayers: ['MAIN_ROUTE', 'SHORTCUT', 'PORTAL', 'WAYPOINT', 'ELEVATOR'],
       showShortcutHelp: false,
       shortcutPos: null,
       draggingShortcut: null,
@@ -924,6 +951,23 @@ export default {
     window.removeEventListener('keydown', this.onGlobalKeyDown)
   },
   methods: {
+    selectAllLayers() {
+      this.visibleLayers = this.layerOptions.map(o => o.value)
+    },
+    isRouteVisible(rt) {
+      if (!rt) return false
+      if (this.editingRouteId === rt.id) return true
+      const isShortcut = rt.routeType === 'SHORTCUT'
+      return isShortcut
+        ? this.visibleLayers.includes('SHORTCUT')
+        : this.visibleLayers.includes('MAIN_ROUTE')
+    },
+    isWaypointVisible(wp) {
+      if (!wp) return false
+      if (wp.type === 'CROSS_ZONE') return this.visibleLayers.includes('PORTAL')
+      if (wp.type === 'ELEVATOR') return this.visibleLayers.includes('ELEVATOR')
+      return this.visibleLayers.includes('WAYPOINT')
+    },
     onShortcutMouseDown(event) {
       if (event.target.closest('button')) return
       const card = event.currentTarget.closest('.fp-shortcut-card')
@@ -1050,7 +1094,7 @@ export default {
     },
     onMapToolModeChange(val) {
       this.drawingHoverPoint = null; this.editingRouteId = null; this.selectedVertexIdx = -1
-      if (val === 'DRAW_ROUTE' || val === 'PLACE_NODE') this.showRoutesLayer = true
+      if (val === 'DRAW_ROUTE' || val === 'PLACE_NODE') this.selectAllLayers()
       if (val === 'DRAW_ROUTE') {
         this.drawingRouteDraft = { name: `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'A'} 撿貨路線`, routeType: 'GENERAL', points: [] }
       } else if (val === 'PLACE_NODE') {
@@ -1102,7 +1146,7 @@ export default {
       if (portal && !(event && (event.ctrlKey || event.metaKey))) {
         if (portal.floor !== this.selectedMapFloor) this.selectMapFloor(portal.floor)
         this.selectMapZone(portal.zoneId)
-        this.showRoutesLayer = true
+        if (!this.visibleLayers.includes('PORTAL')) this.visibleLayers.push('PORTAL')
         this.$nextTick(() => {
           const matchedWp = (this.currentZoneWaypoints || []).find(item => {
             const back = this.resolvePortalTarget(item)
@@ -1162,8 +1206,15 @@ export default {
         if (rawVal) {
           let newOrder = rt.order, newName = rawVal
           if (!isShortcut) {
-            const m = rawVal.match(/^#?(\d+)\s+(.+)$/)
-            if (m) { newOrder = Number(m[1]); newName = m[2].trim() }
+            const mFull = rawVal.match(/^#?(\d+)\s+(.+)$/)
+            const mOnlyOrder = rawVal.match(/^#?(\d+)$/)
+            if (mFull) {
+              newOrder = Number(mFull[1])
+              newName = mFull[2].trim()
+            } else if (mOnlyOrder) {
+              newOrder = Number(mOnlyOrder[1])
+              newName = /^#?\d+$/.test(String(rt.name || '').trim()) ? '' : rt.name
+            }
           }
           if (newName !== rt.name || newOrder !== rt.order) {
             rt.name = newName; if (!isShortcut) rt.order = newOrder
@@ -1182,7 +1233,6 @@ export default {
     },
     onRouteLineMouseDown(rt, event) {
       if (!this.isSysAdmin || this.mapToolMode === 'DRAW_ROUTE' || event.button !== 0) return
-      // 正在調整某一條路線時，禁止誤拖曳其他路線
       if (this.editingRouteId && this.editingRouteId !== rt.id) return
       const pt = this.getCanvasUnscaledPoint(event), px = this.currentZoneObj?.pxPerM || 20
       this.draggingRouteLine = { route: rt, startMeterX: Math.max(0, (pt.x - 36) / px), startMeterY: Math.max(0, (pt.y - 36) / px), origPoints: rt.points.map(p => ({ x: Number(p.x), y: Number(p.y) })), moved: false }

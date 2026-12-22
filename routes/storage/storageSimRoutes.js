@@ -634,7 +634,7 @@ module.exports = function mountSimRoutes(router, db, h) {
     });
   });
 
-  // 9. 模擬多筆訂單購買
+  // 9. 模擬多筆訂單購買（支援 3 大模式、FIFO 庫齡優先、跨儲位自動拆單、以及彙整總單從頭撿到尾）
   router.post('/simulate-order', (req, res) => {
     h.ensureTables(() => {
       h.getModeSettings((settings) => {
@@ -679,91 +679,179 @@ module.exports = function mountSimRoutes(router, db, h) {
                 }
               });
 
-              const smallPool = pickableRecords.filter(r => r.volume_type === '小材積' && r.floor === '7F');
-              const largePool = pickableRecords.filter(r => r.volume_type === '大材積' || r.volume_type === '超大材');
-              const crossFloorPool = pickableRecords.filter(r => r.floor !== '7F' && r.floor !== '1F');
+              const {
+                orders: rawOrders,
+                preset,
+                items,
+                mode,
+                lineType,
+                allowCrossFloor = true,
+                floors: selectedFloors,
+                orderCount = 1,
+                maxItemsPerOrder = 20,
+                maxPcsPerItem = 10,
+                consolidateBatch = false
+              } = req.body || {};
 
-              const pickRandom = (arr, n) => {
-                const copy = [...arr];
-                const resList = [];
-                while (copy.length > 0 && resList.length < n) {
-                  const idx = Math.floor(Math.random() * copy.length);
-                  const chosen = copy.splice(idx, 1)[0];
-                  if (!resList.some(x => x.sku_id === chosen.sku_id)) resList.push(chosen);
-                }
-                return resList;
-              };
+              // ===== 建立共用暫存庫存表（嚴格執行 FIFO 庫齡優先 + 跨儲位自動扣減）=====
+              const getRecBinKey = (r, idx) => `${r.floor || ''}|${r.bin_code || ''}|${r.sku_id || ''}|${Number(r.age || 0)}|${idx}`;
+              const allRecordsIndexed = (pickableRecords.length > 0 ? pickableRecords : records).map((r, idx) => ({
+                ...r,
+                _binKey: getRecBinKey(r, idx)
+              }));
+              const remainingQtyMap = new Map();
+              allRecordsIndexed.forEach(r => {
+                remainingQtyMap.set(r._binKey, Math.max(0, Number(r.qty || 0)));
+              });
 
-              const buildOrderItemsFromPreset = (modePreset) => {
-                let chosenList = [];
-                if (modePreset === 'SMALL') {
-                  chosenList = pickRandom(smallPool.length > 0 ? smallPool : pickableRecords, 3);
-                } else if (modePreset === 'LARGE') {
-                  chosenList = [
-                    ...pickRandom(largePool.length > 0 ? largePool : pickableRecords, 2),
-                    ...pickRandom(smallPool, 1)
-                  ];
-                } else {
-                  chosenList = [
-                    ...pickRandom(smallPool, 2),
-                    ...pickRandom(crossFloorPool.length > 0 ? crossFloorPool : pickableRecords, 2)
-                  ];
+              // 依 SKU 進行 FIFO（庫齡由大到小）分配，不足自動拆到下一儲位
+              const allocateSkuWithFifo = (skuId, needQty, allowedFloorSet = null) => {
+                let candidates = allRecordsIndexed.filter(r =>
+                  r.sku_id === skuId &&
+                  (remainingQtyMap.get(r._binKey) || 0) > 0 &&
+                  (!allowedFloorSet || allowedFloorSet.has(String(r.floor || '').trim()))
+                );
+                if (candidates.length === 0) {
+                  candidates = allRecordsIndexed.filter(r =>
+                    r.sku_id === skuId && (remainingQtyMap.get(r._binKey) || 0) > 0
+                  );
                 }
-                return chosenList.map(rec => {
-                  const unitCf = cfBySku.get(rec.sku_id) || (Number(rec.qty || 0) > 0 ? Number(rec.total_cubic_feet || 0) / Number(rec.qty) : 0.04);
-                  return {
+                // 嚴格依庫齡由大到小 (FIFO)，同庫齡再依庫存數量由少到多（優先清零零散格）
+                candidates.sort((a, b) =>
+                  (Number(b.age || 0) - Number(a.age || 0)) ||
+                  ((remainingQtyMap.get(a._binKey) || 0) - (remainingQtyMap.get(b._binKey) || 0))
+                );
+
+                const allocations = [];
+                let remain = Math.max(1, Math.round(Number(needQty || 1)));
+                for (let i = 0; i < candidates.length && remain > 0; i++) {
+                  const rec = candidates[i];
+                  const avail = remainingQtyMap.get(rec._binKey) || 0;
+                  if (avail <= 0) continue;
+                  const take = Math.min(avail, remain);
+                  remainingQtyMap.set(rec._binKey, avail - take);
+                  remain -= take;
+
+                  const unitCf = cfBySku.get(skuId) || (Number(rec.qty || 0) > 0 ? Number(rec.total_cubic_feet || 0) / Number(rec.qty) : 0.05);
+                  allocations.push({
                     ...rec,
-                    order_qty: modePreset === 'SMALL' ? 1 : Math.ceil(Math.random() * 2),
-                    unit_cf: Number(unitCf.toFixed(4))
-                  };
-                });
+                    order_qty: take,
+                    unit_cf: Number(unitCf.toFixed(4)),
+                    isSplit: allocations.length > 0
+                  });
+                }
+                return allocations;
               };
 
-              const { orders: rawOrders, preset, items } = req.body || {};
+              const smallPool = allRecordsIndexed.filter(r => r.volume_type === '小材積' && r.floor === '7F');
+              const largePool = allRecordsIndexed.filter(r => r.volume_type === '大材積' || r.volume_type === '超大材');
+              const crossFloorPool = allRecordsIndexed.filter(r => r.floor !== '7F' && r.floor !== '1F');
+
+              const pickRandomSkus = (arr, n) => {
+                const seen = new Set();
+                const uniqueList = [];
+                for (const r of arr) {
+                  if (!seen.has(r.sku_id) && (remainingQtyMap.get(r._binKey) || 0) > 0) {
+                    seen.add(r.sku_id);
+                    uniqueList.push(r.sku_id);
+                  }
+                }
+                const copy = [...uniqueList];
+                const chosen = [];
+                while (copy.length > 0 && chosen.length < n) {
+                  const idx = Math.floor(Math.random() * copy.length);
+                  chosen.push(copy.splice(idx, 1)[0]);
+                }
+                return chosen;
+              };
+
               let rawOrderQueue = [];
 
-              if (Array.isArray(rawOrders) && rawOrders.length > 0) {
+              if (mode === 'CONDITIONAL') {
+                const clampedOrderCnt = Math.min(20, Math.max(1, Number(orderCount || 1)));
+                const clampedMaxItems = Math.min(100, Math.max(1, Number(maxItemsPerOrder || 20)));
+                const clampedMaxPcs = Math.min(20, Math.max(1, Number(maxPcsPerItem || 10)));
+                const floorList = Array.isArray(selectedFloors) && selectedFloors.length > 0
+                  ? selectedFloors.map(f => String(f).trim())
+                  : ['7F'];
+                const allowedFloorSet = new Set(floorList);
+
+                for (let o = 0; o < clampedOrderCnt; o++) {
+                  const targetFloorsForThisOrder = allowCrossFloor
+                    ? allowedFloorSet
+                    : new Set([floorList[o % floorList.length]]);
+
+                  let pool = allRecordsIndexed.filter(r => targetFloorsForThisOrder.has(String(r.floor || '').trim()));
+                  if (lineType === 'SMALL') {
+                    const sp = pool.filter(r => r.volume_type === '小材積');
+                    if (sp.length > 0) pool = sp;
+                  } else if (lineType === 'LARGE') {
+                    const lp = pool.filter(r => r.volume_type === '大材積' || r.volume_type === '超大材');
+                    if (lp.length > 0) pool = lp;
+                  }
+                  if (pool.length === 0) pool = allRecordsIndexed;
+
+                  const itemCnt = Math.min(clampedMaxItems, Math.max(1, Math.ceil(Math.random() * clampedMaxItems)));
+                  const skuIds = pickRandomSkus(pool, itemCnt);
+                  const allocatedItems = [];
+                  skuIds.forEach(skuId => {
+                    const needQty = Math.max(1, Math.ceil(Math.random() * clampedMaxPcs));
+                    allocatedItems.push(...allocateSkuWithFifo(skuId, needQty, targetFloorsForThisOrder));
+                  });
+
+                  if (allocatedItems.length > 0) {
+                    rawOrderQueue.push({
+                      orderNo: `撿貨單 #${o + 1}`,
+                      items: allocatedItems
+                    });
+                  }
+                }
+              } else if (Array.isArray(rawOrders) && rawOrders.length > 0) {
                 rawOrders.forEach((ord, idx) => {
-                  const resolvedItems = [];
+                  const allocatedItems = [];
                   (ord.items || []).forEach(it => {
                     const sku = String(it.sku_id || '').trim();
                     const qty = Math.max(1, Number(it.qty || 1));
-                    const matched = pickableRecords.find(r => r.sku_id === sku) || records.find(r => r.sku_id === sku);
-                    if (matched) {
-                      const unitCf = cfBySku.get(sku) || (Number(matched.qty || 0) > 0 ? Number(matched.total_cubic_feet || 0) / Number(matched.qty) : 0.05);
-                      resolvedItems.push({ ...matched, order_qty: qty, unit_cf: Number(unitCf.toFixed(4)) });
-                    }
+                    allocatedItems.push(...allocateSkuWithFifo(sku, qty, null));
                   });
-                  if (resolvedItems.length > 0) {
-                    rawOrderQueue.push({ orderNo: ord.orderNo || `訂單 #${idx + 1}`, items: resolvedItems });
+                  if (allocatedItems.length > 0) {
+                    rawOrderQueue.push({ orderNo: ord.orderNo || `訂單 #${idx + 1}`, items: allocatedItems });
                   }
                 });
               } else if (Array.isArray(items) && items.length > 0) {
-                const resolvedItems = [];
+                const allocatedItems = [];
                 items.forEach(it => {
                   const sku = String(it.sku_id || '').trim();
                   const qty = Math.max(1, Number(it.qty || 1));
-                  const matched = pickableRecords.find(r => r.sku_id === sku) || records.find(r => r.sku_id === sku);
-                  if (matched) {
-                    const unitCf = cfBySku.get(sku) || (Number(matched.qty || 0) > 0 ? Number(matched.total_cubic_feet || 0) / Number(matched.qty) : 0.05);
-                    resolvedItems.push({ ...matched, order_qty: qty, unit_cf: Number(unitCf.toFixed(4)) });
-                  }
+                  allocatedItems.push(...allocateSkuWithFifo(sku, qty, null));
                 });
-                if (resolvedItems.length > 0) {
-                  rawOrderQueue.push({ orderNo: '訂單 #1', items: resolvedItems });
+                if (allocatedItems.length > 0) {
+                  rawOrderQueue.push({ orderNo: '訂單 #1', items: allocatedItems });
                 }
               } else {
                 const modePreset = String(preset || 'MIXED').toUpperCase();
+                const buildPresetItems = (mp) => {
+                  let skuIds = [];
+                  if (mp === 'SMALL') skuIds = pickRandomSkus(smallPool.length > 0 ? smallPool : allRecordsIndexed, 3);
+                  else if (mp === 'LARGE') skuIds = [...pickRandomSkus(largePool.length > 0 ? largePool : allRecordsIndexed, 2), ...pickRandomSkus(smallPool, 1)];
+                  else skuIds = [...pickRandomSkus(smallPool, 2), ...pickRandomSkus(crossFloorPool.length > 0 ? crossFloorPool : allRecordsIndexed, 2)];
+
+                  const out = [];
+                  skuIds.forEach(skuId => {
+                    const qty = mp === 'SMALL' ? 1 : Math.ceil(Math.random() * 2);
+                    out.push(...allocateSkuWithFifo(skuId, qty, null));
+                  });
+                  return out;
+                };
+
                 if (modePreset === 'BATCH_3') {
                   rawOrderQueue = [
-                    { orderNo: '訂單 #1 (小線單)', items: buildOrderItemsFromPreset('SMALL') },
-                    { orderNo: '訂單 #2 (大線單)', items: buildOrderItemsFromPreset('LARGE') },
-                    { orderNo: '訂單 #3 (跨樓層單)', items: buildOrderItemsFromPreset('MULTI_FLOOR') }
+                    { orderNo: '訂單 #1 (小線單)', items: buildPresetItems('SMALL') },
+                    { orderNo: '訂單 #2 (大線單)', items: buildPresetItems('LARGE') },
+                    { orderNo: '訂單 #3 (跨樓層單)', items: buildPresetItems('MULTI_FLOOR') }
                   ];
                 } else {
-                  rawOrderQueue = [
-                    { orderNo: '訂單 #1', items: buildOrderItemsFromPreset(modePreset) }
-                  ];
+                  rawOrderQueue = [{ orderNo: '訂單 #1', items: buildPresetItems(modePreset) }];
                 }
               }
 
@@ -771,25 +859,44 @@ module.exports = function mountSimRoutes(router, db, h) {
                 return res.status(400).json({ success: false, message: '找不到符合條件的可撿貨商品' });
               }
 
-              const floorPriority = { '7F': 1, '6F': 2, '8F': 3, '4F': 4, '3F': 5, '2F東': 6, '2F西': 7 };
-              const orderQueue = [];
-              rawOrderQueue.forEach((rawOrd) => {
-                const byFloor = new Map();
-                rawOrd.items.forEach(it => {
-                  const fl = String(it.floor || '7F').trim();
-                  if (!byFloor.has(fl)) byFloor.set(fl, []);
-                  byFloor.get(fl).push(it);
-                });
-                const floors = Array.from(byFloor.keys()).sort((a, b) => (floorPriority[a] || 99) - (floorPriority[b] || 99));
-                floors.forEach(fl => {
-                  orderQueue.push({
-                    orderNo: floors.length > 1 ? `${rawOrd.orderNo} [${fl}獨立揀貨單]` : rawOrd.orderNo,
-                    parentOrderNo: rawOrd.orderNo,
-                    targetFloor: fl,
-                    items: byFloor.get(fl)
+              // ===== 彙整單模式：把全部訂單的同儲位同商品先合併加總，排出「只走一趟從頭撿到尾」的動線 =====
+              let orderQueue = [];
+              if (consolidateBatch) {
+                const mergedMap = new Map();
+                rawOrderQueue.forEach(rawOrd => {
+                  rawOrd.items.forEach(it => {
+                    const key = `${it.floor || '7F'}|${it.bin_code || ''}|${it.sku_id}`;
+                    if (!mergedMap.has(key)) {
+                      mergedMap.set(key, { ...it, order_qty: 0 });
+                    }
+                    mergedMap.get(key).order_qty += Number(it.order_qty || 0);
                   });
                 });
-              });
+                orderQueue = [{
+                  orderNo: `彙整總單 (含 ${rawOrderQueue.length} 張單)`,
+                  isConsolidated: true,
+                  items: Array.from(mergedMap.values())
+                }];
+              } else {
+                const floorPriority = { '7F': 1, '6F': 2, '8F': 3, '4F': 4, '3F': 5, '2F東': 6, '2F西': 7 };
+                rawOrderQueue.forEach((rawOrd) => {
+                  const byFloor = new Map();
+                  rawOrd.items.forEach(it => {
+                    const fl = String(it.floor || '7F').trim();
+                    if (!byFloor.has(fl)) byFloor.set(fl, []);
+                    byFloor.get(fl).push(it);
+                  });
+                  const floors = Array.from(byFloor.keys()).sort((a, b) => (floorPriority[a] || 99) - (floorPriority[b] || 99));
+                  floors.forEach(fl => {
+                    orderQueue.push({
+                      orderNo: floors.length > 1 ? `${rawOrd.orderNo} [${fl}獨立揀貨單]` : rawOrd.orderNo,
+                      parentOrderNo: rawOrd.orderNo,
+                      targetFloor: fl,
+                      items: byFloor.get(fl)
+                    });
+                  });
+                });
+              }
 
               const ZONE_X_OFFSET_7F = { A: 0, B: 60, C: 120, D: 180 };
               const SMALL_LINE_MAX_CF = Number(((30 * 21 * 39) / 27000).toFixed(4));
@@ -1032,7 +1139,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                 return { floor: fl, x: idx * 60 + 28.0, y: 12.0 };
               };
 
-              // ===== 讀取平面圖編輯器設定的 7F 節點與路線（並轉換為全樓層 SVG 座標） =====
               const ZONE_X_OFFSET_7F_MAP = { '7F-A': 0, '7F-B': 60, '7F-C': 120, '7F-D': 180 };
               const toGlobal7F = (zoneId, rx, ry) => {
                 const baseZ = String(zoneId || '7F-B').replace(/-STORAGE$/, '');
@@ -1058,7 +1164,6 @@ module.exports = function mountSimRoutes(router, db, h) {
               const customSmallPackWp = allWps7F.find(w => w.type === 'PACK_SMALL');
               const customLargePackWp = allWps7F.find(w => w.type === 'PACK_LARGE');
 
-              // 建立 7F 路線網路圖（支援端點、T字接合、十字交叉自動切開接通）
               const rawSegments = [];
               allRoutes7F.forEach(rt => {
                 for (let i = 0; i < rt.gPoints.length - 1; i++) {
@@ -1120,7 +1225,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                 }
               });
 
-              // 自動焊合跨區之間「差一點點沒接上」的水平/垂直通道端點（距離 <= 3.5m）
               for (let i = 0; i < graphNodes.length; i++) {
                 for (let j = i + 1; j < graphNodes.length; j++) {
                   const d = Math.hypot(graphNodes[j].x - graphNodes[i].x, graphNodes[j].y - graphNodes[i].y);
@@ -1130,7 +1234,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                 }
               }
 
-              // Dijkstra 最短路徑（放寬終點吸附上限，避免 D 區未畫滿線時退回穿過出貨區的舊規則）
               const findCustomPath7F = (p1, p2) => {
                 if (graphNodes.length < 2) return null;
                 let startIdx = 0, endIdx = 0, minD1 = Infinity, minD2 = Infinity;
@@ -1261,7 +1364,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                 const waitSec = h.getFloorElevatorSec(fl, settings);
                 const wantSide = (fl.includes('西') || fl === '3F') ? 'WEST' : (fl.includes('東') ? 'EAST' : '');
 
-                // 1. 優先比對「目標樓層 + 同區 + 同側別(東/西)」的 7F 電梯
                 const customElev = allWps7F.find(w =>
                   w.type === 'ELEVATOR' &&
                   Array.isArray(w.targetFloors) &&
@@ -1465,7 +1567,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                     ordIdx,
                     ord.orderNo,
                     it.loc,
-                    `📦 [${ord.orderNo}] 7F 揀貨 (${idx + 1}/${items7F.length})${aisleHint}：${it.bin_code}｜${it.sku_name} ×${it.order_qty}`,
+                    `📦 [${ord.orderNo}] 7F 揀貨 (${idx + 1}/${items7F.length})${aisleHint}：${it.bin_code}｜${it.sku_name} ×${it.order_qty}${it.isSplit ? ' [拆單補撿]' : ''}`,
                     it,
                     pickSecPerItem
                   );
@@ -1513,7 +1615,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                       ordIdx,
                       ord.orderNo,
                       { floor: it.loc.floor, x: it.loc.x, y: it.loc.y },
-                      `📦 [${ord.orderNo}] ${it.loc.floor} 揀貨 (${idx + 1}/${groupList.length})：${it.bin_code}｜${it.sku_name} ×${it.order_qty}`,
+                      `📦 [${ord.orderNo}] ${it.loc.floor} 揀貨 (${idx + 1}/${groupList.length})：${it.bin_code}｜${it.sku_name} ×${it.order_qty}${it.isSplit ? ' [拆單補撿]' : ''}`,
                       it,
                       pickSecPerItem
                     );

@@ -3,28 +3,143 @@
   <div class="sim-lab-wrap">
     <!-- ==================== 視角 1：模擬多筆下單購買 ＋ 動態撿貨路線 ==================== -->
     <div v-if="subView === 'ROUTE'" class="route-workspace">
-      <!-- 左側：多筆訂單佇列建構面板 -->
+      <!-- 左側：3大模式撿貨單建構面板 -->
       <div class="order-builder-panel">
         <div class="panel-head" style="display: flex; justify-content: space-between; align-items: center;">
-          <span>🛒 模擬下訂單購買（支援多筆訂單）</span>
-          <el-button size="mini" type="primary" plain @click="addNewOrderTab">+ 新增訂單</el-button>
+          <span>🛒 模擬下訂單購買（支援 FIFO 跨儲位）</span>
+          <div style="display: flex; gap: 6px;">
+            <el-button v-if="orderResult" size="mini" type="danger" plain @click="clearSimulation">🗑️ 清除</el-button>
+            <el-button v-if="orderMode === 'MANUAL'" size="mini" type="primary" plain @click="addNewOrderTab">+ 新增訂單</el-button>
+          </div>
         </div>
 
-        <!-- 快速隨機生成按鈕 -->
-        <div class="preset-btn-group">
-          <el-button size="mini" type="primary" plain :loading="simLoading" @click="runPresetOrder('SMALL')">
-            🎲 單筆小線
-          </el-button>
-          <el-button size="mini" type="warning" plain :loading="simLoading" @click="runPresetOrder('LARGE')">
-            📦 單筆大線
-          </el-button>
-          <el-button size="mini" type="success" plain :loading="simLoading" @click="runPresetOrder('BATCH_3')">
-            🔥 一次生成3筆混合單
+        <!-- 3 大模式切換列 -->
+        <div class="mode-switch-bar">
+          <el-radio-group v-model="orderMode" size="mini" style="width: 100%; display: flex;">
+            <el-radio-button label="MANUAL" style="flex: 1;">1. 輸入ID</el-radio-button>
+            <el-radio-button label="CONDITIONAL" style="flex: 1;">2. 條件式</el-radio-button>
+            <el-radio-button label="RANDOM" style="flex: 1;">3. 隨機</el-radio-button>
+          </el-radio-group>
+        </div>
+
+        <!-- 模式 2：條件式產生設定區 -->
+        <div v-if="orderMode === 'CONDITIONAL'" class="cond-form-box">
+          <div class="cond-row">
+            <span class="cond-label">撿貨選擇</span>
+            <el-radio-group v-model="condForm.lineType" size="mini">
+              <el-radio-button label="SMALL">小線</el-radio-button>
+              <el-radio-button label="LARGE">大線</el-radio-button>
+              <el-radio-button label="MIXED">混單(大+小)</el-radio-button>
+            </el-radio-group>
+          </div>
+
+          <div class="cond-row">
+            <span class="cond-label">跨樓層</span>
+            <el-switch
+              v-model="condForm.allowCrossFloor"
+              active-text="跨樓層"
+              inactive-text="單樓層"
+              size="small"
+            />
+          </div>
+
+          <div class="cond-row-col">
+            <span class="cond-label">勾選樓層：</span>
+            <el-checkbox-group v-model="condForm.floors" size="mini" class="floor-check-group">
+              <el-checkbox-button v-for="fl in condFloorOptions" :key="fl" :label="fl">{{ fl }}</el-checkbox-button>
+            </el-checkbox-group>
+          </div>
+
+          <div class="cond-grid-3">
+            <div class="cg-item">
+              <span class="cg-label">撿貨單(張)</span>
+              <el-input-number v-model="condForm.orderCount" :min="1" :max="20" size="mini" controls-position="right" style="width: 100%;" />
+            </div>
+            <div class="cg-item">
+              <span class="cg-label">品項上限(品)</span>
+              <el-input-number v-model="condForm.maxItemsPerOrder" :min="1" :max="100" size="mini" controls-position="right" style="width: 100%;" />
+            </div>
+            <div class="cg-item">
+              <span class="cg-label">PCS上限</span>
+              <el-input-number v-model="condForm.maxPcsPerItem" :min="1" :max="20" size="mini" controls-position="right" style="width: 100%;" />
+            </div>
+          </div>
+
+          <el-button
+            type="success"
+            size="small"
+            style="width: 100%; font-weight: bold; margin-top: 4px;"
+            :loading="simLoading"
+            :disabled="condForm.floors.length === 0"
+            @click="runConditionalOrders"
+          >
+            ⚡ 依條件產生撿貨單（FIFO 庫齡優先）
           </el-button>
         </div>
 
-        <!-- 多筆訂單頁籤切換列 -->
-        <div class="order-tabs-bar">
+        <!-- 模式 3：隨機產生區 -->
+        <div v-else-if="orderMode === 'RANDOM'" class="cond-form-box">
+          <div class="random-tip">
+            不設定複雜條件，系統將自動隨機抽取商品與數量，並一律套用 <strong>FIFO 庫齡優先＋自動跨儲位扣減</strong> 邏輯。
+          </div>
+          <div class="preset-btn-group" style="padding: 4px 0 0; border-bottom: none;">
+            <el-button size="mini" type="primary" plain :loading="simLoading" @click="runPresetOrder('SMALL')">
+              🎲 單筆小線
+            </el-button>
+            <el-button size="mini" type="warning" plain :loading="simLoading" @click="runPresetOrder('LARGE')">
+              📦 單筆大線
+            </el-button>
+            <el-button size="mini" type="success" plain :loading="simLoading" @click="runPresetOrder('BATCH_3')">
+              🔥 隨機3筆混合單
+            </el-button>
+          </div>
+        </div>
+
+        <!-- 模式 1：輸入 ID / 多筆訂單頁籤 -->
+        <template v-else>
+          <div class="order-tabs-bar">
+            <div
+              v-for="(ord, oIdx) in orderDrafts"
+              :key="ord.id"
+              class="ord-tab-pill"
+              :class="{ active: activeDraftIdx === oIdx }"
+              @click="activeDraftIdx = oIdx"
+            >
+              <span class="ord-dot" :style="{ background: orderColors[oIdx % orderColors.length] }"></span>
+              <span>{{ ord.orderNo }} ({{ ord.items.length }})</span>
+              <span
+                v-if="orderDrafts.length > 1"
+                class="ord-close"
+                @click.stop="removeOrderTab(oIdx)"
+              >×</span>
+            </div>
+          </div>
+
+          <div class="sku-picker-box">
+            <el-select
+              v-model="selectedSkuToAdd"
+              filterable
+              clearable
+              size="mini"
+              :placeholder="`搜尋商品ID加入【${currentDraft.orderNo}】...`"
+              style="flex: 1; min-width: 0;"
+            >
+              <el-option
+                v-for="s in skuOptions.slice(0, 300)"
+                :key="s.sku_id"
+                :label="s.label"
+                :value="s.sku_id"
+              />
+            </el-select>
+            <el-input-number v-model="addQty" :min="1" :max="20" size="mini" style="width: 74px;" />
+            <el-button size="mini" type="primary" :disabled="!selectedSkuToAdd" @click="addCartItem">
+              +加入
+            </el-button>
+          </div>
+        </template>
+
+        <!-- 產生結果後的頁籤列（模式2、模式3產生完也能點選查看各張單） -->
+        <div v-if="orderMode !== 'MANUAL' && orderDrafts.some(o => o.items.length > 0)" class="order-tabs-bar">
           <div
             v-for="(ord, oIdx) in orderDrafts"
             :key="ord.id"
@@ -34,59 +149,33 @@
           >
             <span class="ord-dot" :style="{ background: orderColors[oIdx % orderColors.length] }"></span>
             <span>{{ ord.orderNo }} ({{ ord.items.length }})</span>
-            <span
-              v-if="orderDrafts.length > 1"
-              class="ord-close"
-              @click.stop="removeOrderTab(oIdx)"
-            >×</span>
           </div>
         </div>
 
-        <!-- 手動搜尋挑品加入目前選中的訂單 -->
-        <div class="sku-picker-box">
-          <el-select
-            v-model="selectedSkuToAdd"
-            filterable
-            clearable
-            size="mini"
-            :placeholder="`搜尋商品加入【${currentDraft.orderNo}】...`"
-            style="flex: 1; min-width: 0;"
-          >
-            <el-option
-              v-for="s in skuOptions.slice(0, 300)"
-              :key="s.sku_id"
-              :label="s.label"
-              :value="s.sku_id"
-            />
-          </el-select>
-          <el-input-number v-model="addQty" :min="1" :max="50" size="mini" style="width: 78px;" />
-          <el-button size="mini" type="primary" :disabled="!selectedSkuToAdd" @click="addCartItem">
-            +加入
-          </el-button>
-        </div>
-
-        <!-- 目前訂單的商品明細 -->
+        <!-- 目前訂單的商品明細（含跨儲位拆單標籤） -->
         <div class="cart-list">
           <div v-if="currentDraft.items.length === 0" class="empty-cart-tip">
-            請搜尋商品加入【{{ currentDraft.orderNo }}】，或點上方「🔥 一次生成3筆混合單」直接開始多筆模擬！
+            請選擇上方模式產生撿貨單，系統將自動依 <strong>庫齡優先 (FIFO)</strong> 並於儲位數量不足時 <strong>自動拆單至下一儲位</strong>！
           </div>
-          <div v-for="(item, idx) in currentDraft.items" :key="item.sku_id + idx" class="cart-item-row">
+          <div v-for="(item, idx) in currentDraft.items" :key="item.sku_id + '-' + (item.bin_code || '') + '-' + idx" class="cart-item-row">
             <div class="ci-main">
               <div class="ci-title">{{ item.sku_id }}｜{{ item.sku_name }}</div>
               <div class="ci-meta">
                 樓層：<strong class="text-blue">{{ item.floor || '7F' }}</strong>
                 ｜儲位：<strong class="text-yellow">{{ item.bin_code || '-' }}</strong>
-                <span v-if="item.line_cf">｜佔才數：{{ item.line_cf }} 才</span>
+                <span v-if="item.age !== undefined && item.age !== null">｜庫齡：<strong class="text-green">{{ item.age }}天</strong></span>
+                <span v-if="item.isSplit">｜<strong class="text-orange">拆單補撿</strong></span>
               </div>
             </div>
             <div class="ci-actions">
-              <el-input-number v-model="item.qty" :min="1" :max="99" size="mini" style="width: 74px;" />
-              <el-button size="mini" type="danger" icon="el-icon-delete" circle @click="currentDraft.items.splice(idx, 1)" />
+              <el-input-number v-if="orderMode === 'MANUAL'" v-model="item.qty" :min="1" :max="20" size="mini" style="width: 72px;" />
+              <span v-else class="pick-qty-badge">{{ item.qty }} PCS</span>
+              <el-button v-if="orderMode === 'MANUAL'" size="mini" type="danger" icon="el-icon-delete" circle @click="currentDraft.items.splice(idx, 1)" />
             </div>
           </div>
         </div>
 
-        <div class="cart-footer">
+        <div v-if="orderMode === 'MANUAL'" class="cart-footer">
           <el-button
             type="success"
             size="small"
@@ -102,7 +191,7 @@
         <!-- 各筆訂單分流與耗時摘要 -->
         <div v-if="orderResult" class="order-result-card">
           <div class="or-total-head">
-            共 <strong>{{ orderResult.orderSummary.orderCount }} 筆揀貨單</strong>
+            共 <strong>{{ orderResult.orderSummary.orderCount }} {{ isConsolidatedMode ? '張彙整總單' : '筆揀貨單' }}</strong>
             ｜總步行 <strong class="text-blue">{{ orderResult.orderSummary.totalDistanceM }} m</strong>
             ｜總耗時 <strong class="text-green">{{ formatSec(orderResult.orderSummary.totalDurationSec) }}</strong>
           </div>
@@ -154,6 +243,7 @@
                 {{ isPlaying ? '⏸ 暫停' : '▶ 播放' }}
               </el-button>
               <el-button size="mini" plain @click="resetAnimation">⏮ 重播</el-button>
+              <el-button size="mini" type="danger" plain @click="clearSimulation">🗑️ 清除</el-button>
               <el-select v-model="playSpeed" size="mini" style="width: 88px;">
                 <el-option label="0.5x 慢速" :value="0.5" />
                 <el-option label="1x 步行" :value="1" />
@@ -647,7 +737,7 @@
 
 <script>
 import axios from 'axios'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
 import { FLOOR_2F } from '../utils/floors/floor2F.js'
 import { FLOOR_3F } from '../utils/floors/floor3F.js'
@@ -671,6 +761,17 @@ export default {
   },
   data() {
     return {
+      orderMode: 'CONDITIONAL',
+      isConsolidatedMode: false,
+      condFloorOptions: ['2F東', '2F西', '3F', '4F', '6F', '7F', '8F'],
+      condForm: {
+        lineType: 'MIXED',
+        allowCrossFloor: true,
+        floors: ['7F'],
+        orderCount: 3,
+        maxItemsPerOrder: 20,
+        maxPcsPerItem: 10
+      },
       skuOptions: [],
       selectedSkuToAdd: '',
       addQty: 1,
@@ -1175,16 +1276,119 @@ export default {
       this.selectedSkuToAdd = ''
       this.addQty = 1
     },
-    async runPresetOrder(preset) {
+    clearSimulation() {
+      this.stopTimer()
+      this.orderResult = null
+      this.isConsolidatedMode = false
+      this.currentStepIdx = 0
+      this.stepElapsedSec = 0
+      this.orderDrafts = [{ id: Date.now(), orderNo: '訂單 #1', items: [] }]
+      this.activeDraftIdx = 0
+      this.resetViewTransform()
+      ElMessage.info('已清除當下的模擬撿貨路線')
+    },
+    async askForConsolidation(ordersPayload) {
+      if (!ordersPayload || ordersPayload.length < 2) {
+        this.isConsolidatedMode = false
+        return
+      }
+      try {
+        await ElMessageBox.confirm(
+          `已成功產生 ${ordersPayload.length} 張撿貨單！\n是否要將這些單據合併產生一張「彙整總單」？\n（彙整單會先加總同儲位數量，並依動線從頭撿到尾，不逐張折返跑）`,
+          '📋 是否產生彙整單？',
+          {
+            confirmButtonText: '✔ 產生彙整單（從頭撿到尾）',
+            cancelButtonText: '維持逐張撿貨',
+            type: 'info'
+          }
+        )
+        this.simLoading = true
+        const res = await axios.post('/api/storage-accuracy/simulate-order', {
+          orders: ordersPayload,
+          consolidateBatch: true,
+          fifoPriority: true,
+          allowSplitBin: true
+        })
+        if (res.data?.success) {
+          this.isConsolidatedMode = true
+          this.orderResult = res.data
+          this.startAnimation()
+          ElMessage.success('📋 已產生彙整總單，並以單一動線從頭撿到尾！')
+        }
+      } catch (e) {
+        this.isConsolidatedMode = false
+      } finally {
+        this.simLoading = false
+      }
+    },
+    async runConditionalOrders() {
       this.simLoading = true
+      this.isConsolidatedMode = false
       this.stopTimer()
       try {
-        const res = await axios.post('/api/storage-accuracy/simulate-order', { preset })
+        const res = await axios.post('/api/storage-accuracy/simulate-order', {
+          mode: 'CONDITIONAL',
+          lineType: this.condForm.lineType,
+          allowCrossFloor: this.condForm.allowCrossFloor,
+          floors: this.condForm.floors,
+          orderCount: this.condForm.orderCount,
+          maxItemsPerOrder: this.condForm.maxItemsPerOrder,
+          maxPcsPerItem: this.condForm.maxPcsPerItem,
+          fifoPriority: true,
+          allowSplitBin: true
+        })
+        if (res.data?.success) {
+          this.orderResult = res.data
+          this.orderDrafts = (res.data.orders || []).map((ord, idx) => ({
+            id: Date.now() + idx,
+            orderNo: ord.orderNo,
+            items: (ord.items || []).map(it => ({
+              sku_id: it.sku_id,
+              sku_name: it.sku_name,
+              qty: it.order_qty,
+              floor: it.floor,
+              bin_code: it.bin_code,
+              age: it.age,
+              isSplit: Boolean(it.isSplit),
+              line_cf: it.line_cf
+            }))
+          }))
+          this.activeDraftIdx = 0
+          this.startAnimation()
+          await this.askForConsolidation(
+            this.orderDrafts.map(o => ({ orderNo: o.orderNo, items: o.items.map(c => ({ sku_id: c.sku_id, qty: c.qty })) }))
+          )
+        }
+      } catch (e) {
+        ElMessage.error(e.response?.data?.message || '條件式產生失敗：' + e.message)
+      } finally {
+        this.simLoading = false
+      }
+    },
+    async runPresetOrder(preset) {
+      this.simLoading = true
+      this.isConsolidatedMode = false
+      this.stopTimer()
+      try {
+        const res = await axios.post('/api/storage-accuracy/simulate-order', {
+          preset,
+          fifoPriority: true,
+          allowSplitBin: true
+        })
         if (res.data?.success) {
           this.orderResult = res.data
           this.orderDrafts = (res.data.orders || []).map((ord, idx) => ({
             id: Date.now() + idx, orderNo: ord.orderNo,
-            items: (ord.items || []).map(it => ({ sku_id: it.sku_id, sku_name: it.sku_name, qty: it.order_qty, floor: it.floor, bin_code: it.bin_code, line_cf: it.line_cf }))
+            items: (ord.items || []).map(it => ({
+              sku_id: it.sku_id,
+              sku_name: it.sku_name,
+              qty: it.order_qty,
+              floor: it.floor,
+              bin_code: it.bin_code,
+              age: it.age,
+              isSplit: Boolean(it.isSplit),
+              line_cf: it.line_cf
+            }))
           }))
           this.activeDraftIdx = 0
           this.startAnimation()
@@ -1199,14 +1403,28 @@ export default {
       const validOrders = this.orderDrafts.filter(o => o.items.length > 0).map(o => ({ orderNo: o.orderNo, items: o.items.map(c => ({ sku_id: c.sku_id, qty: c.qty })) }))
       if (validOrders.length === 0) return
       this.simLoading = true
+      this.isConsolidatedMode = false
       this.stopTimer()
       try {
-        const res = await axios.post('/api/storage-accuracy/simulate-order', { orders: validOrders })
+        const res = await axios.post('/api/storage-accuracy/simulate-order', {
+          orders: validOrders,
+          fifoPriority: true,
+          allowSplitBin: true
+        })
         if (res.data?.success) {
           this.orderResult = res.data
           this.orderDrafts = (res.data.orders || []).map((ord, idx) => ({
             id: Date.now() + idx, orderNo: ord.orderNo,
-            items: (ord.items || []).map(it => ({ sku_id: it.sku_id, sku_name: it.sku_name, qty: it.order_qty, floor: it.floor, bin_code: it.bin_code, line_cf: it.line_cf }))
+            items: (ord.items || []).map(it => ({
+              sku_id: it.sku_id,
+              sku_name: it.sku_name,
+              qty: it.order_qty,
+              floor: it.floor,
+              bin_code: it.bin_code,
+              age: it.age,
+              isSplit: Boolean(it.isSplit),
+              line_cf: it.line_cf
+            }))
           }))
           this.startAnimation()
         }
@@ -1280,6 +1498,17 @@ export default {
 .route-workspace { flex: 1; display: grid; grid-template-columns: 390px 1fr; gap: 10px; min-height: 540px; }
 .order-builder-panel, .route-canvas-panel { background: #1e293b; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
 .panel-head { background: #0f172a; padding: 8px 12px; font-size: 13px; font-weight: bold; border-bottom: 1px solid #334155; }
+.mode-switch-bar { padding: 8px; border-bottom: 1px solid #334155; background: #0f172a; }
+.cond-form-box { padding: 10px; border-bottom: 1px solid #334155; display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+.cond-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cond-row-col { display: flex; flex-direction: column; gap: 4px; }
+.cond-label { color: #cbd5e1; font-weight: bold; font-size: 11.5px; }
+.floor-check-group { display: flex; flex-wrap: wrap; gap: 2px; }
+.cond-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.cg-item { display: flex; flex-direction: column; gap: 3px; }
+.cg-label { font-size: 10.5px; color: #94a3b8; text-align: center; }
+.random-tip { font-size: 11.5px; color: #94a3b8; line-height: 1.5; background: rgba(15, 23, 42, 0.7); padding: 6px 8px; border-radius: 6px; border: 1px dashed #475569; }
+.pick-qty-badge { background: rgba(56, 189, 248, 0.16); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.45); padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: bold; }
 .preset-btn-group { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border-bottom: 1px solid #334155; }
 .preset-btn-group .el-button { margin-left: 0 !important; flex: 1 1 auto; }
 .order-tabs-bar { display: flex; flex-wrap: wrap; gap: 5px; padding: 6px 8px; background: #0f172a; border-bottom: 1px solid #334155; }
