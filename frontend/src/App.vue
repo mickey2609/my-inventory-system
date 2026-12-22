@@ -261,6 +261,34 @@
     >
       {{ deploying ? '⏳ 部署中...' : '🚀 上傳部署' }}
     </button>
+
+    <!-- 本機一鍵部署：進度條 + 即時終端機彈窗 -->
+    <el-dialog
+      v-model="showDeployTerminal"
+      title="🚀 本機一鍵部署即時進度"
+      width="740px"
+      :close-on-click-modal="false"
+      :show-close="!deploying"
+    >
+      <div style="margin-bottom: 10px;">
+        <div style="font-size: 12.5px; color: #38bdf8; margin-bottom: 6px; font-weight: bold;">
+          {{ deployStageText }}
+        </div>
+        <el-progress
+          :percentage="deployPercent"
+          :status="deployStatus"
+          :stroke-width="14"
+          :striped="deploying"
+          :striped-flow="deploying"
+        />
+      </div>
+      <pre ref="deployLogBox" class="deploy-terminal-box">{{ deployLogs }}</pre>
+      <template #footer>
+        <el-button type="primary" :disabled="deploying" @click="showDeployTerminal = false">
+          {{ deploying ? '⏳ 部署執行中...' : '關閉視窗' }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -385,6 +413,11 @@ export default {
       appVersion: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v2026.10.21',
       isLocalDev: window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1',
       deploying: false,
+      showDeployTerminal: false,
+      deployLogs: '',
+      deployPercent: 0,
+      deployStatus: '',
+      deployStageText: '準備開始部署...',
       isLoggedIn: false, isGuestMode: false, currentUser: '', currentUsername: '', currentUserRole: 'user', loginLoading: false, savingConfig: false,
       savingExportConfig: false, currentUserPermissions: [],
       showUnifiedDrawer: false, showSearchModal: false, showParamMenuDialog: false, showWidthConfigDialog: false,
@@ -567,32 +600,82 @@ export default {
       if (!this.isLocalDev || !this.isSysAdmin) return;
       try {
         const { value } = await ElMessageBox.prompt(
-          '請輸入本次上傳的 Commit 說明（確定後將自動執行 build → git push → deploy.ps1）：',
+          '請輸入本次上傳的 Commit 說明（確定後將開啟進度條與即時終端機）：',
           '🚀 本機一鍵上傳部署',
           {
             confirmButtonText: '開始部署',
             cancelButtonText: '取消',
-            inputPlaceholder: '例如：修正 3F 走道與開放訪客直達',
+            inputPlaceholder: '例如：修正 3F 走道與快捷鍵拖曳',
             inputValue: `update: ${new Date().toLocaleDateString('zh-TW')} 介面與功能調整`
           }
         );
 
         const message = String(value || '').trim();
         this.deploying = true;
-        const loadingMsg = ElMessage.info({ message: '⏳ 正在打包並上傳部署，請稍候（約需數十秒）...', duration: 0 });
+        this.deployLogs = '';
+        this.deployPercent = 5;
+        this.deployStatus = '';
+        this.deployStageText = '⏳ 正在啟動部署腳本...';
+        this.showDeployTerminal = true;
 
-        const res = await axios.post('/api/dev/deploy', { message }, { baseURL: '' });
-        loadingMsg.close();
+        const response = await fetch('/api/dev/deploy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message })
+        });
 
-        if (res.data?.success) {
-          ElMessage.success(res.data.message || '🎉 上傳部署完成！');
+        if (!response.ok || !response.body) {
+          throw new Error(`HTTP ${response.status} 連線失敗`);
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+
+        while (true) {
+          const { value: chunk, done } = await reader.read();
+          if (done) break;
+          this.deployLogs += decoder.decode(chunk, { stream: true });
+
+          // 依後端輸出自動推進進度條與階段文字
+          if (this.deployLogs.includes('=== [1/4]')) {
+            this.deployPercent = Math.max(this.deployPercent, 20);
+            this.deployStageText = '📦 [1/4] 正在打包前端 (npm run build)...';
+          }
+          if (this.deployLogs.includes('=== [2/4]')) {
+            this.deployPercent = Math.max(this.deployPercent, 50);
+            this.deployStageText = '📝 [2/4] 正在提交 Git 變更 (git commit)...';
+          }
+          if (this.deployLogs.includes('=== [3/4]')) {
+            this.deployPercent = Math.max(this.deployPercent, 70);
+            this.deployStageText = '☁️ [3/4] 正在推送至 GitHub (git push)...';
+          }
+          if (this.deployLogs.includes('=== [4/4]')) {
+            this.deployPercent = Math.max(this.deployPercent, 85);
+            this.deployStageText = '🔄 [4/4] 正在更新桌機後端 (deploy.ps1)...';
+          }
+
+          this.$nextTick(() => {
+            const box = this.$refs.deployLogBox;
+            if (box) box.scrollTop = box.scrollHeight;
+          });
+        }
+
+        if (this.deployLogs.includes('__DEPLOY_DONE_SUCCESS__')) {
+          this.deployPercent = 100;
+          this.deployStatus = 'success';
+          this.deployStageText = '🎉 全部部署流程完成！';
+          ElMessage.success('🎉 上傳部署完成！');
         } else {
-          ElMessage.error(res.data?.message || '部署失敗，請檢查終端機記錄');
+          this.deployStatus = 'exception';
+          this.deployStageText = '❌ 部署過程發生錯誤，請查看下方終端機記錄';
+          ElMessage.error('⚠️ 部署過程發生錯誤，請查看終端機訊息');
         }
       } catch (e) {
         if (e === 'cancel' || e === 'close') return;
-        const errDetail = e.response?.data?.output || e.response?.data?.error || e.message;
-        ElMessage.error('部署失敗：' + errDetail);
+        this.deployStatus = 'exception';
+        this.deployStageText = '❌ 連線失敗';
+        this.deployLogs += `\n❌ 連線失敗：${e.message}\n`;
+        ElMessage.error('部署失敗：' + e.message);
       } finally {
         this.deploying = false;
       }
@@ -1369,5 +1452,20 @@ html, body { margin: 0 !important; padding: 0 !important; width: 100vw !importan
 .dev-deploy-fab:disabled {
   opacity: 0.7;
   cursor: wait;
+}
+.deploy-terminal-box {
+  background: #020617;
+  color: #4ade80;
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 12px;
+  border-radius: 6px;
+  border: 1px solid #334155;
+  height: 320px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 0;
 }
 </style>

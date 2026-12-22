@@ -1,0 +1,52 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "🚀 啟動後端 (node server.js)",
+      "type": "shell",
+      "command": "node server.js",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "panel": "new",
+        "reveal": "always"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "💻 啟動前端 (npm run dev)",
+      "type": "shell",
+      "command": "npm run dev",
+      "options": {
+        "cwd": "${workspaceFolder}/frontend"
+      },
+      "presentation": {
+        "panel": "new",
+        "reveal": "always"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "⚡ 一鍵啟動本機測試 (後端+前端)",
+      "dependsOn": [
+        "🚀 啟動後端 (node server.js)",
+        "💻 啟動前端 (npm run dev)"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "📦 一鍵部署 (deploy.ps1)",
+      "type": "shell",
+      "command": "cd frontend; npm run build; if ($LASTEXITCODE -ne 0) { exit 1 }; cd ..; git add -A; git commit -m 'update: deploy'; git push; .\\deploy.ps1",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "panel": "new",
+        "reveal": "always"
+      },
+      "problemMatcher": []
+    }
+  ]
+}

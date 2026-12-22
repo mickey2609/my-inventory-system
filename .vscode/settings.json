@@ -1,0 +1,24 @@
+{
+  "VsCodeTaskButtons.tasks": [
+    {
+      "label": "$(rocket) 啟動測試",
+      "task": "⚡ 一鍵啟動本機測試 (後端+前端)",
+      "tooltip": "同時啟動後端 (Port 3000) 與前端 (Port 8878)"
+    },
+    {
+      "label": "$(server) 僅後端",
+      "task": "🚀 啟動後端 (node server.js)",
+      "tooltip": "啟動 node server.js"
+    },
+    {
+      "label": "$(browser) 僅前端",
+      "task": "💻 啟動前端 (npm run dev)",
+      "tooltip": "啟動 frontend npm run dev"
+    },
+    {
+      "label": "$(cloud-upload) 部署",
+      "task": "📦 一鍵部署 (deploy.ps1)",
+      "tooltip": "執行 deploy.ps1"
+    }
+  ]
+}

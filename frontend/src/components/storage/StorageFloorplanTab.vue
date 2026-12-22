@@ -423,9 +423,14 @@
           </div>
         </div>
 
-        <!-- ⌨️ 快捷鍵提示小卡片 -->
-        <div v-if="isSysAdmin && showShortcutHelp" class="fp-shortcut-card">
-          <div class="sc-title">
+        <!-- ⌨️ 快捷鍵提示小卡片（可拖曳移動） -->
+        <div
+          v-if="isSysAdmin && showShortcutHelp"
+          class="fp-shortcut-card"
+          :style="shortcutCardStyle"
+          @mousedown.stop
+        >
+          <div class="sc-title" style="cursor: move; user-select: none;" @mousedown.left.prevent="onShortcutMouseDown">
             <span>⌨️ 路線編輯快捷鍵</span>
             <button type="button" class="sc-close" @click="showShortcutHelp = false">×</button>
           </div>
@@ -554,6 +559,8 @@ export default {
       autoWideAisle: true,
       showRoutesLayer: false,
       showShortcutHelp: false,
+      shortcutPos: null,
+      draggingShortcut: null,
       selectedVertexIdx: -1,
       selectedWaypointId: null,
       _nudgeSaveTimer: null,
@@ -618,6 +625,15 @@ export default {
     }
   },
   computed: {
+    shortcutCardStyle() {
+      if (!this.shortcutPos) return {}
+      return {
+        left: `${this.shortcutPos.x}px`,
+        top: `${this.shortcutPos.y}px`,
+        bottom: 'auto',
+        right: 'auto'
+      }
+    },
     rackThicknessFactor() {
       if (!this.autoWideAisle) return 1
       if (this.mapToolMode === 'DRAW_ROUTE') return 0.62
@@ -899,11 +915,39 @@ export default {
   beforeUnmount() {
     if (this._dragRaf) cancelAnimationFrame(this._dragRaf)
     if (this._nudgeSaveTimer) clearTimeout(this._nudgeSaveTimer)
+    this.onShortcutMouseUp()
     window.removeEventListener('mousemove', this.onCanvasMouseMove)
     window.removeEventListener('mouseup', this.onCanvasMouseUp)
     window.removeEventListener('keydown', this.onGlobalKeyDown)
   },
   methods: {
+    onShortcutMouseDown(event) {
+      if (event.target.closest('button')) return
+      const card = event.currentTarget.closest('.fp-shortcut-card')
+      if (!card) return
+      const rect = card.getBoundingClientRect()
+      this.draggingShortcut = {
+        offsetX: event.clientX - rect.left,
+        offsetY: event.clientY - rect.top
+      }
+      this.shortcutPos = { x: rect.left, y: rect.top }
+      window.addEventListener('mousemove', this.onShortcutMouseMove)
+      window.addEventListener('mouseup', this.onShortcutMouseUp)
+    },
+    onShortcutMouseMove(event) {
+      if (!this.draggingShortcut) return
+      const nextX = event.clientX - this.draggingShortcut.offsetX
+      const nextY = event.clientY - this.draggingShortcut.offsetY
+      this.shortcutPos = {
+        x: Math.max(0, Math.min(window.innerWidth - 120, nextX)),
+        y: Math.max(0, Math.min(window.innerHeight - 60, nextY))
+      }
+    },
+    onShortcutMouseUp() {
+      this.draggingShortcut = null
+      window.removeEventListener('mousemove', this.onShortcutMouseMove)
+      window.removeEventListener('mouseup', this.onShortcutMouseUp)
+    },
     getWaypointIcon,
     getRouteStrokeColor,
     formatRouteDisplayLabel,
@@ -1604,7 +1648,7 @@ text.fp-route-hit-area { pointer-events: auto; }
 .wp-type-STAGING { background: #0369a1; border: 1.5px solid #38bdf8; color: #ffffff; }
 .wp-type-CROSS_ZONE { background: #7c3aed; border: 1.5px solid #c4b5fd; color: #ffffff; }
 .wp-type-ELEVATOR { background: #0f766e; border: 1.5px solid #2dd4bf; color: #ffffff; }
-.fp-shortcut-card { position: absolute; left: 14px; bottom: 14px; z-index: 45; background: rgba(15, 23, 42, 0.92); border: 1px solid #38bdf8; border-radius: 8px; padding: 8px 12px; font-size: 11.5px; color: #e2e8f0; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55); min-width: 245px; }
+.fp-shortcut-card { position: fixed; left: 14px; bottom: 14px; z-index: 999; background: rgba(15, 23, 42, 0.92); border: 1px solid #38bdf8; border-radius: 8px; padding: 8px 12px; font-size: 11.5px; color: #e2e8f0; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55); min-width: 245px; }
 .sc-title { display: flex; justify-content: space-between; align-items: center; font-weight: bold; color: #38bdf8; margin-bottom: 6px; padding-bottom: 4px; border-bottom: 1px solid #334155; }
 .sc-close { background: transparent; border: none; color: #94a3b8; font-size: 15px; cursor: pointer; line-height: 1; }
 .sc-close:hover { color: #f87171; }
@@ -1627,7 +1671,7 @@ text.fp-route-hit-area { pointer-events: auto; }
 .dot-stair { background: repeating-linear-gradient(180deg, rgba(245, 158, 11, 0.38) 0px, rgba(245, 158, 11, 0.38) 2px, transparent 2px, transparent 4px); border: 1px solid #f59e0b; }
 .dot-elev { background: rgba(20, 184, 166, 0.28); border: 1px solid #2dd4bf; }
 .fp-zoom-controls { display: flex; align-items: center; gap: 4px; }
-.fp-workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 340px; gap: 10px; }
+.fp-workspace { flex: 1; min-height: 0; overflow: hidden; display: grid; grid-template-columns: 1fr 340px; gap: 10px; }
 .fp-workspace.sandbox-wide { grid-template-columns: 1fr 375px; }
 .fp-workspace.inspector-hidden { grid-template-columns: 1fr; }
 .reopen-inspector-btn { position: absolute; top: 12px; right: 16px; z-index: 45; background: rgba(30, 41, 59, 0.95); border: 1px solid #38bdf8; color: #38bdf8; font-size: 12px; font-weight: bold; padding: 7px 12px; border-radius: 8px; cursor: pointer; }

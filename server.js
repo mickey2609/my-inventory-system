@@ -5,7 +5,7 @@ const sqlite3 = require('sqlite3').verbose();
 const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
-const { exec } = require('child_process');
+const { exec, spawn } = require('child_process');
 
 process.on('uncaughtException', (err) => {
   console.error('⚠️ [系統防護] 攔截到未處理的例外，伺服器維持運作：', err.message);
@@ -1429,7 +1429,7 @@ function scheduleDaily0200Backup() {
 }
 
 // =============================================================================
-// 🔒 本機開發環境專屬：一鍵打包、Git 推送並執行 deploy.ps1（僅限 localhost / 127.0.0.1）
+// 🔒 本機開發環境專屬：一鍵打包、Git 推送並執行 deploy.ps1（即時終端機串流輸出）
 // =============================================================================
 app.post('/api/dev/deploy', (req, res) => {
   const ip = req.socket?.remoteAddress || req.ip || '';
@@ -1443,35 +1443,52 @@ app.post('/api/dev/deploy', (req, res) => {
   const safeMsg = rawMsg.replace(/["`$\\]/g, '').slice(0, 120) || 'chore: 本機一鍵上傳部署';
   const projectRoot = 'C:\\Users\\mickey2609\\my-inventory-system';
 
-  const psCommand = [
-    `Set-Location '${projectRoot}'`,
-    `Set-Location frontend; npm run build; if ($LASTEXITCODE -ne 0) { throw 'npm run build 失敗' }`,
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Transfer-Encoding', 'chunked');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.flushHeaders?.();
+
+  const writeLog = (text) => {
+    try { res.write(text); } catch (e) {}
+  };
+
+  const psScript = [
+    `Write-Host '=== [1/4] 切換至 frontend 並執行 npm run build ==='`,
+    `Set-Location '${projectRoot}\\frontend'`,
+    `npm run build; if ($LASTEXITCODE -ne 0) { Write-Host '❌ npm run build 失敗'; exit 1 }`,
+    `Write-Host '=== [2/4] 加入變更並執行 git commit ==='`,
     `Set-Location '${projectRoot}'`,
     `git add -A`,
     `git commit -m "${safeMsg}"`,
-    `git push; if ($LASTEXITCODE -ne 0) { throw 'git push 失敗' }`,
-    `.\\deploy.ps1`
+    `Write-Host '=== [3/4] 執行 git push ==='`,
+    `git push; if ($LASTEXITCODE -ne 0) { Write-Host '❌ git push 失敗'; exit 1 }`,
+    `Write-Host '=== [4/4] 執行 .\\deploy.ps1 ==='`,
+    `.\\deploy.ps1`,
+    `Write-Host '=== 🎉 全部部署流程完成！ ==='`
   ].join('; ');
 
-  exec(
-    `powershell -NoProfile -ExecutionPolicy Bypass -Command "${psCommand}"`,
-    { cwd: projectRoot, maxBuffer: 1024 * 1024 * 10 },
-    (error, stdout, stderr) => {
-      if (error) {
-        return res.status(500).json({
-          success: false,
-          message: '部署過程發生錯誤',
-          error: error.message,
-          output: (stdout || '') + '\n' + (stderr || '')
-        });
-      }
-      return res.json({
-        success: true,
-        message: '🎉 已完成打包、上傳並執行 deploy.ps1！',
-        output: stdout || ''
-      });
+  writeLog(`🚀 開始本機一鍵部署...\nCommit 訊息：${safeMsg}\n\n`);
+
+  const child = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psScript], {
+    cwd: projectRoot
+  });
+
+  child.stdout.on('data', (data) => writeLog(data.toString('utf8')));
+  child.stderr.on('data', (data) => writeLog(data.toString('utf8')));
+
+  child.on('close', (code) => {
+    if (code === 0) {
+      writeLog(`\n__DEPLOY_DONE_SUCCESS__\n`);
+    } else {
+      writeLog(`\n__DEPLOY_DONE_FAIL__ (Exit Code: ${code})\n`);
     }
-  );
+    res.end();
+  });
+
+  child.on('error', (err) => {
+    writeLog(`\n❌ 無法啟動 PowerShell: ${err.message}\n__DEPLOY_DONE_FAIL__\n`);
+    res.end();
+  });
 });
 
 app.listen(PORT, '0.0.0.0', () => {
