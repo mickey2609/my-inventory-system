@@ -1265,10 +1265,27 @@ module.exports = function mountSimRoutes(router, db, h) {
                   }
                 }
                 if (dist[endIdx] === Infinity) return null;
-                const path = [{ x: p1.x, y: p1.y }];
+
                 const nodeChain = [];
                 for (let at = endIdx; at !== -1; at = prev[at]) nodeChain.push(graphNodes[at]);
-                nodeChain.reverse().forEach(n => path.push({ x: n.x, y: n.y }));
+                nodeChain.reverse();
+
+                const firstNode = nodeChain[0];
+                const lastNode = nodeChain[nodeChain.length - 1];
+                const path = [{ x: p1.x, y: p1.y }];
+
+                // ✅ 關鍵修正 1：從起點儲位 p1 出來時，先沿「該條走道」直走到橫向通道，絕不斜切層架
+                if (firstNode && Math.abs(p1.x - firstNode.x) > 0.3 && Math.abs(p1.y - firstNode.y) > 0.3) {
+                  path.push({ x: p1.x, y: firstNode.y });
+                }
+
+                nodeChain.forEach(n => path.push({ x: n.x, y: n.y }));
+
+                // ✅ 關鍵修正 2：進入終點儲位 p2 前，先沿橫向通道對齊目標走道 x，再垂直走進去
+                if (lastNode && Math.abs(p2.x - lastNode.x) > 0.3 && Math.abs(p2.y - lastNode.y) > 0.3) {
+                  path.push({ x: p2.x, y: lastNode.y });
+                }
+
                 path.push({ x: p2.x, y: p2.y });
                 return path;
               };

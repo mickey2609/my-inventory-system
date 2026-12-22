@@ -190,10 +190,15 @@
 
         <!-- 各筆訂單分流與耗時摘要 -->
         <div v-if="orderResult" class="order-result-card">
-          <div class="or-total-head">
-            共 <strong>{{ orderResult.orderSummary.orderCount }} {{ isConsolidatedMode ? '張彙整總單' : '筆揀貨單' }}</strong>
-            ｜總步行 <strong class="text-blue">{{ orderResult.orderSummary.totalDistanceM }} m</strong>
-            ｜總耗時 <strong class="text-green">{{ formatSec(orderResult.orderSummary.totalDurationSec) }}</strong>
+          <div class="or-total-head" style="display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;">
+            <div>
+              共 <strong>{{ orderResult.orderSummary.orderCount }} {{ isConsolidatedMode ? '張彙整總單' : '筆揀貨單' }}</strong>
+              ｜總步行 <strong class="text-blue">{{ orderResult.orderSummary.totalDistanceM }} m</strong>
+              ｜總耗時 <strong class="text-green">{{ formatSec(orderResult.orderSummary.totalDurationSec) }}</strong>
+            </div>
+            <el-button size="mini" type="primary" plain @click="showPickListModal = true">
+              📋 撿貨清單明細
+            </el-button>
           </div>
           <div class="or-sub-list">
             <div
@@ -732,6 +737,71 @@
         </div>
       </div>
     </div>
+
+    <!-- 撿貨清單／彙整單明細彈出視窗（可拖曳移動、無遮罩方便對照路線、固定撿貨順序） -->
+    <el-dialog
+      v-model="showPickListModal"
+      :title="`📋 ${isConsolidatedMode ? '彙整總單明細（固定撿貨順序）' : '模擬撿貨清單明細（固定撿貨順序）'}`"
+      width="860px"
+      top="6vh"
+      draggable
+      :modal="false"
+      :close-on-click-modal="false"
+      class="pick-list-floating-dialog"
+    >
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px;">
+        <el-input
+          v-model="pickListKeyword"
+          size="small"
+          clearable
+          placeholder="搜尋商品ID、商品名稱、樓層或儲位..."
+          style="max-width: 340px;"
+        />
+        <span style="font-size: 12.5px; color: #94a3b8;">
+          共 <strong class="text-blue">{{ filteredPickListRows.length }}</strong> 筆明細（可按住標題列自由拖曳）
+        </span>
+      </div>
+
+      <el-table :data="filteredPickListRows" border stripe size="small" max-height="60vh" style="width: 100%;">
+        <el-table-column prop="pickSeq" label="順序" width="70" align="center" sortable>
+          <template #default="{ row }">
+            <strong class="text-yellow">#{{ row.pickSeq }}</strong>
+          </template>
+        </el-table-column>
+        <el-table-column prop="sku_id" label="商品ID" width="165" sortable />
+        <el-table-column prop="sku_name" label="商品名稱" min-width="220" show-overflow-tooltip />
+        <el-table-column prop="floor" label="樓層" width="72" align="center" sortable />
+        <el-table-column prop="bin_code" label="儲位" width="118" align="center" sortable />
+        <el-table-column prop="order_qty" label="數量" width="72" align="center" sortable>
+          <template #default="{ row }">
+            <strong class="text-blue">{{ row.order_qty }}</strong>
+          </template>
+        </el-table-column>
+        <el-table-column prop="age" label="商品庫齡" width="96" align="center" sortable>
+          <template #default="{ row }">
+            <span class="text-green font-bold">{{ row.age ?? 0 }} 天</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="monthly_sales" label="月銷量" width="90" align="center" sortable>
+          <template #default="{ row }">
+            <span class="text-yellow font-bold">{{ row.monthly_sales ?? 0 }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <template #footer>
+        <el-button
+          size="small"
+          type="success"
+          icon="el-icon-download"
+          :disabled="filteredPickListRows.length === 0"
+          @click="exportPickListExcel"
+        >
+          匯出 Excel ({{ filteredPickListRows.length }} 筆)
+        </el-button>
+        <el-button size="small" @click="showPickListModal = false">關閉</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -763,6 +833,8 @@ export default {
     return {
       orderMode: 'CONDITIONAL',
       isConsolidatedMode: false,
+      showPickListModal: false,
+      pickListKeyword: '',
       condFloorOptions: ['2F東', '2F西', '3F', '4F', '6F', '7F', '8F'],
       condForm: {
         lineType: 'MIXED',
@@ -824,6 +896,59 @@ export default {
     }
   },
   computed: {
+    pickListRows() {
+      if (!this.orderResult) return []
+      const rows = []
+      // 優先從已經排好實際動線順序的 steps 抓取 PICK 步驟，固定下來的 pickSeq 就會與地圖 100% 一致
+      if (Array.isArray(this.orderResult.steps) && this.orderResult.steps.length > 0) {
+        let seq = 1
+        this.orderResult.steps.forEach(st => {
+          if (st.type === 'PICK' && st.item) {
+            const it = st.item
+            rows.push({
+              pickSeq: seq++,
+              orderNo: st.orderNo || it.orderNo || '',
+              sku_id: it.sku_id || '',
+              sku_name: it.sku_name || '',
+              floor: st.floor || it.floor || '7F',
+              bin_code: it.bin_code || '-',
+              order_qty: Number(it.order_qty || 0),
+              age: Number(it.age || 0),
+              monthly_sales: Number(it.monthly_sales || 0)
+            })
+          }
+        })
+        if (rows.length > 0) return rows
+      }
+      // 備援：若無 steps 才從 orders 抓取
+      let seq = 1
+      ;(this.orderResult.orders || []).forEach(ord => {
+        ;(ord.items || []).forEach(it => {
+          rows.push({
+            pickSeq: seq++,
+            orderNo: ord.orderNo,
+            sku_id: it.sku_id || '',
+            sku_name: it.sku_name || '',
+            floor: it.floor || '7F',
+            bin_code: it.bin_code || '-',
+            order_qty: Number(it.order_qty || 0),
+            age: Number(it.age || 0),
+            monthly_sales: Number(it.monthly_sales || 0)
+          })
+        })
+      })
+      return rows
+    },
+    filteredPickListRows() {
+      const kw = (this.pickListKeyword || '').trim().toLowerCase()
+      if (!kw) return this.pickListRows
+      return this.pickListRows.filter(r =>
+        r.sku_id.toLowerCase().includes(kw) ||
+        r.sku_name.toLowerCase().includes(kw) ||
+        r.floor.toLowerCase().includes(kw) ||
+        r.bin_code.toLowerCase().includes(kw)
+      )
+    },
     editorOverlayRoutes() {
       if (!this.showEditorRoutes || this.activeFloor !== '7F') return []
       const ZONE_X_OFFSET_7F = { '7F-A': 0, '7F-B': 60, '7F-C': 120, '7F-D': 180 }
@@ -1194,6 +1319,31 @@ export default {
         }
       } catch (e) {}
     },
+    exportPickListExcel() {
+      if (this.filteredPickListRows.length === 0) return
+      const rows = [
+        ['撿貨順序', '單號', '商品ID', '商品名稱', '樓層', '儲位', '撿貨數量(PCS)', '商品庫齡(天)', '月銷量']
+      ]
+      this.filteredPickListRows.forEach((r) => {
+        rows.push([
+          r.pickSeq,
+          r.orderNo,
+          r.sku_id,
+          r.sku_name,
+          r.floor,
+          r.bin_code,
+          r.order_qty,
+          r.age,
+          r.monthly_sales
+        ])
+      })
+      const ws = XLSX.utils.aoa_to_sheet(rows)
+      const wb = XLSX.utils.book_new()
+      const sheetTitle = this.isConsolidatedMode ? '彙整總單明細' : '模擬撿貨清單'
+      XLSX.utils.book_append_sheet(wb, ws, sheetTitle)
+      XLSX.writeFile(wb, `80庫_${sheetTitle}_${new Date().toISOString().slice(0, 10)}.xlsx`)
+      ElMessage.success(`🎉 已匯出 ${sheetTitle} Excel！`)
+    },
     exportTierSlotPlanExcel() {
       const isZone = this.tierDrillLevel === 'ZONE'
       const rows = [
@@ -1280,6 +1430,8 @@ export default {
       this.stopTimer()
       this.orderResult = null
       this.isConsolidatedMode = false
+      this.showPickListModal = false
+      this.pickListKeyword = ''
       this.currentStepIdx = 0
       this.stepElapsedSec = 0
       this.orderDrafts = [{ id: Date.now(), orderNo: '訂單 #1', items: [] }]
@@ -1588,4 +1740,14 @@ export default {
 .text-red { color: #f87171; }
 .text-dim { color: #94a3b8; }
 .font-bold { font-weight: bold; }
+
+/* 讓無遮罩的浮動視窗開啟時，滑鼠依然可以正常縮放、拖曳底下的地圖 */
+:deep(.el-overlay) {
+  pointer-events: none;
+}
+:deep(.el-dialog.pick-list-floating-dialog) {
+  pointer-events: auto;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.75);
+  border: 1px solid #38bdf8;
+}
 </style>
