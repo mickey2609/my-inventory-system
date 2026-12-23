@@ -47,25 +47,41 @@
             <el-option label="📐 規劃模擬（大區＋FIFO）" value="PLANNING_SANDBOX" />
           </el-select>
 
-          <el-select
-            v-if="isSysAdmin"
-            v-model="mapToolMode"
-            size="mini"
-            style="width: 165px;"
-            :disabled="isCurrentZoneLocked"
-            :title="isCurrentZoneLocked ? '🔒 本區已鎖定，路線編輯器同步鎖定中' : '切換地圖操作模式'"
-            @change="onMapToolModeChange"
-          >
-            <el-option label="🖱️ 選取／框選貨架" value="SELECT" />
-            <el-option label="📍 放置出發/出貨/集貨" value="PLACE_NODE" />
-            <el-option label="✏️ 繪製撿貨路線" value="DRAW_ROUTE" />
-          </el-select>
+          <!-- 主模式切換（改為直接點擊按鈕，不用下拉） -->
+          <el-button-group v-if="isSysAdmin">
+            <el-button
+              size="mini"
+              :type="mapToolMode === 'SELECT' ? 'primary' : 'default'"
+              :plain="mapToolMode !== 'SELECT'"
+              @click="switchToolMode('SELECT')"
+            >
+              🖱️ 選取
+            </el-button>
+            <el-button
+              size="mini"
+              :type="mapToolMode === 'PLACE_NODE' ? 'success' : 'default'"
+              :plain="mapToolMode !== 'PLACE_NODE'"
+              :disabled="isCurrentZoneLocked"
+              @click="switchToolMode('PLACE_NODE')"
+            >
+              📍 放點位
+            </el-button>
+            <el-button
+              size="mini"
+              :type="mapToolMode === 'DRAW_ROUTE' ? 'warning' : 'default'"
+              :plain="mapToolMode !== 'DRAW_ROUTE'"
+              :disabled="isCurrentZoneLocked"
+              @click="switchToolMode('DRAW_ROUTE')"
+            >
+              ✏️ 畫路線
+            </el-button>
+          </el-button-group>
 
-          <!-- 圖層顯示篩選（取代原本的「顯示路線」勾選框） -->
+          <!-- 圖層顯示篩選 -->
           <el-popover placement="bottom" :width="210" trigger="click">
             <template #reference>
               <el-button size="mini" :type="visibleLayers.length > 0 ? 'primary' : 'default'" plain>
-                🗺️ 顯示圖層 ({{ visibleLayers.length }}/{{ layerOptions.length }})
+                🗺️ 圖層 ({{ visibleLayers.length }}/{{ layerOptions.length }})
               </el-button>
             </template>
             <div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px;">
@@ -139,62 +155,80 @@
         </div>
       </div>
 
-      <!-- 動線編輯工具列 -->
+      <!-- 動線編輯工具列（全按鈕化，點了就用） -->
       <div v-if="isSysAdmin && mapToolMode !== 'SELECT'" class="fp-route-tool-bar">
         <template v-if="mapToolMode === 'PLACE_NODE'">
           <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-            <el-select v-model="newNodeDraft.type" size="mini" style="width: 148px;" @change="onMapToolModeChange('PLACE_NODE')">
-              <el-option label="🚩 撿貨出發地" value="START" />
-              <el-option label="🏁 小線出貨區" value="PACK_SMALL" />
-              <el-option label="📦 大線出貨區" value="PACK_LARGE" />
-              <el-option label="📥 集貨場地" value="STAGING" />
-              <el-option label="🔀 跨區通道/傳送門" value="CROSS_ZONE" />
-              <el-option label="⬆️ 電梯接駁點" value="ELEVATOR" />
-            </el-select>
+            <el-button-group>
+              <el-button
+                v-for="nt in nodeTypeButtons"
+                :key="nt.value"
+                size="mini"
+                :type="newNodeDraft.type === nt.value ? 'primary' : 'default'"
+                :plain="newNodeDraft.type !== nt.value"
+                @click="selectNewNodeType(nt.value)"
+              >
+                {{ nt.label }}
+              </el-button>
+            </el-button-group>
+
             <el-autocomplete
               v-model="newNodeDraft.name"
               :fetch-suggestions="queryCrossZoneWaypointSuggestions"
               size="mini"
-              placeholder="點位名稱（如：往C區3 或選其他區同名接駁點）..."
-              style="width: 245px;"
+              placeholder="預設名稱（可修改）..."
+              style="width: 175px;"
               clearable
             />
-            <el-select
-              v-if="newNodeDraft.type === 'ELEVATOR'"
-              v-model="newNodeDraft.side"
-              size="mini"
-              placeholder="側別"
-              style="width: 90px;"
-            >
-              <el-option label="東側" value="EAST" />
-              <el-option label="西側" value="WEST" />
-            </el-select>
-            <el-select
-              v-if="newNodeDraft.type === 'ELEVATOR'"
-              v-model="newNodeDraft.targetFloors"
-              multiple
-              collapse-tags
-              size="mini"
-              placeholder="勾選此電梯到達樓層..."
-              style="width: 175px;"
-            >
-              <el-option v-for="fl in ['1F', '2F東', '2F西', '3F', '4F', '6F', '7F', '8F']" :key="fl" :label="fl" :value="fl" />
-            </el-select>
-            <span class="text-yellow" style="font-size: 11.5px; font-weight: bold;">👆 點擊平面圖放置標記（放好後可拖曳或方向鍵微調）</span>
-            <el-button size="mini" plain @click="mapToolMode = 'SELECT'">完成返回</el-button>
+
+            <template v-if="newNodeDraft.type === 'ELEVATOR'">
+              <el-select v-model="newNodeDraft.side" size="mini" style="width: 78px;">
+                <el-option label="東側" value="EAST" />
+                <el-option label="西側" value="WEST" />
+              </el-select>
+              <el-select v-model="newNodeDraft.area" size="mini" style="width: 72px;">
+                <el-option v-for="ar in ['A', 'B', 'C', 'D']" :key="ar" :label="`${ar}區`" :value="ar" />
+              </el-select>
+              <el-select
+                v-model="newNodeDraft.targetFloors"
+                multiple
+                collapse-tags
+                size="mini"
+                placeholder="到達樓層..."
+                style="width: 145px;"
+              >
+                <el-option v-for="fl in ['1F', '2F東', '2F西', '3F', '4F', '6F', '7F', '8F']" :key="fl" :label="fl" :value="fl" />
+              </el-select>
+            </template>
+
+            <span class="text-yellow" style="font-size: 11.5px; font-weight: bold;">👆 點擊平面圖放置標記</span>
+            <el-button size="mini" plain @click="switchToolMode('SELECT')">完成</el-button>
           </div>
         </template>
 
         <template v-else-if="mapToolMode === 'DRAW_ROUTE'">
           <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-            <el-select v-model="drawingRouteDraft.routeType" size="mini" style="width: 138px;" @change="onDrawingRouteTypeChange">
-              <el-option label="小線撿貨主路線" value="SMALL" />
-              <el-option label="大線撿貨主路線" value="LARGE" />
-              <el-option label="✂️ 橫向穿越通道" value="SHORTCUT" />
-              <el-option label="補貨上架路線" value="REPLENISH" />
-              <el-option label="通用主路線" value="GENERAL" />
-            </el-select>
-            <el-input v-model="drawingRouteDraft.name" size="mini" placeholder="路線或通道名稱..." style="width: 155px;" />
+            <!-- 僅保留「主路線」與「虛路線」兩個按鈕 -->
+            <el-button-group>
+              <el-button
+                size="mini"
+                :type="drawingRouteDraft.routeType === 'GENERAL' ? 'primary' : 'default'"
+                :plain="drawingRouteDraft.routeType !== 'GENERAL'"
+                @click="selectRouteDrawType('GENERAL')"
+              >
+                🔵 主路線
+              </el-button>
+              <el-button
+                size="mini"
+                :type="drawingRouteDraft.routeType === 'SHORTCUT' ? 'warning' : 'default'"
+                :plain="drawingRouteDraft.routeType !== 'SHORTCUT'"
+                @click="selectRouteDrawType('SHORTCUT')"
+              >
+                🟣 虛路線
+              </el-button>
+            </el-button-group>
+
+            <el-input v-model="drawingRouteDraft.name" size="mini" placeholder="路線名稱（預設）..." style="width: 155px;" />
             <el-checkbox v-model="orthoSnapEnabled" size="mini" border title="開啟後自動對齊水平與垂直，畫出90度筆直線段（按住Shift可畫斜線）">
               📐 正交拉直
             </el-checkbox>
@@ -202,7 +236,7 @@
               🔍 寬走道
             </el-checkbox>
             <span class="text-yellow" style="font-size: 11.5px; font-weight: bold;">
-              👆 點擊轉角（主線/虛線/傳送門全方位互吸｜已點 {{ drawingRouteDraft.points.length }} 點）
+              已點 {{ drawingRouteDraft.points.length }} 點
             </span>
             <el-button size="mini" type="success" :disabled="drawingRouteDraft.points.length < 2" @click="finishDrawingRoute">
               ✔ 完成路線
@@ -297,7 +331,6 @@
                 :title="node.tooltip"
                 @click="node.isRack && mapToolMode === 'SELECT' && handleRackClick(node, $event)"
               >
-                <!-- 電梯專用：交叉符號 X 與門扇中線 SVG -->
                 <svg
                   v-if="!node.isRack && node.roomType === 'ELEVATOR'"
                   class="fp-room-elev-svg"
@@ -428,10 +461,10 @@
                 class="fp-waypoint-pin"
                 :class="[`wp-type-${wp.type}`, { 'is-dragging-wp': draggingWaypoint && draggingWaypoint.wp?.id === wp.id, 'is-portal-wp': Boolean(resolvePortalTarget(wp)), 'is-highlighted-wp': highlightedWaypointId === wp.id, 'is-selected-wp': selectedWaypointId === wp.id }]"
                 :style="{ left: `${36 + wp.x * (currentZoneObj?.pxPerM || 20)}px`, top: `${36 + wp.y * (currentZoneObj?.pxPerM || 20)}px` }"
-                :title="resolvePortalTarget(wp) ? `${getWaypointIcon(wp.type)} ${wp.name}${isWaypointConnected(wp) ? ' [已連接路線]' : ''}｜點擊直接跳轉至【${resolvePortalTarget(wp).floor} - ${resolvePortalTarget(wp).zoneId}${resolvePortalTarget(wp).channelNo ? ' 通道 ' + resolvePortalTarget(wp).channelNo : ''}】｜拖曳移動(按住Shift解除連動)｜右鍵改名/移除` : `${getWaypointIcon(wp.type)} ${wp.name}${wp.type === 'ELEVATOR' && wp.targetFloors?.length ? ' → ' + wp.targetFloors.join('/') : ''}${isWaypointConnected(wp) ? ' [已連接路線]' : ''} (${wp.x}m, ${wp.y}m)｜按住拖曳移動、輕點或右鍵改名/移除`"
+                :title="resolvePortalTarget(wp) ? `${getWaypointIcon(wp.type)} ${wp.name}${isWaypointConnected(wp) ? ' [已連接路線]' : ''}｜點擊直接跳轉至【${resolvePortalTarget(wp).floor} - ${resolvePortalTarget(wp).zoneId}${resolvePortalTarget(wp).channelNo ? ' 通道 ' + resolvePortalTarget(wp).channelNo : ''}】｜拖曳移動(按住Shift解除連動)｜右鍵改名/移除` : `${getWaypointIcon(wp.type)} ${wp.name}${wp.type === 'ELEVATOR' && wp.targetFloors?.length ? ' → ' + wp.targetFloors.join('/') : ''}${isWaypointConnected(wp) ? ' [已連接路線]' : ''} (${wp.x}m, ${wp.y}m)｜按住拖曳移動、輕點或右鍵編輯/移除`"
                 @mousedown.left.stop="onWaypointMouseDown(wp, $event)"
                 @click.stop="onClickWaypointPin(wp, $event)"
-                @contextmenu.prevent.stop="confirmDeleteWaypoint(wp)"
+                @contextmenu.prevent.stop="openWaypointEditModal(wp)"
               >
                 <span>
                   <i v-if="isWaypointConnected(wp)" class="wp-connected-dot" title="已連接路線"></i>
@@ -466,7 +499,7 @@
         </div>
       </div>
 
-      <!-- 拆出來的右側面板元件 -->
+      <!-- 右側面板 -->
       <FloorplanInspector
         v-if="showInspector"
         :map-color-mode="mapColorMode"
@@ -518,6 +551,60 @@
         @save-batch-rules="saveMapBatchRules"
       />
     </div>
+
+    <!-- 編輯標示／電梯屬性專屬彈窗 -->
+    <el-dialog
+      v-model="waypointEditModal.visible"
+      :title="`編輯標示【${waypointEditModal.origName}】`"
+      width="460px"
+      append-to-body
+    >
+      <div style="display: flex; flex-direction: column; gap: 12px; font-size: 13px;">
+        <div>
+          <div style="margin-bottom: 4px; font-weight: bold;">標示名稱：</div>
+          <el-input v-model="waypointEditModal.name" size="small" placeholder="請輸入標示名稱..." />
+          <div style="font-size: 11px; color: #94a3b8; margin-top: 4px;">
+            若符合跨區格式（如「往C區3」、「C、D區通道」）將自動歸類為 🔀 跨區通道。
+          </div>
+        </div>
+
+        <template v-if="waypointEditModal.type === 'ELEVATOR'">
+          <div>
+            <div style="margin-bottom: 4px; font-weight: bold;">側別：</div>
+            <el-radio-group v-model="waypointEditModal.side" size="small">
+              <el-radio-button label="EAST">東側</el-radio-button>
+              <el-radio-button label="WEST">西側</el-radio-button>
+            </el-radio-group>
+          </div>
+
+          <div>
+            <div style="margin-bottom: 4px; font-weight: bold;">所屬區域：</div>
+            <el-radio-group v-model="waypointEditModal.area" size="small">
+              <el-radio-button v-for="ar in ['A', 'B', 'C', 'D']" :key="ar" :label="ar">{{ ar }}區</el-radio-button>
+            </el-radio-group>
+          </div>
+
+          <div>
+            <div style="margin-bottom: 4px; font-weight: bold;">可到達樓層（可複選）：</div>
+            <el-checkbox-group v-model="waypointEditModal.targetFloors" size="small">
+              <el-checkbox-button v-for="fl in ['1F', '2F東', '2F西', '3F', '4F', '6F', '7F', '8F']" :key="fl" :label="fl">
+                {{ fl }}
+              </el-checkbox-button>
+            </el-checkbox-group>
+          </div>
+        </template>
+      </div>
+
+      <template #footer>
+        <div style="display: flex; justify-content: space-between; width: 100%;">
+          <el-button size="small" type="danger" plain @click="deleteWaypointFromModal">🗑️ 刪除此點位</el-button>
+          <div>
+            <el-button size="small" @click="waypointEditModal.visible = false">取消</el-button>
+            <el-button size="small" type="primary" @click="saveWaypointFromModal">💾 儲存設定</el-button>
+          </div>
+        </div>
+      </template>
+    </el-dialog>
 
     <!-- 拆出來的兩個大彈窗元件 -->
     <FloorplanModals
@@ -580,10 +667,18 @@ export default {
       selectedZoneId: '2F-E-A',
       mapZoom: 1.15,
       autoWideAisle: true,
-      _cachedCanvasNodes: null, // 拖曳路線/傳送門時凍結貨架計算用
+      _cachedCanvasNodes: null,
+      nodeTypeButtons: [
+        { value: 'START', label: '🚩 出發地' },
+        { value: 'PACK_SMALL', label: '🏁 小線' },
+        { value: 'PACK_LARGE', label: '📦 大線' },
+        { value: 'STAGING', label: '📥 集貨' },
+        { value: 'CROSS_ZONE', label: '🔀 傳送門' },
+        { value: 'ELEVATOR', label: '🛗 電梯' }
+      ],
       layerOptions: [
         { value: 'MAIN_ROUTE', label: '🔵 主撿貨路線' },
-        { value: 'SHORTCUT', label: '🟣 橫向捷徑／虛線' },
+        { value: 'SHORTCUT', label: '🟣 虛路線' },
         { value: 'PORTAL', label: '🌀 跨區傳送門' },
         { value: 'WAYPOINT', label: '🚩 出發／出貨／集貨點' },
         { value: 'ELEVATOR', label: '🛗 電梯點位' }
@@ -608,8 +703,18 @@ export default {
       editingRouteId: null,
       draggingRouteLine: null,
       draggingRouteVertex: null,
-      newNodeDraft: { type: 'START', name: '', targetFloors: [], side: 'WEST' },
+      newNodeDraft: { type: 'START', name: '', targetFloors: [], side: 'WEST', area: 'A' },
       drawingRouteDraft: { name: '', routeType: 'GENERAL', points: [] },
+      waypointEditModal: {
+        visible: false,
+        wp: null,
+        origName: '',
+        type: '',
+        name: '',
+        side: 'EAST',
+        area: 'A',
+        targetFloors: []
+      },
       sandboxLevel: 'CAT',
       sandboxKeyword: '',
       sandboxActiveToken: '',
@@ -658,12 +763,7 @@ export default {
   computed: {
     shortcutCardStyle() {
       if (!this.shortcutPos) return {}
-      return {
-        left: `${this.shortcutPos.x}px`,
-        top: `${this.shortcutPos.y}px`,
-        bottom: 'auto',
-        right: 'auto'
-      }
+      return { left: `${this.shortcutPos.x}px`, top: `${this.shortcutPos.y}px`, bottom: 'auto', right: 'auto' }
     },
     rackThicknessFactor() {
       if (!this.autoWideAisle) return 1
@@ -790,7 +890,6 @@ export default {
     currentZoneAreaCode() { return String(this.currentZoneObj?.id || '').split('-').find(p => ['A', 'B', 'C', 'D'].includes(p)) || '' },
     isEastRightOrientation() { return this.currentFloorModule?.orientation === 'east-right' },
     currentFloorCanvas() {
-      // 拖曳路線、轉角或傳送門時，直接沿用快取的貨架與建築圖，不重算 200 個貨架的距離與異常
       const isDraggingOverlay = Boolean(this.draggingRouteVertex || this.draggingRouteLine || this.draggingWaypoint)
       if (isDraggingOverlay && this._cachedCanvasNodes) {
         return this._cachedCanvasNodes
@@ -867,21 +966,9 @@ export default {
         const nodes = []
         rooms.forEach((rm, i) => nodes.push({
           uid: `${zoneObj.id}-rm-${i}`,
-          left: padLeft + rm.x * px,
-          top: padTop + rm.y * px,
-          width: rm.w * px,
-          height: rm.h * px,
-          label: rm.label,
-          rawLabel: rm.label,
-          shortLabel: rm.label,
-          roomType: detectRoomType(rm),
-          xCode: '',
-          isRack: false,
-          isVertical: false,
-          statusClass: '',
-          customBg: '',
-          capPct: null,
-          hasError: false,
+          left: padLeft + rm.x * px, top: padTop + rm.y * px, width: rm.w * px, height: rm.h * px,
+          label: rm.label, rawLabel: rm.label, shortLabel: rm.label, roomType: detectRoomType(rm),
+          xCode: '', isRack: false, isVertical: false, statusClass: '', customBg: '', capPct: null, hasError: false,
           tooltip: `${rm.label} (${rm.w}m × ${rm.h}m)`
         }))
         racks.forEach((rk, i) => {
@@ -962,6 +1049,43 @@ export default {
     window.removeEventListener('keydown', this.onGlobalKeyDown)
   },
   methods: {
+    switchToolMode(val) {
+      if (val !== 'SELECT' && this.isCurrentZoneLocked) {
+        return ElMessage.warning('🔒 本區已鎖定，無法編輯點位或路線')
+      }
+      this.mapToolMode = val
+      this.drawingHoverPoint = null
+      this.editingRouteId = null
+      this.selectedVertexIdx = -1
+      if (val === 'DRAW_ROUTE' || val === 'PLACE_NODE') this.selectAllLayers()
+      if (val === 'DRAW_ROUTE') {
+        this.selectRouteDrawType('GENERAL')
+      } else if (val === 'PLACE_NODE') {
+        this.selectNewNodeType(this.newNodeDraft.type || 'START')
+      }
+    },
+    selectNewNodeType(type) {
+      this.newNodeDraft.type = type
+      const zPrefix = `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'A'}`
+      const defaultNames = {
+        START: `${zPrefix} 出發地`,
+        PACK_SMALL: `${zPrefix} 小線`,
+        PACK_LARGE: `${zPrefix} 大線`,
+        STAGING: `${zPrefix} 集貨`,
+        CROSS_ZONE: `往${this.currentZoneAreaCode === 'D' ? 'C' : 'D'}區1`,
+        ELEVATOR: `${zPrefix} 電梯`
+      }
+      this.newNodeDraft.name = defaultNames[type] || '新點位'
+      this.newNodeDraft.area = this.currentZoneAreaCode || 'A'
+      if (type !== 'ELEVATOR') {
+        this.newNodeDraft.targetFloors = []
+      }
+    },
+    selectRouteDrawType(routeType) {
+      this.drawingRouteDraft.routeType = routeType
+      const zPrefix = `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'A'}`
+      this.drawingRouteDraft.name = routeType === 'SHORTCUT' ? `${zPrefix} 虛路線` : `${zPrefix} 主路線`
+    },
     selectAllLayers() {
       this.visibleLayers = this.layerOptions.map(o => o.value)
     },
@@ -969,9 +1093,7 @@ export default {
       if (!rt) return false
       if (this.editingRouteId === rt.id) return true
       const isShortcut = rt.routeType === 'SHORTCUT'
-      return isShortcut
-        ? this.visibleLayers.includes('SHORTCUT')
-        : this.visibleLayers.includes('MAIN_ROUTE')
+      return isShortcut ? this.visibleLayers.includes('SHORTCUT') : this.visibleLayers.includes('MAIN_ROUTE')
     },
     isWaypointVisible(wp) {
       if (!wp) return false
@@ -984,10 +1106,7 @@ export default {
       const card = event.currentTarget.closest('.fp-shortcut-card')
       if (!card) return
       const rect = card.getBoundingClientRect()
-      this.draggingShortcut = {
-        offsetX: event.clientX - rect.left,
-        offsetY: event.clientY - rect.top
-      }
+      this.draggingShortcut = { offsetX: event.clientX - rect.left, offsetY: event.clientY - rect.top }
       this.shortcutPos = { x: rect.left, y: rect.top }
       window.addEventListener('mousemove', this.onShortcutMouseMove)
       window.addEventListener('mouseup', this.onShortcutMouseUp)
@@ -996,10 +1115,7 @@ export default {
       if (!this.draggingShortcut) return
       const nextX = event.clientX - this.draggingShortcut.offsetX
       const nextY = event.clientY - this.draggingShortcut.offsetY
-      this.shortcutPos = {
-        x: Math.max(0, Math.min(window.innerWidth - 120, nextX)),
-        y: Math.max(0, Math.min(window.innerHeight - 60, nextY))
-      }
+      this.shortcutPos = { x: Math.max(0, Math.min(window.innerWidth - 120, nextX)), y: Math.max(0, Math.min(window.innerHeight - 60, nextY)) }
     },
     onShortcutMouseUp() {
       this.draggingShortcut = null
@@ -1103,28 +1219,6 @@ export default {
       const names = Array.from(new Set((this.modeSettings.waypoint_nodes || []).filter(w => w.zoneId !== zId && w.name).map(w => String(w.name).trim())))
       cb((queryString ? names.filter(n => n.toLowerCase().includes(queryString.toLowerCase())) : names).map(n => ({ value: n })))
     },
-    onMapToolModeChange(val) {
-      this.drawingHoverPoint = null; this.editingRouteId = null; this.selectedVertexIdx = -1
-      if (val === 'DRAW_ROUTE' || val === 'PLACE_NODE') this.selectAllLayers()
-      if (val === 'DRAW_ROUTE') {
-        this.drawingRouteDraft = { name: `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'A'} 撿貨路線`, routeType: 'GENERAL', points: [] }
-      } else if (val === 'PLACE_NODE') {
-        const defaultNames = {
-          START: `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'B'} 撿貨出發地`,
-          PACK_SMALL: `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'A'} 小線出貨區`,
-          PACK_LARGE: `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'B'} 大線出貨區`,
-          STAGING: `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'B'} 集貨場地`,
-          CROSS_ZONE: `往${this.currentZoneAreaCode === 'D' ? 'C' : 'D'}區1`,
-          ELEVATOR: `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'B'} 電梯接駁點`
-        }
-        this.newNodeDraft.name = defaultNames[this.newNodeDraft.type] || '新動線點位'
-        if (this.newNodeDraft.type !== 'ELEVATOR') this.newNodeDraft.targetFloors = []
-      }
-    },
-    onDrawingRouteTypeChange(val) {
-      const zPrefix = `${this.selectedMapFloor}-${this.currentZoneAreaCode || 'A'}`
-      this.drawingRouteDraft.name = val === 'SHORTCUT' ? `${zPrefix} 橫向穿越通道` : (val === 'SMALL' ? `${zPrefix} 小線撿貨路線` : (val === 'LARGE' ? `${zPrefix} 大線撿貨路線` : `${zPrefix} 撿貨路線`))
-    },
     undoLastRoutePoint() { this.drawingRouteDraft.points.pop(); if (this.drawingRouteDraft.points.length === 0) this.drawingHoverPoint = null },
     async persistMotionSettings(successMsg) {
       try {
@@ -1132,23 +1226,43 @@ export default {
         if (successMsg) ElMessage.success(successMsg)
       } catch (e) { ElMessage.error('儲存動線設定失敗：' + (e.response?.data?.message || e.message)) }
     },
-    confirmDeleteWaypoint(wp) {
-      if (!this.isSysAdmin) return
-      ElMessageBox.prompt('請輸入新的標示名稱（若符合跨區格式如「往C區3」、「C、D區通道」會自動歸類為 🔀 跨區通道）：', `編輯標示【${wp.name}】`, {
-        inputValue: wp.name, inputPlaceholder: '請輸入點位名稱...', confirmButtonText: '💾 儲存新名稱', cancelButtonText: '🗑️ 刪除此點位', distinguishCancelAndClose: true
-      }).then(async ({ value }) => {
-        const newName = String(value || '').trim()
-        if (!newName) return ElMessage.warning('名稱不可為空白！')
-        wp.name = newName
-        if (this.resolvePortalTarget(wp)) wp.type = 'CROSS_ZONE'
-        await this.persistMotionSettings(`✏️ 已將標示更新為【${newName}】`)
-      }).catch(async (action) => {
-        if (action === 'cancel') {
-          this.modeSettings.waypoint_nodes = (this.modeSettings.waypoint_nodes || []).filter(item => item.id !== wp.id)
-          if (this.selectedWaypointId === wp.id) this.selectedWaypointId = null
-          await this.persistMotionSettings(`🗑️ 已移除點位【${wp.name}】`)
-        }
-      })
+    openWaypointEditModal(wp) {
+      if (!this.isSysAdmin || !wp) return
+      this.waypointEditModal = {
+        visible: true,
+        wp,
+        origName: wp.name,
+        type: wp.type,
+        name: wp.name,
+        side: wp.side || 'EAST',
+        area: wp.area || this.currentZoneAreaCode || 'A',
+        targetFloors: Array.isArray(wp.targetFloors) ? [...wp.targetFloors] : []
+      }
+    },
+    async saveWaypointFromModal() {
+      const m = this.waypointEditModal
+      const wp = m.wp
+      if (!wp) return
+      const newName = String(m.name || '').trim()
+      if (!newName) return ElMessage.warning('名稱不可為空白！')
+      wp.name = newName
+      if (wp.type === 'ELEVATOR') {
+        wp.side = m.side || 'EAST'
+        wp.area = m.area || 'A'
+        wp.targetFloors = Array.isArray(m.targetFloors) ? [...m.targetFloors] : []
+      } else if (this.resolvePortalTarget(wp)) {
+        wp.type = 'CROSS_ZONE'
+      }
+      m.visible = false
+      await this.persistMotionSettings(`✏️ 已更新標示【${newName}】`)
+    },
+    async deleteWaypointFromModal() {
+      const wp = this.waypointEditModal.wp
+      if (!wp) return
+      this.modeSettings.waypoint_nodes = (this.modeSettings.waypoint_nodes || []).filter(item => item.id !== wp.id)
+      if (this.selectedWaypointId === wp.id) this.selectedWaypointId = null
+      this.waypointEditModal.visible = false
+      await this.persistMotionSettings(`🗑️ 已移除點位【${wp.name}】`)
     },
     async onClickWaypointPin(wp, event) {
       if (this._justDraggedWp) return
@@ -1176,13 +1290,13 @@ export default {
         })
         return
       }
-      if (this.isSysAdmin) this.confirmDeleteWaypoint(wp)
+      if (this.isSysAdmin) this.openWaypointEditModal(wp)
     },
     async finishDrawingRoute() {
       if (this.drawingRouteDraft.points.length < 2) return
       const zId = (this.currentZoneObj?.id || '7F-A').replace(/-STORAGE$/, '')
       if (!Array.isArray(this.modeSettings.picking_routes)) this.modeSettings.picking_routes = []
-      const routeName = String(this.drawingRouteDraft.name || `${zId} 撿貨路線`).trim()
+      const routeName = String(this.drawingRouteDraft.name || `${zId} 主路線`).trim()
       const isShortcut = this.drawingRouteDraft.routeType === 'SHORTCUT'
       const nextOrder = isShortcut ? null : (this.currentZoneRoutes.filter(r => r.routeType !== 'SHORTCUT').length + 1)
       this.modeSettings.picking_routes.push({
@@ -1196,7 +1310,7 @@ export default {
     cancelDrawingRoute() { this.drawingRouteDraft.points = []; this.drawingHoverPoint = null; this.mapToolMode = 'SELECT' },
     async clearCurrentZoneRoutes() {
       const zId = (this.currentZoneObj?.id || '').replace(/-STORAGE$/, '')
-      ElMessageBox.confirm('確定要清除本區所有手繪撿貨路線與穿越通道嗎？', '清除路線確認', { confirmButtonText: '確定清除', cancelButtonText: '取消', type: 'warning' })
+      ElMessageBox.confirm('確定要清除本區所有手繪路線與虛路線嗎？', '清除路線確認', { confirmButtonText: '確定清除', cancelButtonText: '取消', type: 'warning' })
         .then(async () => {
           this.modeSettings.picking_routes = (this.modeSettings.picking_routes || []).filter(rt => rt.zoneId !== zId && rt.zoneId !== this.currentZoneObj?.id)
           this.editingRouteId = null; this.selectedVertexIdx = -1
@@ -1209,7 +1323,7 @@ export default {
       const isShortcut = rt.routeType === 'SHORTCUT'
       const defaultInput = !isShortcut && rt.order ? `#${rt.order} ${rt.name}` : rt.name
       ElMessageBox.prompt(
-        isShortcut ? '可直接修改穿越通道名稱；按「儲存並調整轉角」後可拖曳黃色圓點、點藍點加點、右鍵/Delete刪點。' : '可直接修改路線名稱（開頭加上「#數字 」如 #2 路線名 可調整撿貨順序編號）；按「儲存並調整轉角」後可微調。',
+        isShortcut ? '可直接修改虛路線名稱；按「儲存並調整轉角」後可拖曳黃色圓點、點藍點加點、右鍵/Delete刪點。' : '可直接修改路線名稱（開頭加上「#數字 」如 #2 路線名 可調整撿貨順序編號）；按「儲存並調整轉角」後可微調。',
         `編輯路線【${this.formatRouteDisplayLabel(rt)}】`,
         { inputValue: defaultInput, confirmButtonText: '💾 儲存並調整轉角', cancelButtonText: '🗑️ 刪除此條路線', distinguishCancelAndClose: true }
       ).then(async ({ value }) => {
@@ -1219,13 +1333,8 @@ export default {
           if (!isShortcut) {
             const mFull = rawVal.match(/^#?(\d+)\s+(.+)$/)
             const mOnlyOrder = rawVal.match(/^#?(\d+)$/)
-            if (mFull) {
-              newOrder = Number(mFull[1])
-              newName = mFull[2].trim()
-            } else if (mOnlyOrder) {
-              newOrder = Number(mOnlyOrder[1])
-              newName = /^#?\d+$/.test(String(rt.name || '').trim()) ? '' : rt.name
-            }
+            if (mFull) { newOrder = Number(mFull[1]); newName = mFull[2].trim() }
+            else if (mOnlyOrder) { newOrder = Number(mOnlyOrder[1]); newName = /^#?\d+$/.test(String(rt.name || '').trim()) ? '' : rt.name }
           }
           if (newName !== rt.name || newOrder !== rt.order) {
             rt.name = newName; if (!isShortcut) rt.order = newOrder
@@ -1276,7 +1385,8 @@ export default {
         const nodeName = String(this.newNodeDraft.name || '').trim() || `${zId} 新點位`
         const newWp = {
           id: `wp_${Date.now()}`, type: this.newNodeDraft.type, name: nodeName, floor: this.currentRuleFloorKey, zoneId: zId,
-          side: this.newNodeDraft.type === 'ELEVATOR' ? (this.newNodeDraft.side || 'WEST') : '', area: this.currentZoneAreaCode || 'B',
+          side: this.newNodeDraft.type === 'ELEVATOR' ? (this.newNodeDraft.side || 'WEST') : '',
+          area: this.newNodeDraft.type === 'ELEVATOR' ? (this.newNodeDraft.area || this.currentZoneAreaCode || 'A') : (this.currentZoneAreaCode || 'B'),
           x: meterX, y: meterY, targetFloors: this.newNodeDraft.type === 'ELEVATOR' ? [...(this.newNodeDraft.targetFloors || [])] : [],
           dwellSec: this.newNodeDraft.type === 'START' ? 0 : 10
         }
@@ -1321,7 +1431,6 @@ export default {
       this.dragSelect = { active: true, isDraggingBox: false, startX: pt.x, startY: pt.y, currentX: pt.x, currentY: pt.y, appendMode: Boolean(this.mapMultiSelectMode || event.ctrlKey || event.metaKey || event.shiftKey) }
     },
     onCanvasMouseMove(event) {
-      // 1. 畫線即時預覽（輕量，直接更新）
       if (this.mapToolMode === 'DRAW_ROUTE' && this.drawingRouteDraft.points.length > 0) {
         const pt = this.getCanvasUnscaledPoint(event), px = this.currentZoneObj?.pxPerM || 20
         const meterX = Math.max(0, (pt.x - 36) / px), meterY = Math.max(0, (pt.y - 36) / px)
@@ -1329,21 +1438,11 @@ export default {
         this.drawingHoverPoint = this.snapDrawingPoint(meterX, meterY, pts[pts.length - 1], event.shiftKey, null)
         return
       }
-
-      // 2. 如果沒有任何拖曳動作，直接提早結束
-      if (!this.draggingRouteVertex && !this.draggingRouteLine && !this.draggingWaypoint && !this.dragSelect.active) {
-        return
-      }
-
-      // 3. 統一使用 requestAnimationFrame 節流，避免滑鼠每移動 1px 就狂重算整個 7F-A 畫布
-      const clientX = event.clientX
-      const clientY = event.clientY
-      const shiftKey = event.shiftKey
-
+      if (!this.draggingRouteVertex && !this.draggingRouteLine && !this.draggingWaypoint && !this.dragSelect.active) return
+      const clientX = event.clientX, clientY = event.clientY, shiftKey = event.shiftKey
       if (this._dragRaf) return
       this._dragRaf = requestAnimationFrame(() => {
         this._dragRaf = null
-
         if (this.draggingRouteVertex) {
           if (!this.canEditCurrentZone) return
           const pt = this.getCanvasUnscaledPoint({ clientX, clientY }), px = this.currentZoneObj?.pxPerM || 20
@@ -1354,7 +1453,6 @@ export default {
           this.draggingRouteVertex.moved = true
           return
         }
-
         if (this.draggingRouteLine) {
           if (!this.canEditCurrentZone) return
           const pt = this.getCanvasUnscaledPoint({ clientX, clientY }), px = this.currentZoneObj?.pxPerM || 20
@@ -1362,14 +1460,10 @@ export default {
           const dy = Math.max(0, (pt.y - 36) / px) - this.draggingRouteLine.startMeterY
           if (Math.hypot(dx, dy) > 0.12) {
             this.draggingRouteLine.moved = true
-            this.draggingRouteLine.route.points = this.draggingRouteLine.origPoints.map(p => ({
-              x: Number(Math.max(0, p.x + dx).toFixed(2)),
-              y: Number(Math.max(0, p.y + dy).toFixed(2))
-            }))
+            this.draggingRouteLine.route.points = this.draggingRouteLine.origPoints.map(p => ({ x: Number(Math.max(0, p.x + dx).toFixed(2)), y: Number(Math.max(0, p.y + dy).toFixed(2)) }))
           }
           return
         }
-
         if (this.draggingWaypoint) {
           const dw = this.draggingWaypoint
           if (!dw.active) {
@@ -1399,13 +1493,10 @@ export default {
           })
           return
         }
-
         if (this.dragSelect.active) {
           const pt = this.getCanvasUnscaledPoint({ clientX, clientY })
           this.dragSelect.currentX = pt.x; this.dragSelect.currentY = pt.y
-          if (!this.dragSelect.isDraggingBox && Math.hypot(pt.x - this.dragSelect.startX, pt.y - this.dragSelect.startY) > 6) {
-            this.dragSelect.isDraggingBox = true
-          }
+          if (!this.dragSelect.isDraggingBox && Math.hypot(pt.x - this.dragSelect.startX, pt.y - this.dragSelect.startY) > 6) this.dragSelect.isDraggingBox = true
         }
       })
     },
@@ -1425,7 +1516,7 @@ export default {
         this.draggingWaypoint = null; this.draggingWaypointMoved = false
         if (moved) {
           this._justDraggedWp = true; setTimeout(() => { this._justDraggedWp = false }, 80)
-          this.persistMotionSettings(linkedCnt > 0 ? `📍 已整組連動平移【${wp.name}】及相連的穿越通道與傳送門` : `📍 已移動【${wp.name}】至 (${wp.x}m, ${wp.y}m)`)
+          this.persistMotionSettings(linkedCnt > 0 ? `📍 已整組連動平移【${wp.name}】及相連的虛路線與傳送門` : `📍 已移動【${wp.name}】至 (${wp.x}m, ${wp.y}m)`)
         }
         return
       }
@@ -1786,8 +1877,6 @@ text.fp-route-hit-area { pointer-events: auto; }
 .fp-struct-col { position: absolute; width: 10px; height: 10px; background: #020617; border: 1.5px solid #94a3b8; z-index: 6; pointer-events: none; }
 .fp-node { position: absolute; box-sizing: border-box; border-radius: 3px; display: flex; align-items: center; justify-content: center; overflow: hidden; user-select: none; z-index: 2; }
 .fp-landmark-node { background: rgba(51, 65, 85, 0.35); border: 1px dashed #475569; color: #94a3b8; font-size: 11px; font-weight: bold; pointer-events: none; }
-
-/* 樓梯專用樣式：暖琥珀色階梯條紋 */
 .fp-room-stair {
   background: repeating-linear-gradient(
     180deg,
@@ -1799,30 +1888,13 @@ text.fp-route-hit-area { pointer-events: auto; }
   border: 1.5px solid #f59e0b !important;
   color: #fde68a !important;
 }
-
-/* 電梯專用樣式：青綠色底框搭配交叉 SVG */
 .fp-room-elevator {
   background: rgba(15, 118, 110, 0.22) !important;
   border: 1.5px solid #2dd4bf !important;
   color: #99f6e4 !important;
 }
-.fp-room-elev-svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 0;
-}
-.fp-room-badge-txt {
-  position: relative;
-  z-index: 1;
-  background: rgba(15, 23, 42, 0.78);
-  padding: 2px 6px;
-  border-radius: 4px;
-  font-size: 10.5px;
-}
-
+.fp-room-elev-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
+.fp-room-badge-txt { position: relative; z-index: 1; background: rgba(15, 23, 42, 0.78); padding: 2px 6px; border-radius: 4px; font-size: 10.5px; }
 .fp-rack-node { cursor: pointer; font-size: 10px; font-weight: bold; color: #ffffff; transition: left 0.18s ease, top 0.18s ease, width 0.18s ease, height 0.18s ease; }
 .fp-rack-node:hover { z-index: 20; transform: scale(1.12); box-shadow: 0 0 10px rgba(56, 189, 248, 0.85); }
 .fp-selected { outline: 2px solid #facc15 !important; box-shadow: 0 0 10px rgba(250, 204, 21, 0.8); z-index: 25; }
