@@ -100,15 +100,14 @@
             </div>
           </el-popover>
 
-          <!-- 路線統整表按鈕 -->
+          <!-- 全樓層全區路線統整表按鈕 -->
           <el-button
-            v-if="currentZoneRoutes.length > 0"
             size="mini"
             type="info"
             plain
             @click="showRouteSummaryModal = true"
           >
-            📋 路線統整表 ({{ currentZoneRoutes.length }})
+            📋 路線統整表 ({{ (modeSettings.picking_routes || []).length }})
           </el-button>
 
           <el-checkbox
@@ -612,24 +611,63 @@
       />
     </div>
 
-    <!-- 📋 路線與經過儲位統整表彈窗 -->
-    <el-dialog
+    <!-- 📋 全樓層全區路線統整表（底部無遮罩抽屜，可邊看上方平面圖邊修改） -->
+    <el-drawer
       v-model="showRouteSummaryModal"
-      :title="`📋 ${selectedMapFloor} - ${currentZoneObj?.label || ''} 路線統整表`"
-      width="860px"
+      direction="btt"
+      size="42%"
+      :modal="false"
+      :lock-scroll="false"
+      :title="`📋 全樓層全區路線統整表（共 ${routeSummaryRows.length} 條）`"
       append-to-body
     >
-      <div style="margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; flex-wrap: wrap; gap: 8px;">
-        <span class="text-dim">歸屬規則：每座儲位自動配對至<strong>「距離最近的主路線」</strong>（自動適應寬窄走道）</span>
+      <div style="padding: 0 12px 10px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12.5px;">
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <el-select v-model="routeSummaryFilterFloor" size="mini" style="width: 96px;" @change="routeSummaryFilterZone = 'ALL'">
+            <el-option label="全部樓層" value="ALL" />
+            <el-option v-for="fl in routeSummaryFloorOptions" :key="fl" :label="fl" :value="fl" />
+          </el-select>
+
+          <el-select v-model="routeSummaryFilterZone" size="mini" style="width: 125px;">
+            <el-option label="全部區域" value="ALL" />
+            <el-option v-for="z in routeSummaryZoneOptions" :key="z" :label="z" :value="z" />
+          </el-select>
+
+          <el-select v-model="routeSummaryFilterType" size="mini" style="width: 105px;">
+            <el-option label="全部類型" value="ALL" />
+            <el-option label="主路線" value="MAIN" />
+            <el-option label="虛路線" value="SHORTCUT" />
+          </el-select>
+
+          <!-- 本區鎖定開關（直接在統整表開關，不用切回平面圖） -->
+          <div
+            v-if="isSysAdmin && currentZoneObj"
+            class="zone-lock-box"
+            :class="isCurrentZoneLocked ? 'is-locked' : 'is-unlocked'"
+          >
+            <span style="font-size: 11px; font-weight: bold;">
+              {{ currentZoneObj.id }}：{{ isCurrentZoneLocked ? '🔒鎖定' : '🔓可編' }}
+            </span>
+            <el-switch
+              :model-value="isCurrentZoneLocked"
+              active-color="#ef4444"
+              inactive-color="#475569"
+              @change="onToggleCurrentZoneLock"
+            />
+          </div>
+        </div>
+
         <el-button size="mini" type="success" plain @click="exportRouteSummaryCsv">📥 匯出 CSV</el-button>
       </div>
 
-      <el-table :data="routeSummaryRows" size="small" border stripe max-height="460" style="width: 100%;">
-        <el-table-column label="順序 / 路線名稱" width="215" fixed>
-          <template #default="{ row }">
-            <div style="display: flex; align-items: center; gap: 6px;">
+      <div style="padding: 0 12px; height: calc(100% - 46px);">
+        <el-table :data="routeSummaryRows" size="small" border stripe height="100%" style="width: 100%;">
+          <el-table-column prop="floor" label="樓層" width="70" align="center" fixed />
+          <el-table-column prop="zoneId" label="區域" width="98" align="center" fixed />
+          <el-table-column label="順序" width="88" align="center" fixed>
+            <template #default="{ row }">
               <el-input-number
-                v-if="!row.isShortcut && canEditCurrentZone"
+                v-if="!row.isShortcut && isSysAdmin && !row.isLocked"
                 :model-value="row.order"
                 :min="1"
                 :max="999"
@@ -639,32 +677,43 @@
                 placeholder="#"
                 @change="(val) => onChangeRouteOrderInSummary(row.id, val)"
               />
-              <span style="font-size: 12px; font-weight: bold;">{{ row.rawName || row.label }}</span>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column prop="typeLabel" label="類型" width="82" align="center">
-          <template #default="{ row }">
-            <el-tag :type="row.isShortcut ? 'warning' : 'primary'" size="small">{{ row.typeLabel }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="lengthM" label="長度(m)" width="78" align="right" />
-        <el-table-column prop="rackCount" label="經過儲位數" width="92" align="center" />
-        <el-table-column label="經過的儲位 / 排號" min-width="320">
-          <template #default="{ row }">
-            <span v-if="row.racks.length > 0" style="font-size: 12px; line-height: 1.5;">
-              {{ row.racksText }}
-            </span>
-            <span v-else class="text-dim">（此路線旁無貨架，可能為純走道／通道）</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="76" align="center" fixed="right">
-          <template #default="{ row }">
-            <el-button link type="primary" size="small" @click="focusRouteFromSummary(row.id)">定位</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-dialog>
+              <span v-else>{{ row.order ? `#${row.order}` : '-' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="路線名稱" width="180" fixed>
+            <template #default="{ row }">
+              <el-input
+                v-if="isSysAdmin && !row.isLocked"
+                :model-value="row.rawName"
+                size="mini"
+                @change="(val) => onChangeRouteNameInSummary(row.id, val)"
+              />
+              <span v-else>{{ row.rawName || row.label }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="typeLabel" label="類型" width="78" align="center">
+            <template #default="{ row }">
+              <el-tag :type="row.isShortcut ? 'warning' : 'primary'" size="small">{{ row.typeLabel }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="lengthM" label="長度(m)" width="76" align="right" />
+          <el-table-column label="經過儲位" min-width="260">
+            <template #default="{ row }">
+              <template v-if="row.isCurrentZone">
+                <span v-if="row.racks.length > 0" style="font-size: 12px;">{{ row.racksText }}</span>
+                <span v-else class="text-dim">（此路線旁無貨架）</span>
+              </template>
+              <span v-else class="text-dim">（點右側「定位」切換至該區檢視儲位）</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="72" align="center" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="focusRouteFromSummary(row)">定位</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </el-drawer>
 
     <!-- 編輯標示／電梯屬性專屬彈窗 -->
     <el-dialog
@@ -788,6 +837,9 @@ export default {
       autoWideAisle: true,
       _cachedCanvasNodes: null,
       showRouteSummaryModal: false,
+      routeSummaryFilterFloor: 'ALL',
+      routeSummaryFilterZone: 'ALL',
+      routeSummaryFilterType: 'ALL',
       nodeTypeButtons: [
         { value: 'START', label: '🚩 出發地' },
         { value: 'PACK_SMALL', label: '🏁 小線' },
@@ -974,9 +1026,23 @@ export default {
       }
       return ids
     },
-    // 路線與經過儲位統整表資料（改為：每個儲位自動歸屬給「距離最近的主路線」，適應寬窄走道不失真）
+    // 統整表可選的樓層清單
+    routeSummaryFloorOptions() {
+      const set = new Set((this.modeSettings.picking_routes || []).map(r => r.floor).filter(Boolean))
+      return Array.from(set).sort()
+    },
+    // 統整表可選的區域清單（連動樓層篩選）
+    routeSummaryZoneOptions() {
+      const routes = this.modeSettings.picking_routes || []
+      const filtered = this.routeSummaryFilterFloor === 'ALL'
+        ? routes
+        : routes.filter(r => r.floor === this.routeSummaryFilterFloor)
+      return Array.from(new Set(filtered.map(r => r.zoneId).filter(Boolean))).sort()
+    },
+    // 全樓層、全區域路線統整表資料
     routeSummaryRows() {
       const px = this.currentZoneObj?.pxPerM || 20
+      const curBaseZId = (this.currentZoneObj?.id || '').replace(/-STORAGE$/, '')
       const racks = (this.currentFloorCanvas?.nodes || []).filter(n => n.isRack)
 
       const distPtToSeg = (px0, py0, x1, y1, x2, y2) => {
@@ -998,58 +1064,67 @@ export default {
         return minD
       }
 
-      const sortedRoutes = [...this.currentZoneRoutes].sort((a, b) => {
+      const allRoutes = [...(this.modeSettings.picking_routes || [])]
+      const filtered = allRoutes.filter(rt => {
+        if (this.routeSummaryFilterFloor !== 'ALL' && rt.floor !== this.routeSummaryFilterFloor) return false
+        if (this.routeSummaryFilterZone !== 'ALL' && rt.zoneId !== this.routeSummaryFilterZone) return false
+        if (this.routeSummaryFilterType === 'MAIN' && rt.routeType === 'SHORTCUT') return false
+        if (this.routeSummaryFilterType === 'SHORTCUT' && rt.routeType !== 'SHORTCUT') return false
+        return true
+      })
+
+      filtered.sort((a, b) => {
+        if (a.floor !== b.floor) return String(a.floor).localeCompare(String(b.floor))
+        if (a.zoneId !== b.zoneId) return String(a.zoneId).localeCompare(String(b.zoneId))
         const aIsSc = a.routeType === 'SHORTCUT' ? 1 : 0
         const bIsSc = b.routeType === 'SHORTCUT' ? 1 : 0
         if (aIsSc !== bIsSc) return aIsSc - bIsSc
         return Number(a.order || 999) - Number(b.order || 999)
       })
 
-      const routePtsMap = new Map()
-      const routeRacksMap = new Map()
-      sortedRoutes.forEach(rt => {
-        routePtsMap.set(rt.id, (rt.points || []).map(p => ({ x: Number(p.x), y: Number(p.y) })))
-        routeRacksMap.set(rt.id, [])
-      })
+      const curZoneMainRoutes = allRoutes.filter(rt => rt.zoneId === curBaseZId && rt.routeType !== 'SHORTCUT')
+      const curZoneRacksMap = new Map()
+      curZoneMainRoutes.forEach(rt => curZoneRacksMap.set(rt.id, []))
 
-      const mainRoutes = sortedRoutes.filter(rt => rt.routeType !== 'SHORTCUT')
-      const MAX_SNAP_M = 12
-
-      if (mainRoutes.length > 0) {
+      if (curZoneMainRoutes.length > 0) {
         racks.forEach(rk => {
-          let bestRouteId = null
-          let bestDist = Infinity
-          mainRoutes.forEach(rt => {
-            const pts = routePtsMap.get(rt.id) || []
+          let bestId = null, bestDist = Infinity
+          curZoneMainRoutes.forEach(rt => {
+            const pts = (rt.points || []).map(p => ({ x: Number(p.x), y: Number(p.y) }))
             if (pts.length < 2) return
             const d = distRackToRoute(rk, pts)
-            if (d < bestDist) {
-              bestDist = d
-              bestRouteId = rt.id
-            }
+            if (d < bestDist) { bestDist = d; bestId = rt.id }
           })
-          if (bestRouteId && bestDist <= MAX_SNAP_M) {
-            routeRacksMap.get(bestRouteId).push(rk.shortLabel || rk.label || rk.xCode)
+          if (bestId && bestDist <= 12) {
+            curZoneRacksMap.get(bestId).push(rk.shortLabel || rk.label || rk.xCode)
           }
         })
       }
 
-      return sortedRoutes.map(rt => {
-        const pts = routePtsMap.get(rt.id) || []
+      return filtered.map(rt => {
+        const pts = (rt.points || []).map(p => ({ x: Number(p.x), y: Number(p.y) }))
         let lengthM = 0
         for (let i = 0; i < pts.length - 1; i++) {
           lengthM += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y)
         }
+        const isCurrentZone = rt.zoneId === curBaseZId
+        const isLocked = Boolean(this.zoneLocks?.[rt.zoneId])
+        const uniqRacks = isCurrentZone && rt.routeType !== 'SHORTCUT'
+          ? Array.from(new Set(curZoneRacksMap.get(rt.id) || []))
+          : []
 
-        const uniqRacks = Array.from(new Set(routeRacksMap.get(rt.id) || []))
         return {
           id: rt.id,
+          floor: rt.floor || '',
+          zoneId: rt.zoneId || '',
           order: rt.order || null,
           rawName: rt.name || '',
           label: this.formatRouteDisplayLabel(rt),
           isShortcut: rt.routeType === 'SHORTCUT',
           typeLabel: rt.routeType === 'SHORTCUT' ? '虛路線' : '主路線',
           lengthM: Number(lengthM.toFixed(1)),
+          isCurrentZone,
+          isLocked,
           rackCount: uniqRacks.length,
           racks: uniqRacks,
           racksText: uniqRacks.join('、')
@@ -1343,31 +1418,48 @@ export default {
         return false
       })
     },
-    // 在路線統整表直接修改主路線撿貨順序
+    // 在全區統整表直接修改主路線撿貨順序
     async onChangeRouteOrderInSummary(routeId, newOrder) {
-      const rt = this.currentZoneRoutes.find(r => r.id === routeId)
+      const rt = (this.modeSettings.picking_routes || []).find(r => r.id === routeId)
       if (!rt || rt.routeType === 'SHORTCUT') return
       const cleanOrder = (Number.isFinite(Number(newOrder)) && Number(newOrder) > 0) ? Number(newOrder) : null
       if (rt.order === cleanOrder) return
       rt.order = cleanOrder
-      await this.persistMotionSettings(`🔢 已更新【${this.formatRouteDisplayLabel(rt)}】的撿貨順序為 #${cleanOrder || '-'}`)
+      await this.persistMotionSettings(`🔢 已更新【${rt.zoneId}】順序為 #${cleanOrder || '-'}`)
     },
-    focusRouteFromSummary(routeId) {
-      this.showRouteSummaryModal = false
-      this.editingRouteId = routeId
-      this.selectedVertexIdx = -1
-      ElMessage.info('已於畫布高亮並開啟此路線微調模式')
+    // 在全區統整表直接修改路線名稱
+    async onChangeRouteNameInSummary(routeId, newName) {
+      const rt = (this.modeSettings.picking_routes || []).find(r => r.id === routeId)
+      if (!rt) return
+      const cleanName = String(newName || '').trim()
+      if (!cleanName || rt.name === cleanName) return
+      rt.name = cleanName
+      await this.persistMotionSettings(`✏️ 已更新路線名稱為【${cleanName}】`)
+    },
+    focusRouteFromSummary(row) {
+      // 不關閉底部抽屜，直接切換上方平面圖並高亮路線
+      if (row.floor && row.floor !== this.selectedMapFloor) {
+        this.selectMapFloor(row.floor.startsWith('2F') ? '2F' : row.floor)
+      }
+      if (row.zoneId && row.zoneId !== (this.currentZoneObj?.id || '').replace(/-STORAGE$/, '')) {
+        this.selectMapZone(row.zoneId)
+      }
+      this.$nextTick(() => {
+        this.editingRouteId = row.id
+        this.selectedVertexIdx = -1
+        ElMessage.info(`已於上方平面圖定位【${row.zoneId}】${row.rawName || row.label}`)
+      })
     },
     exportRouteSummaryCsv() {
       const headers = ['樓層', '區域', '順序', '路線名稱', '類型', '長度(m)', '經過儲位數', '經過儲位清單']
       const rows = this.routeSummaryRows.map(r => [
-        this.selectedMapFloor,
-        this.currentZoneObj?.id || '',
+        r.floor,
+        r.zoneId,
         r.order || '',
         r.rawName || r.label,
         r.typeLabel,
         r.lengthM,
-        r.rackCount,
+        r.isCurrentZone ? r.rackCount : '',
         `"${r.racksText}"`
       ].join(','))
       const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n')
@@ -1375,7 +1467,7 @@ export default {
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `路線統整表_${this.selectedMapFloor}_${this.currentZoneObj?.id || ''}.csv`
+      a.download = `全區路線統整表_${this.routeSummaryFilterFloor}_${this.routeSummaryFilterZone}.csv`
       a.click()
       URL.revokeObjectURL(url)
     },

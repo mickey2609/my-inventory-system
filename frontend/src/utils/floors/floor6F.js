@@ -83,7 +83,6 @@ export const FLOOR_6F = {
       ...RACKS_6F_B_K,
       ...buildPairedVerticalRows(84, 75, 13.8, 23.1, 15.6, 8.0, '001A~005F', [84]),
       ...buildPairedVerticalRows(74, 71, 24.4, 27.6, 15.6, 6.2, '002A~005F'),
-      // endX 縮至 35.4，讓最右側 L61 緊貼排煙管道左側不重疊
       ...buildPairedVerticalRows(70, 61, 28.0, 35.4, 15.6, 8.0, '001A~005F', [61], 0.56)
     ],
     '6F-B-STORAGE': RACKS_6F_B_K,
@@ -97,12 +96,15 @@ export const FLOOR_6F = {
     '6F-C-STORAGE': RACKS_6F_C_K,
     '6F-D': [
       ...buildPairedVerticalRows(30, 21, 13.4, 23.1, 0.8, 12.2, '021A~060F'),
-      ...buildPairedVerticalRows(20, 9, 24.4, 35.6, 0.8, 12.2, '021A~060C'),
-      ...buildPairedVerticalRows(8, 7, 36.6, 38.4, 0.8, 10.2, '021A~060C'),
-      ...buildPairedVerticalRows(6, 1, 38.8, 44.3, 0.8, 12.2, '021A~060C'),
+      // L20 往左移（24.4 -> 24.0），避開 x=24 柱子
+      ...buildPairedVerticalRows(20, 9, 24.0, 35.2, 0.8, 12.2, '021A~060C'),
+      // L08 往左移（36.6 -> 36.1），並縮短 endX（38.4 -> 37.45）讓 L08 與 L07 背靠背緊貼
+      ...buildPairedVerticalRows(8, 7, 36.1, 37.45, 0.8, 10.2, '021A~060C'),
+      // L06~L01 同步往左微調
+      ...buildPairedVerticalRows(6, 1, 38.6, 44.1, 0.8, 12.2, '021A~060C'),
       ...buildPairedVerticalRows(30, 21, 13.4, 23.1, 15.6, 8.0, '001A~020C'),
-      ...buildPairedVerticalRows(20, 9, 24.4, 35.6, 15.6, 8.0, '001A~020C'),
-      ...buildPairedVerticalRows(8, 3, 36.6, 42.1, 15.6, 4.5, '001A~020C')
+      ...buildPairedVerticalRows(20, 9, 24.0, 35.2, 15.6, 8.0, '001A~020C'),
+      ...buildPairedVerticalRows(8, 3, 36.1, 41.6, 15.6, 4.5, '001A~020C')
     ]
   },
   i: []
