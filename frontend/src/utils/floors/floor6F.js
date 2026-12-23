@@ -96,15 +96,15 @@ export const FLOOR_6F = {
     '6F-C-STORAGE': RACKS_6F_C_K,
     '6F-D': [
       ...buildPairedVerticalRows(30, 21, 13.4, 23.1, 0.8, 12.2, '021A~060F'),
-      // L20 往左移（24.4 -> 24.0），避開 x=24 柱子
-      ...buildPairedVerticalRows(20, 9, 24.0, 35.2, 0.8, 12.2, '021A~060C'),
-      // L08 往左移（36.6 -> 36.1），並縮短 endX（38.4 -> 37.45）讓 L08 與 L07 背靠背緊貼
-      ...buildPairedVerticalRows(8, 7, 36.1, 37.45, 0.8, 10.2, '021A~060C'),
-      // L06~L01 同步往左微調
-      ...buildPairedVerticalRows(6, 1, 38.6, 44.1, 0.8, 12.2, '021A~060C'),
+      // L20 中心精準對齊 x=24.0 柱心 (24.0 - 0.3 = 23.7)
+      ...buildPairedVerticalRows(20, 9, 23.7, 34.9, 0.8, 12.2, '021A~060C'),
+      // L08 中心精準對齊 x=36.0 柱心 (36.0 - 0.3 = 35.7)，並與 L07 背靠背緊貼
+      ...buildPairedVerticalRows(8, 7, 35.7, 37.05, 0.8, 10.2, '021A~060C'),
+      // L06~L01 保持適當走道間距
+      ...buildPairedVerticalRows(6, 1, 38.4, 43.9, 0.8, 12.2, '021A~060C'),
       ...buildPairedVerticalRows(30, 21, 13.4, 23.1, 15.6, 8.0, '001A~020C'),
-      ...buildPairedVerticalRows(20, 9, 24.0, 35.2, 15.6, 8.0, '001A~020C'),
-      ...buildPairedVerticalRows(8, 3, 36.1, 41.6, 15.6, 4.5, '001A~020C')
+      ...buildPairedVerticalRows(20, 9, 23.7, 34.9, 15.6, 8.0, '001A~020C'),
+      ...buildPairedVerticalRows(8, 3, 35.7, 41.2, 15.6, 4.5, '001A~020C')
     ]
   },
   i: []
