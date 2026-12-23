@@ -580,6 +580,7 @@ export default {
       selectedZoneId: '2F-E-A',
       mapZoom: 1.15,
       autoWideAisle: true,
+      _cachedCanvasNodes: null, // 拖曳路線/傳送門時凍結貨架計算用
       layerOptions: [
         { value: 'MAIN_ROUTE', label: '🔵 主撿貨路線' },
         { value: 'SHORTCUT', label: '🟣 橫向捷徑／虛線' },
@@ -789,6 +790,12 @@ export default {
     currentZoneAreaCode() { return String(this.currentZoneObj?.id || '').split('-').find(p => ['A', 'B', 'C', 'D'].includes(p)) || '' },
     isEastRightOrientation() { return this.currentFloorModule?.orientation === 'east-right' },
     currentFloorCanvas() {
+      // 拖曳路線、轉角或傳送門時，直接沿用快取的貨架與建築圖，不重算 200 個貨架的距離與異常
+      const isDraggingOverlay = Boolean(this.draggingRouteVertex || this.draggingRouteLine || this.draggingWaypoint)
+      if (isDraggingOverlay && this._cachedCanvasNodes) {
+        return this._cachedCanvasNodes
+      }
+
       const floorData = this.currentFloorModule, zoneObj = this.currentZoneObj
       if (!floorData || !zoneObj) return { width: 900, height: 550, nodes: [], outerFrame: null, dividers: [], columns: [] }
       const isEastRight = floorData.orientation === 'east-right', hasSlot = this.hasSlotReport, slimFactor = this.rackThicknessFactor
@@ -889,13 +896,15 @@ export default {
         if (swCut) pts.push(`${swCut.w * px},${depthM * px}`, `${swCut.w * px},${swCut.y * px}`, `0,${swCut.y * px}`)
         else pts.push(`0,${depthM * px}`)
         if (nwCut) pts.push(`0,${nwCut.h * px}`, `${nwCut.w * px},${nwCut.h * px}`)
-        return {
+        const res = {
           width: padLeft * 2 + widthM * px, height: padTop + depthM * px + 24,
           outerFrame: { left: padLeft, top: padTop, width: widthM * px, height: depthM * px, points: pts.join(' ') },
           dividers: dividers.map(dv => ({ x1: dv.x1 * px, y1: dv.y1 * px, x2: dv.x2 * px, y2: dv.y2 * px, label: dv.label || '' })),
           columns: columns.map(c => ({ left: padLeft + c.x * px - 5, top: padTop + c.y * px - 5, title: `結構柱位 (${c.x}m, ${c.y}m)` })),
           nodes
         }
+        this._cachedCanvasNodes = res
+        return res
       }
       const [rMin, rMax, cMin, cMax] = zoneObj.crop
       const cellW = zoneObj.cellW || (isEastRight ? 9 : 14), cellH = zoneObj.cellH || (isEastRight ? 11 : 14), pad = 36
@@ -911,11 +920,13 @@ export default {
         const dec = isRack ? decorateRack(xCode, label, effectiveLabel, w, null) : { statusClass: '', customBg: '', capPct: null, hasError: false, tooltip: label, shortLabel: label }
         return { uid: `${zoneObj.id}-c-${i}`, left: g.left, top: g.top, width: g.w, height: g.h, rawGeom: null, label: effectiveLabel, rawLabel: label, shortLabel: dec.shortLabel, roomType: !isRack ? detectRoomType({ label }) : '', xCode, isRack, isVertical: h > w * 1.4 && isRack, statusClass: dec.statusClass, customBg: dec.customBg, capPct: dec.capPct, hasError: dec.hasError, tooltip: dec.tooltip }
       })
-      return {
+      const res = {
         width: Math.max(640, (isEastRight ? (rMax - rMin + 4) * cellW : (cMax - cMin + 4) * cellW) + pad * 2),
         height: Math.max(460, (isEastRight ? (cMax - cMin + 4) * cellH : (rMax - rMin + 4) * cellH) + pad * 2),
         outerFrame: null, dividers: [], columns: [], nodes
       }
+      this._cachedCanvasNodes = res
+      return res
     },
     selectedRackFilteredExceptions() { return this.selectedMapRacks.length === 1 ? this.filterRackExceptions(this.selectedMapRacks[0], this.mapColorMode) : [] },
     selectedRackMotion() {
@@ -1310,71 +1321,92 @@ export default {
       this.dragSelect = { active: true, isDraggingBox: false, startX: pt.x, startY: pt.y, currentX: pt.x, currentY: pt.y, appendMode: Boolean(this.mapMultiSelectMode || event.ctrlKey || event.metaKey || event.shiftKey) }
     },
     onCanvasMouseMove(event) {
-      if (this.draggingRouteVertex) {
-        if (!this.canEditCurrentZone) return
-        const pt = this.getCanvasUnscaledPoint(event), px = this.currentZoneObj?.pxPerM || 20
-        const meterX = Math.max(0, (pt.x - 36) / px), meterY = Math.max(0, (pt.y - 36) / px)
-        const { route, index } = this.draggingRouteVertex
-        const refPt = index > 0 ? route.points[index - 1] : (route.points[index + 1] || null)
-        route.points[index] = this.snapDrawingPoint(meterX, meterY, refPt, event.shiftKey, route.id)
-        this.draggingRouteVertex.moved = true
-        return
-      }
-      if (this.draggingRouteLine) {
-        if (!this.canEditCurrentZone) return
-        const pt = this.getCanvasUnscaledPoint(event), px = this.currentZoneObj?.pxPerM || 20
-        const dx = Math.max(0, (pt.x - 36) / px) - this.draggingRouteLine.startMeterX
-        const dy = Math.max(0, (pt.y - 36) / px) - this.draggingRouteLine.startMeterY
-        if (Math.hypot(dx, dy) > 0.12) {
-          this.draggingRouteLine.moved = true
-          this.draggingRouteLine.route.points = this.draggingRouteLine.origPoints.map(p => ({ x: Number(Math.max(0, p.x + dx).toFixed(2)), y: Number(Math.max(0, p.y + dy).toFixed(2)) }))
-        }
-        return
-      }
-      if (this.draggingWaypoint) {
-        const dw = this.draggingWaypoint
-        if (!dw.active) {
-          if (Math.hypot(event.clientX - dw.startClientX, event.clientY - dw.startClientY) < 6) return
-          dw.active = true
-          const wp = dw.wp, linkedRoutes = [], linkedWpSet = new Set()
-          if (!event.shiftKey) {
-            this.currentZoneRoutes.forEach(rt => {
-              if (rt.routeType !== 'SHORTCUT' || !rt.points || rt.points.length < 2) return
-              if (!rt.points.some(p => Math.hypot(Number(p.x) - Number(wp.x), Number(p.y) - Number(wp.y)) < 0.3)) return
-              const otherWps = this.currentZoneWaypoints.filter(other => other.id !== wp.id && rt.points.some(p => Math.hypot(Number(p.x) - Number(other.x), Number(p.y) - Number(other.y)) < 0.3))
-              if (otherWps.length > 0) { linkedRoutes.push(rt); otherWps.forEach(ow => linkedWpSet.add(ow)) }
-            })
-          }
-          dw.linkedRoutes = linkedRoutes; dw.linkedWaypoints = Array.from(linkedWpSet)
-        }
-        const pt = this.getCanvasUnscaledPoint(event), px = this.currentZoneObj?.pxPerM || 20
-        const newX = Number(Math.max(0, (pt.x - 36) / px).toFixed(2)), newY = Number(Math.max(0, (pt.y - 36) / px).toFixed(2))
-        const dx = newX - dw.lastX, dy = newY - dw.lastY
-        dw.wp.x = newX; dw.wp.y = newY; dw.lastX = newX; dw.lastY = newY; this.draggingWaypointMoved = true
-        dw.linkedWaypoints.forEach(ow => { ow.x = Number(Math.max(0, Number(ow.x) + dx).toFixed(2)); ow.y = Number(Math.max(0, Number(ow.y) + dy).toFixed(2)) })
-        dw.linkedRoutes.forEach(rt => { (rt.points || []).forEach(p => { p.x = Number(Math.max(0, Number(p.x) + dx).toFixed(2)); p.y = Number(Math.max(0, Number(p.y) + dy).toFixed(2)) }) })
-        const linkedRouteIds = new Set(dw.linkedRoutes.map(r => r.id))
-        this.currentZoneRoutes.forEach(rt => {
-          if (linkedRouteIds.has(rt.id)) return
-          ;(rt.points || []).forEach(p => { if (Math.hypot(Number(p.x) - (newX - dx), Number(p.y) - (newY - dy)) < 0.25) { p.x = newX; p.y = newY } })
-        })
-        return
-      }
+      // 1. 畫線即時預覽（輕量，直接更新）
       if (this.mapToolMode === 'DRAW_ROUTE' && this.drawingRouteDraft.points.length > 0) {
         const pt = this.getCanvasUnscaledPoint(event), px = this.currentZoneObj?.pxPerM || 20
         const meterX = Math.max(0, (pt.x - 36) / px), meterY = Math.max(0, (pt.y - 36) / px)
         const pts = this.drawingRouteDraft.points
         this.drawingHoverPoint = this.snapDrawingPoint(meterX, meterY, pts[pts.length - 1], event.shiftKey, null)
+        return
       }
-      if (!this.dragSelect.active) return
-      const clientX = event.clientX, clientY = event.clientY
+
+      // 2. 如果沒有任何拖曳動作，直接提早結束
+      if (!this.draggingRouteVertex && !this.draggingRouteLine && !this.draggingWaypoint && !this.dragSelect.active) {
+        return
+      }
+
+      // 3. 統一使用 requestAnimationFrame 節流，避免滑鼠每移動 1px 就狂重算整個 7F-A 畫布
+      const clientX = event.clientX
+      const clientY = event.clientY
+      const shiftKey = event.shiftKey
+
       if (this._dragRaf) return
       this._dragRaf = requestAnimationFrame(() => {
         this._dragRaf = null
-        if (!this.dragSelect.active) return
-        const pt = this.getCanvasUnscaledPoint({ clientX, clientY })
-        this.dragSelect.currentX = pt.x; this.dragSelect.currentY = pt.y
-        if (!this.dragSelect.isDraggingBox && Math.hypot(pt.x - this.dragSelect.startX, pt.y - this.dragSelect.startY) > 6) this.dragSelect.isDraggingBox = true
+
+        if (this.draggingRouteVertex) {
+          if (!this.canEditCurrentZone) return
+          const pt = this.getCanvasUnscaledPoint({ clientX, clientY }), px = this.currentZoneObj?.pxPerM || 20
+          const meterX = Math.max(0, (pt.x - 36) / px), meterY = Math.max(0, (pt.y - 36) / px)
+          const { route, index } = this.draggingRouteVertex
+          const refPt = index > 0 ? route.points[index - 1] : (route.points[index + 1] || null)
+          route.points[index] = this.snapDrawingPoint(meterX, meterY, refPt, shiftKey, route.id)
+          this.draggingRouteVertex.moved = true
+          return
+        }
+
+        if (this.draggingRouteLine) {
+          if (!this.canEditCurrentZone) return
+          const pt = this.getCanvasUnscaledPoint({ clientX, clientY }), px = this.currentZoneObj?.pxPerM || 20
+          const dx = Math.max(0, (pt.x - 36) / px) - this.draggingRouteLine.startMeterX
+          const dy = Math.max(0, (pt.y - 36) / px) - this.draggingRouteLine.startMeterY
+          if (Math.hypot(dx, dy) > 0.12) {
+            this.draggingRouteLine.moved = true
+            this.draggingRouteLine.route.points = this.draggingRouteLine.origPoints.map(p => ({
+              x: Number(Math.max(0, p.x + dx).toFixed(2)),
+              y: Number(Math.max(0, p.y + dy).toFixed(2))
+            }))
+          }
+          return
+        }
+
+        if (this.draggingWaypoint) {
+          const dw = this.draggingWaypoint
+          if (!dw.active) {
+            if (Math.hypot(clientX - dw.startClientX, clientY - dw.startClientY) < 6) return
+            dw.active = true
+            const wp = dw.wp, linkedRoutes = [], linkedWpSet = new Set()
+            if (!shiftKey) {
+              this.currentZoneRoutes.forEach(rt => {
+                if (rt.routeType !== 'SHORTCUT' || !rt.points || rt.points.length < 2) return
+                if (!rt.points.some(p => Math.hypot(Number(p.x) - Number(wp.x), Number(p.y) - Number(wp.y)) < 0.3)) return
+                const otherWps = this.currentZoneWaypoints.filter(other => other.id !== wp.id && rt.points.some(p => Math.hypot(Number(p.x) - Number(other.x), Number(p.y) - Number(other.y)) < 0.3))
+                if (otherWps.length > 0) { linkedRoutes.push(rt); otherWps.forEach(ow => linkedWpSet.add(ow)) }
+              })
+            }
+            dw.linkedRoutes = linkedRoutes; dw.linkedWaypoints = Array.from(linkedWpSet)
+          }
+          const pt = this.getCanvasUnscaledPoint({ clientX, clientY }), px = this.currentZoneObj?.pxPerM || 20
+          const newX = Number(Math.max(0, (pt.x - 36) / px).toFixed(2)), newY = Number(Math.max(0, (pt.y - 36) / px).toFixed(2))
+          const dx = newX - dw.lastX, dy = newY - dw.lastY
+          dw.wp.x = newX; dw.wp.y = newY; dw.lastX = newX; dw.lastY = newY; this.draggingWaypointMoved = true
+          dw.linkedWaypoints.forEach(ow => { ow.x = Number(Math.max(0, Number(ow.x) + dx).toFixed(2)); ow.y = Number(Math.max(0, Number(ow.y) + dy).toFixed(2)) })
+          dw.linkedRoutes.forEach(rt => { (rt.points || []).forEach(p => { p.x = Number(Math.max(0, Number(p.x) + dx).toFixed(2)); p.y = Number(Math.max(0, Number(p.y) + dy).toFixed(2)) }) })
+          const linkedRouteIds = new Set(dw.linkedRoutes.map(r => r.id))
+          this.currentZoneRoutes.forEach(rt => {
+            if (linkedRouteIds.has(rt.id)) return
+            ;(rt.points || []).forEach(p => { if (Math.hypot(Number(p.x) - (newX - dx), Number(p.y) - (newY - dy)) < 0.25) { p.x = newX; p.y = newY } })
+          })
+          return
+        }
+
+        if (this.dragSelect.active) {
+          const pt = this.getCanvasUnscaledPoint({ clientX, clientY })
+          this.dragSelect.currentX = pt.x; this.dragSelect.currentY = pt.y
+          if (!this.dragSelect.isDraggingBox && Math.hypot(pt.x - this.dragSelect.startX, pt.y - this.dragSelect.startY) > 6) {
+            this.dragSelect.isDraggingBox = true
+          }
+        }
       })
     },
     onCanvasMouseUp() {
@@ -1689,7 +1721,7 @@ export default {
 text.fp-route-hit-area { pointer-events: auto; }
 .fp-waypoint-pin { position: absolute; transform: translate(-50%, -50%); z-index: 30; padding: 3px 8px; border-radius: 12px; font-size: 11px; font-weight: bold; white-space: nowrap; cursor: grab; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.65); transition: transform 0.12s ease; }
 .fp-waypoint-pin:hover { transform: translate(-50%, -50%) scale(1.1); z-index: 35; }
-.fp-waypoint-pin.is-dragging-wp { cursor: grabbing !important; z-index: 45; box-shadow: 0 0 12px rgba(250, 204, 21, 0.9); }
+.fp-waypoint-pin.is-dragging-wp { transition: none !important; cursor: grabbing !important; z-index: 45; box-shadow: 0 0 12px rgba(250, 204, 21, 0.9); }
 .fp-waypoint-pin.is-selected-wp { outline: 2px solid #38bdf8; box-shadow: 0 0 12px rgba(56, 189, 248, 0.85); z-index: 40; }
 .fp-waypoint-pin.is-highlighted-wp { z-index: 50; outline: 3px solid #facc15; animation: wpPulseGlow 0.55s ease-in-out 4; }
 @keyframes wpPulseGlow {
