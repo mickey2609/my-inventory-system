@@ -20,7 +20,7 @@ module.exports = function mountRulesRoutes(router, db, h) {
           }))
       : h.DEFAULT_SKU_GROUPS;
 
-    const validWpTypes = ['START', 'PACK_SMALL', 'PACK_LARGE', 'STAGING', 'ELEVATOR'];
+    const validWpTypes = ['START', 'PACK_SMALL', 'PACK_LARGE', 'STAGING', 'CROSS_ZONE', 'ELEVATOR'];
     const cleanWaypoints = Array.isArray(incoming.waypoint_nodes)
       ? incoming.waypoint_nodes
           .filter(w => w && String(w.name || '').trim())
@@ -30,8 +30,11 @@ module.exports = function mountRulesRoutes(router, db, h) {
             name: String(w.name).trim(),
             floor: String(w.floor || '7F').trim(),
             zoneId: String(w.zoneId || '7F-B').trim(),
+            side: String(w.side || '').trim(),
+            area: String(w.area || '').trim(),
             x: Number(Number(w.x || 0).toFixed(2)),
             y: Number(Number(w.y || 0).toFixed(2)),
+            targetFloors: Array.isArray(w.targetFloors) ? w.targetFloors.map(String) : [],
             dwellSec: Math.max(0, Math.round(Number(w.dwellSec || 0)))
           }))
       : [];
@@ -46,6 +49,7 @@ module.exports = function mountRulesRoutes(router, db, h) {
             floor: String(rt.floor || '7F').trim(),
             zoneId: String(rt.zoneId || '7F-A').trim(),
             routeType: validRouteTypes.includes(rt.routeType) ? rt.routeType : 'GENERAL',
+            order: rt.routeType === 'SHORTCUT' ? null : (Number.isFinite(Number(rt.order)) && Number(rt.order) > 0 ? Number(rt.order) : null),
             color: String(rt.color || '#38bdf8'),
             oneWay: rt.routeType === 'SHORTCUT' ? false : rt.oneWay !== false,
             points: rt.points.map(p => ({

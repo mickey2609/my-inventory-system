@@ -100,6 +100,17 @@
             </div>
           </el-popover>
 
+          <!-- 路線統整表按鈕 -->
+          <el-button
+            v-if="currentZoneRoutes.length > 0"
+            size="mini"
+            type="info"
+            plain
+            @click="showRouteSummaryModal = true"
+          >
+            📋 路線統整表 ({{ currentZoneRoutes.length }})
+          </el-button>
+
           <el-checkbox
             v-if="isSysAdmin"
             v-model="showShortcutHelp"
@@ -266,6 +277,14 @@
         <div style="display: flex; align-items: center; gap: 6px;">
           <el-button
             size="mini"
+            type="primary"
+            title="複製目前選取的路線（快捷鍵 Ctrl + D），自動偏移避免重疊"
+            @click="duplicateEditingRoute"
+          >
+            📋 複製此線
+          </el-button>
+          <el-button
+            size="mini"
             type="warning"
             :disabled="selectedVertexIdx < 0"
             title="先點一下路線上的黃色圓點，再按此按鈕即可從該點拉出 T 型或十字型分支"
@@ -386,7 +405,7 @@
                     stroke-linecap="round"
                     stroke-linejoin="round"
                     class="fp-route-hit-area"
-                    :style="{ pointerEvents: (editingRouteId && editingRouteId !== rt.id) ? 'none' : 'stroke' }"
+                    :style="{ pointerEvents: (editingRouteId && editingRouteId !== rt.id && !connectedEditingShortcutIds.has(rt.id)) ? 'none' : 'stroke' }"
                     @mousedown.left.stop="onRouteLineMouseDown(rt, $event)"
                     @click.stop="onClickRouteLine(rt)"
                   >
@@ -404,25 +423,7 @@
                     :marker-end="rt.routeType === 'SHORTCUT' ? undefined : (rt.routeType === 'SMALL' ? 'url(#fpRouteArrowSmall)' : (rt.routeType === 'LARGE' ? 'url(#fpRouteArrowLarge)' : 'url(#fpRouteArrow)'))"
                   />
 
-                  <g v-if="editingRouteId === rt.id">
-                    <circle
-                      v-for="mid in getRouteMidpoints(rt)"
-                      :key="`${rt.id}-mid-${mid.insertIdx}`"
-                      :cx="36 + mid.x * (currentZoneObj?.pxPerM || 20)"
-                      :cy="36 + mid.y * (currentZoneObj?.pxPerM || 20)"
-                      r="5.5"
-                      fill="#0f172a"
-                      stroke="#38bdf8"
-                      stroke-width="1.8"
-                      style="pointer-events: auto; cursor: copy;"
-                      @mousedown.left.stop.prevent
-                      @click.stop="insertRouteVertex(rt, mid.insertIdx, mid.x, mid.y)"
-                    >
-                      <title>點擊於此處新增一個轉角節點</title>
-                    </circle>
-                  </g>
-
-                  <!-- 1. 編輯中或串連高亮的路線，都顯示「中間加點」藍色小圓點 -->
+                  <!-- 編輯中或串連高亮的路線，都顯示「中間加點」藍色小圓點 -->
                   <g v-if="editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id)">
                     <circle
                       v-for="mid in getRouteMidpoints(rt)"
@@ -441,7 +442,7 @@
                     </circle>
                   </g>
 
-                  <!-- 2. 角度標籤（自動避開路線名稱與藍色中點） -->
+                  <!-- 角度標籤（自動避開路線名稱與藍色中點） -->
                   <g v-if="editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id)">
                     <text
                       v-for="ang in getRouteSegmentAngles(rt)"
@@ -458,7 +459,7 @@
                     </text>
                   </g>
 
-                  <!-- 3. 轉角節點：只要是串連變黃的線，每一點都直接變成可點、可拖的黃色大圓點 -->
+                  <!-- 轉角節點：只要是串連變黃的線，每一點都直接變成可點、可拖的黃色大圓點 -->
                   <circle
                     v-for="(pt, pIdx) in rt.points"
                     :key="`${rt.id}-p-${pIdx}`"
@@ -478,23 +479,6 @@
                     </title>
                   </circle>
 
-                  <circle
-                    v-for="(pt, pIdx) in rt.points"
-                    :key="`${rt.id}-p-${pIdx}`"
-                    :cx="36 + pt.x * (currentZoneObj?.pxPerM || 20)"
-                    :cy="36 + pt.y * (currentZoneObj?.pxPerM || 20)"
-                    :r="editingRouteId === rt.id ? (selectedVertexIdx === pIdx ? 9 : 7.5) : 3.5"
-                    :fill="editingRouteId === rt.id ? (selectedVertexIdx === pIdx ? '#38bdf8' : '#facc15') : getRouteStrokeColor(rt.routeType)"
-                    stroke="#0f172a"
-                    :stroke-width="editingRouteId === rt.id ? 2 : 1.2"
-                    :style="editingRouteId === rt.id ? 'pointer-events: auto; cursor: grab;' : ''"
-                    @mousedown.left.stop.prevent="editingRouteId === rt.id && onRouteVertexMouseDown(rt, pIdx, $event)"
-                    @contextmenu.prevent.stop="editingRouteId === rt.id && removeRouteVertex(rt, pIdx)"
-                    @click.stop="editingRouteId === rt.id && (selectedVertexIdx = pIdx)"
-                  >
-                    <title v-if="editingRouteId === rt.id">左鍵拖曳或方向鍵微調第 {{ pIdx + 1 }} 個轉角｜右鍵或 Delete 刪除此節點</title>
-                  </circle>
-
                   <text
                     v-if="rt.points.length >= 2"
                     :x="36 + ((rt.points[0].x + rt.points[1].x) / 2) * (currentZoneObj?.pxPerM || 20)"
@@ -504,7 +488,7 @@
                     font-weight="bold"
                     text-anchor="middle"
                     class="fp-route-hit-area"
-                    :style="{ pointerEvents: (editingRouteId && editingRouteId !== rt.id) ? 'none' : 'auto' }"
+                    :style="{ pointerEvents: (editingRouteId && editingRouteId !== rt.id && !connectedEditingShortcutIds.has(rt.id)) ? 'none' : 'auto' }"
                     @mousedown.left.stop="onRouteLineMouseDown(rt, $event)"
                     @click.stop="onClickRouteLine(rt)"
                   >
@@ -567,6 +551,7 @@
           </div>
           <div class="sc-row"><kbd>↑ ↓ ← →</kbd> 微調選取點位／轉角／路線 (<strong>0.1m</strong>)</div>
           <div class="sc-row"><kbd>Shift</kbd> + <kbd>↑ ↓ ← →</kbd> 大步微調 (<strong>1.0m</strong>)</div>
+          <div class="sc-row"><kbd>Ctrl</kbd> + <kbd>D</kbd> 複製目前選取的路線</div>
           <div class="sc-row"><kbd>Shift</kbd> + 拖曳傳送門 解除虛線剛體連動</div>
           <div class="sc-row"><kbd>右鍵</kbd> / <kbd>Delete</kbd> 刪除選取之轉角點</div>
           <div class="sc-row"><kbd>Ctrl</kbd> + <kbd>Z</kbd> 退回上一個畫線點位</div>
@@ -627,6 +612,47 @@
       />
     </div>
 
+    <!-- 📋 路線與經過儲位統整表彈窗 -->
+    <el-dialog
+      v-model="showRouteSummaryModal"
+      :title="`📋 ${selectedMapFloor} - ${currentZoneObj?.label || ''} 路線統整表`"
+      width="820px"
+      append-to-body
+    >
+      <div style="margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; flex-wrap: wrap; gap: 8px;">
+        <span class="text-dim">判定條件：貨架距離路線中心 <strong>≤ {{ routeCoverRadiusM }}m</strong> 即視為該路線經過之儲位</span>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span>判定半徑(m)：</span>
+          <el-input-number v-model="routeCoverRadiusM" :min="1" :max="8" :step="0.5" size="mini" style="width: 95px;" />
+          <el-button size="mini" type="success" plain @click="exportRouteSummaryCsv">📥 匯出 CSV</el-button>
+        </div>
+      </div>
+
+      <el-table :data="routeSummaryRows" size="small" border stripe max-height="460" style="width: 100%;">
+        <el-table-column prop="label" label="路線名稱" width="150" fixed />
+        <el-table-column prop="typeLabel" label="類型" width="82" align="center">
+          <template #default="{ row }">
+            <el-tag :type="row.isShortcut ? 'warning' : 'primary'" size="small">{{ row.typeLabel }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="lengthM" label="長度(m)" width="78" align="right" />
+        <el-table-column prop="rackCount" label="經過儲位數" width="92" align="center" />
+        <el-table-column label="經過的儲位 / 排號" min-width="320">
+          <template #default="{ row }">
+            <span v-if="row.racks.length > 0" style="font-size: 12px; line-height: 1.5;">
+              {{ row.racksText }}
+            </span>
+            <span v-else class="text-dim">（此路線旁無貨架，可能為純走道／通道）</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="76" align="center" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="focusRouteFromSummary(row.id)">定位</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
+
     <!-- 編輯標示／電梯屬性專屬彈窗 -->
     <el-dialog
       v-model="waypointEditModal.visible"
@@ -662,7 +688,12 @@
           <div>
             <div style="margin-bottom: 4px; font-weight: bold;">可到達樓層（可複選）：</div>
             <el-checkbox-group v-model="waypointEditModal.targetFloors" size="small">
-              <el-checkbox-button v-for="fl in ['1F', '2F東', '2F西', '3F', '4F', '6F', '7F', '8F']" :key="fl" :label="fl">
+              <el-checkbox-button
+                v-for="fl in ['1F', '2F東', '2F西', '3F', '4F', '6F', '7F', '8F']"
+                :key="fl"
+                :label="fl"
+                :value="fl"
+              >
                 {{ fl }}
               </el-checkbox-button>
             </el-checkbox-group>
@@ -743,6 +774,8 @@ export default {
       mapZoom: 1.15,
       autoWideAisle: true,
       _cachedCanvasNodes: null,
+      showRouteSummaryModal: false,
+      routeCoverRadiusM: 3.5,
       nodeTypeButtons: [
         { value: 'START', label: '🚩 出發地' },
         { value: 'PACK_SMALL', label: '🏁 小線' },
@@ -892,7 +925,6 @@ export default {
 
       // 兩線段是否相交或距離在容許誤差內（T型、十字型、重疊都算接觸）
       const isSegsTouch = (a1, a2, b1, b2) => {
-        // 1. 先檢查四個端點是否貼到對方線段
         if (
           distPointToSeg(a1.x, a1.y, b1.x, b1.y, b2.x, b2.y) < TOL ||
           distPointToSeg(a2.x, a2.y, b1.x, b1.y, b2.x, b2.y) < TOL ||
@@ -901,7 +933,6 @@ export default {
         ) {
           return true
         }
-        // 2. 再檢查兩線段是否交叉（十字型）
         const cross = (o, p, q) => (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x)
         const d1 = cross(a1, a2, b1)
         const d2 = cross(a1, a2, b2)
@@ -932,6 +963,60 @@ export default {
         })
       }
       return ids
+    },
+    // 路線與經過儲位統整表資料
+    routeSummaryRows() {
+      const px = this.currentZoneObj?.pxPerM || 20
+      const radius = Number(this.routeCoverRadiusM || 3.5)
+      const racks = (this.currentFloorCanvas?.nodes || []).filter(n => n.isRack)
+
+      const distPtToSeg = (px0, py0, x1, y1, x2, y2) => {
+        const dx = x2 - x1, dy = y2 - y1
+        const lenSq = dx * dx + dy * dy
+        if (lenSq < 1e-6) return Math.hypot(px0 - x1, py0 - y1)
+        const t = Math.max(0, Math.min(1, ((px0 - x1) * dx + (py0 - y1) * dy) / lenSq))
+        return Math.hypot(px0 - (x1 + t * dx), py0 - (y1 + t * dy))
+      }
+
+      const sortedRoutes = [...this.currentZoneRoutes].sort((a, b) => {
+        const aIsSc = a.routeType === 'SHORTCUT' ? 1 : 0
+        const bIsSc = b.routeType === 'SHORTCUT' ? 1 : 0
+        if (aIsSc !== bIsSc) return aIsSc - bIsSc
+        return Number(a.order || 999) - Number(b.order || 999)
+      })
+
+      return sortedRoutes.map(rt => {
+        const pts = (rt.points || []).map(p => ({ x: Number(p.x), y: Number(p.y) }))
+        let lengthM = 0
+        for (let i = 0; i < pts.length - 1; i++) {
+          lengthM += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y)
+        }
+
+        const matchedRacks = []
+        racks.forEach(rk => {
+          const cx = ((rk.left + rk.width / 2) - 36) / px
+          const cy = ((rk.top + rk.height / 2) - 36) / px
+          const hit = pts.some((p, idx) => {
+            if (idx >= pts.length - 1) return false
+            return distPtToSeg(cx, cy, p.x, p.y, pts[idx + 1].x, pts[idx + 1].y) <= radius
+          })
+          if (hit) {
+            matchedRacks.push(rk.shortLabel || rk.label || rk.xCode)
+          }
+        })
+
+        const uniqRacks = Array.from(new Set(matchedRacks))
+        return {
+          id: rt.id,
+          label: this.formatRouteDisplayLabel(rt),
+          isShortcut: rt.routeType === 'SHORTCUT',
+          typeLabel: rt.routeType === 'SHORTCUT' ? '虛路線' : '主路線',
+          lengthM: Number(lengthM.toFixed(1)),
+          rackCount: uniqRacks.length,
+          racks: uniqRacks,
+          racksText: uniqRacks.join('、')
+        }
+      })
     },
     currentZoneReconcileStats() {
       const role = this.currentZoneObj?.defaultRole
@@ -1190,6 +1275,32 @@ export default {
     window.removeEventListener('keydown', this.onGlobalKeyDown)
   },
   methods: {
+    focusRouteFromSummary(routeId) {
+      this.showRouteSummaryModal = false
+      this.editingRouteId = routeId
+      this.selectedVertexIdx = -1
+      ElMessage.info('已於畫布高亮並開啟此路線微調模式')
+    },
+    exportRouteSummaryCsv() {
+      const headers = ['樓層', '區域', '路線名稱', '類型', '長度(m)', '經過儲位數', '經過儲位清單']
+      const rows = this.routeSummaryRows.map(r => [
+        this.selectedMapFloor,
+        this.currentZoneObj?.id || '',
+        r.label,
+        r.typeLabel,
+        r.lengthM,
+        r.rackCount,
+        `"${r.racksText}"`
+      ].join(','))
+      const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n')
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `路線統整表_${this.selectedMapFloor}_${this.currentZoneObj?.id || ''}.csv`
+      a.click()
+      URL.revokeObjectURL(url)
+    },
     switchToolMode(val) {
       if (val !== 'SELECT' && this.isCurrentZoneLocked) {
         return ElMessage.warning('🔒 本區已鎖定，無法編輯點位或路線')
@@ -1316,7 +1427,6 @@ export default {
           idx: i,
           x: (Number(pts[i].x) + Number(pts[i + 1].x)) / 2,
           y: (Number(pts[i].y) + Number(pts[i + 1].y)) / 2,
-          // 垂直線往右側拉開 28px，水平線往上方拉開 18px，徹底避開藍點與路線名稱
           offsetX: isVertical ? 28 : 0,
           offsetY: isVertical ? 4 : -18,
           deg: rounded,
@@ -1329,6 +1439,7 @@ export default {
     async insertRouteVertex(rt, insertIdx, x, y) {
       if (!this.canEditCurrentZone || !rt?.points) return
       rt.points.splice(insertIdx, 0, { x: Number(x), y: Number(y) })
+      this.editingRouteId = rt.id
       this.selectedVertexIdx = insertIdx
       await this.persistMotionSettings(`➕ 已於【${this.formatRouteDisplayLabel(rt)}】插入新轉角節點`)
     },
@@ -1336,6 +1447,7 @@ export default {
       if (!this.canEditCurrentZone || !rt?.points) return
       if (rt.points.length <= 2) return ElMessage.warning('路線至少需保留 2 個端點，若要移除整條請點擊線段選擇刪除。')
       rt.points.splice(pIdx, 1)
+      this.editingRouteId = rt.id
       this.selectedVertexIdx = -1
       await this.persistMotionSettings(`🗑️ 已移除【${this.formatRouteDisplayLabel(rt)}】的第 ${pIdx + 1} 個轉角節點`)
     },
@@ -1350,6 +1462,11 @@ export default {
       if (event.key === 'Escape') {
         this.editingRouteId = null; this.selectedVertexIdx = -1; this.selectedWaypointId = null
         if (this.mapToolMode !== 'SELECT') { this.mapToolMode = 'SELECT'; this.drawingRouteDraft.points = []; this.drawingHoverPoint = null }
+        return
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd' && this.editingRouteId) {
+        event.preventDefault()
+        this.duplicateEditingRoute()
         return
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && this.mapToolMode === 'DRAW_ROUTE') { event.preventDefault(); this.undoLastRoutePoint(); return }
@@ -1394,6 +1511,31 @@ export default {
         await axios.post('/api/storage-accuracy/mode-settings/save', { settings: this.modeSettings }, this.adminHeaders)
         if (successMsg) ElMessage.success(successMsg)
       } catch (e) { ElMessage.error('儲存動線設定失敗：' + (e.response?.data?.message || e.message)) }
+    },
+    async duplicateEditingRoute() {
+      if (!this.canEditCurrentZone || !this.editingRouteId) return
+      const rt = this.currentZoneRoutes.find(r => r.id === this.editingRouteId)
+      if (!rt || !Array.isArray(rt.points) || rt.points.length < 2) return
+
+      const isShortcut = rt.routeType === 'SHORTCUT'
+      const nextOrder = isShortcut ? null : (this.currentZoneRoutes.filter(r => r.routeType !== 'SHORTCUT').length + 1)
+      const offsetX = -2.0 // 複製後自動往左偏移 2 公尺，避免重疊
+      const newPoints = rt.points.map(p => ({
+        x: Number(Math.max(0, Number(p.x) + offsetX).toFixed(2)),
+        y: Number(Math.max(0, Number(p.y)).toFixed(2))
+      }))
+
+      const newRoute = {
+        ...rt,
+        id: `rt_${Date.now()}`,
+        order: nextOrder,
+        points: newPoints
+      }
+      if (!Array.isArray(this.modeSettings.picking_routes)) this.modeSettings.picking_routes = []
+      this.modeSettings.picking_routes.push(newRoute)
+      this.editingRouteId = newRoute.id
+      this.selectedVertexIdx = -1
+      await this.persistMotionSettings(`📋 已複製路線【${this.formatRouteDisplayLabel(newRoute)}】，可直接拖曳或用方向鍵微調位置！`)
     },
     startBranchFromSelectedVertex() {
       if (!this.canEditCurrentZone || !this.editingRouteId || this.selectedVertexIdx < 0) {
@@ -1493,7 +1635,9 @@ export default {
         routeType: this.drawingRouteDraft.routeType, order: nextOrder,
         color: this.getRouteStrokeColor(this.drawingRouteDraft.routeType), oneWay: !isShortcut, points: [...this.drawingRouteDraft.points]
       })
-      this.drawingRouteDraft.points = []; this.drawingHoverPoint = null; this.mapToolMode = 'SELECT'
+      this.drawingRouteDraft.points = []
+      this.drawingHoverPoint = null
+      // 完成後保留在 DRAW_ROUTE 模式，不跳回 SELECT，方便連續畫下一條
       await this.persistMotionSettings(`🎉 已儲存【${nextOrder ? `#${nextOrder} ` : ''}${routeName}】並自動重算動線距離！`)
     },
     cancelDrawingRoute() { this.drawingRouteDraft.points = []; this.drawingHoverPoint = null; this.mapToolMode = 'SELECT' },
@@ -1531,7 +1675,7 @@ export default {
           }
         }
         this.editingRouteId = rt.id
-        ElMessage.info(`已開啟【${this.formatRouteDisplayLabel(rt)}】微調：支援方向鍵、藍點中間加點、右鍵/Delete刪點`)
+        ElMessage.info(`已開啟【${this.formatRouteDisplayLabel(rt)}】微調：支援方向鍵、Ctrl+D 複製、藍點中間加點、右鍵/Delete刪點`)
       }).catch(async (action) => {
         if (action === 'cancel') {
           this.modeSettings.picking_routes = (this.modeSettings.picking_routes || []).filter(item => item.id !== rt.id)
@@ -1542,7 +1686,7 @@ export default {
     },
     onRouteLineMouseDown(rt, event) {
       if (!this.isSysAdmin || this.mapToolMode === 'DRAW_ROUTE' || event.button !== 0) return
-      if (this.editingRouteId && this.editingRouteId !== rt.id) return
+      if (this.editingRouteId && this.editingRouteId !== rt.id && !this.connectedEditingShortcutIds.has(rt.id)) return
       const pt = this.getCanvasUnscaledPoint(event), px = this.currentZoneObj?.pxPerM || 20
       this.draggingRouteLine = { route: rt, startMeterX: Math.max(0, (pt.x - 36) / px), startMeterY: Math.max(0, (pt.y - 36) / px), origPoints: rt.points.map(p => ({ x: Number(p.x), y: Number(p.y) })), moved: false }
     },
