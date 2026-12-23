@@ -1,7 +1,7 @@
 <!-- frontend/src/components/storage/StorageFloorplanTab.vue -->
 <template>
   <div class="tab-content" v-loading="loading || batchSaving || sandboxLoading">
-    <div class="panel-card fp-toolbar compact-fp-toolbar">
+    <div v-if="!isStandaloneSummary" class="panel-card fp-toolbar compact-fp-toolbar">
       <!-- 單行緊湊主工具列 -->
       <div class="fp-single-bar">
         <div class="fp-bar-group">
@@ -100,12 +100,13 @@
             </div>
           </el-popover>
 
-          <!-- 全樓層全區路線統整表按鈕 -->
+          <!-- 另開獨立視窗：全樓層全區路線統整表 -->
           <el-button
             size="mini"
             type="info"
             plain
-            @click="showRouteSummaryModal = true"
+            title="另開獨立視窗顯示全樓層全區路線統整表，可搭配雙螢幕邊看邊改"
+            @click="openStandaloneRouteSummary"
           >
             📋 路線統整表 ({{ (modeSettings.picking_routes || []).length }})
           </el-button>
@@ -296,7 +297,7 @@
       </div>
     </div>
 
-    <div class="fp-workspace" :class="{ 'inspector-hidden': !showInspector, 'sandbox-wide': mapColorMode === 'PLANNING_SANDBOX' && showInspector }">
+    <div v-if="!isStandaloneSummary" class="fp-workspace" :class="{ 'inspector-hidden': !showInspector, 'sandbox-wide': mapColorMode === 'PLANNING_SANDBOX' && showInspector }">
       <div class="fp-canvas-wrapper">
         <button v-if="!showInspector" type="button" class="reopen-inspector-btn" @click="showInspector = true">
           ◀ 展開右側面板
@@ -611,109 +612,99 @@
       />
     </div>
 
-    <!-- 📋 全樓層全區路線統整表（底部無遮罩抽屜，可邊看上方平面圖邊修改） -->
-    <el-drawer
-      v-model="showRouteSummaryModal"
-      direction="btt"
-      size="42%"
-      :modal="false"
-      :lock-scroll="false"
-      :title="`📋 全樓層全區路線統整表（共 ${routeSummaryRows.length} 條）`"
-      append-to-body
-    >
-      <div style="padding: 0 12px 10px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12.5px;">
-        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-          <el-select v-model="routeSummaryFilterFloor" size="mini" style="width: 96px;" @change="routeSummaryFilterZone = 'ALL'">
+    <!-- 📋 獨立視窗模式：全樓層全區路線統整表 -->
+    <div v-if="isStandaloneSummary" class="standalone-summary-page">
+      <div class="standalone-summary-header">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <span style="font-size: 16px; font-weight: bold; color: #38bdf8;">
+            📋 全樓層全區路線統整表（共 {{ routeSummaryRows.length }} 條）
+          </span>
+          <el-select v-model="routeSummaryFilterFloor" size="small" style="width: 108px;" @change="routeSummaryFilterZone = 'ALL'">
             <el-option label="全部樓層" value="ALL" />
             <el-option v-for="fl in routeSummaryFloorOptions" :key="fl" :label="fl" :value="fl" />
           </el-select>
 
-          <el-select v-model="routeSummaryFilterZone" size="mini" style="width: 125px;">
+          <el-select v-model="routeSummaryFilterZone" size="small" style="width: 132px;">
             <el-option label="全部區域" value="ALL" />
             <el-option v-for="z in routeSummaryZoneOptions" :key="z" :label="z" :value="z" />
           </el-select>
 
-          <el-select v-model="routeSummaryFilterType" size="mini" style="width: 105px;">
+          <el-select v-model="routeSummaryFilterType" size="small" style="width: 112px;">
             <el-option label="全部類型" value="ALL" />
             <el-option label="主路線" value="MAIN" />
             <el-option label="虛路線" value="SHORTCUT" />
           </el-select>
 
-          <!-- 本區鎖定開關（直接在統整表開關，不用切回平面圖） -->
           <div
-            v-if="isSysAdmin && currentZoneObj"
+            v-if="isSysAdmin && routeSummaryFilterZone !== 'ALL'"
             class="zone-lock-box"
-            :class="isCurrentZoneLocked ? 'is-locked' : 'is-unlocked'"
+            :class="zoneLocks[routeSummaryFilterZone] ? 'is-locked' : 'is-unlocked'"
           >
             <span style="font-size: 11px; font-weight: bold;">
-              {{ currentZoneObj.id }}：{{ isCurrentZoneLocked ? '🔒鎖定' : '🔓可編' }}
+              {{ routeSummaryFilterZone }}：{{ zoneLocks[routeSummaryFilterZone] ? '🔒鎖定' : '🔓可編' }}
             </span>
             <el-switch
-              :model-value="isCurrentZoneLocked"
+              :model-value="Boolean(zoneLocks[routeSummaryFilterZone])"
               active-color="#ef4444"
               inactive-color="#475569"
-              @change="onToggleCurrentZoneLock"
+              @change="(val) => $emit('toggle-zone-lock', { zoneId: routeSummaryFilterZone, zoneLabel: routeSummaryFilterZone, locked: Boolean(val) })"
             />
           </div>
         </div>
 
-        <el-button size="mini" type="success" plain @click="exportRouteSummaryCsv">📥 匯出 CSV</el-button>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <input ref="routeCsvInput" type="file" accept=".csv" style="display: none;" @change="handleImportRouteCsv" />
+          <el-button v-if="isSysAdmin" size="small" type="primary" plain @click="triggerImportRouteCsv">📤 匯入 CSV</el-button>
+          <el-button size="small" type="success" plain @click="exportRouteSummaryCsv">📥 匯出 CSV</el-button>
+        </div>
       </div>
 
-      <div style="padding: 0 12px; height: calc(100% - 46px);">
+      <div style="flex: 1; min-height: 0; padding: 10px;">
         <el-table :data="routeSummaryRows" size="small" border stripe height="100%" style="width: 100%;">
-          <el-table-column prop="floor" label="樓層" width="70" align="center" fixed />
-          <el-table-column prop="zoneId" label="區域" width="98" align="center" fixed />
-          <el-table-column label="順序" width="88" align="center" fixed>
+          <el-table-column prop="floor" label="樓層" width="76" align="center" fixed />
+          <el-table-column prop="zoneId" label="區域" width="108" align="center" fixed />
+          <el-table-column label="順序" width="115" align="center" fixed>
             <template #default="{ row }">
               <el-input-number
                 v-if="!row.isShortcut && isSysAdmin && !row.isLocked"
                 :model-value="row.order"
                 :min="1"
                 :max="999"
-                size="mini"
-                controls-position="right"
-                style="width: 68px;"
+                :controls="false"
+                size="small"
+                style="width: 82px;"
                 placeholder="#"
                 @change="(val) => onChangeRouteOrderInSummary(row.id, val)"
               />
               <span v-else>{{ row.order ? `#${row.order}` : '-' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="路線名稱" width="180" fixed>
+          <el-table-column label="路線名稱" width="210" fixed>
             <template #default="{ row }">
               <el-input
                 v-if="isSysAdmin && !row.isLocked"
                 :model-value="row.rawName"
-                size="mini"
+                size="small"
                 @change="(val) => onChangeRouteNameInSummary(row.id, val)"
               />
               <span v-else>{{ row.rawName || row.label }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="typeLabel" label="類型" width="78" align="center">
+          <el-table-column prop="typeLabel" label="類型" width="84" align="center">
             <template #default="{ row }">
               <el-tag :type="row.isShortcut ? 'warning' : 'primary'" size="small">{{ row.typeLabel }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="lengthM" label="長度(m)" width="76" align="right" />
-          <el-table-column label="經過儲位" min-width="260">
+          <el-table-column prop="lengthM" label="長度(m)" width="84" align="right" />
+          <el-table-column prop="id" label="路線ID" width="155" show-overflow-tooltip />
+          <el-table-column label="操作" width="90" align="center" fixed="right">
             <template #default="{ row }">
-              <template v-if="row.isCurrentZone">
-                <span v-if="row.racks.length > 0" style="font-size: 12px;">{{ row.racksText }}</span>
-                <span v-else class="text-dim">（此路線旁無貨架）</span>
-              </template>
-              <span v-else class="text-dim">（點右側「定位」切換至該區檢視儲位）</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="72" align="center" fixed="right">
-            <template #default="{ row }">
-              <el-button link type="primary" size="small" @click="focusRouteFromSummary(row)">定位</el-button>
+              <el-button link type="primary" size="small" @click="focusRouteFromSummary(row)">定位到圖</el-button>
             </template>
           </el-table-column>
         </el-table>
       </div>
-    </el-drawer>
+    </div>
 
     <!-- 編輯標示／電梯屬性專屬彈窗 -->
     <el-dialog
@@ -840,6 +831,8 @@ export default {
       routeSummaryFilterFloor: 'ALL',
       routeSummaryFilterZone: 'ALL',
       routeSummaryFilterType: 'ALL',
+      isStandaloneSummary: false,
+      _routeChannel: null,
       nodeTypeButtons: [
         { value: 'START', label: '🚩 出發地' },
         { value: 'PACK_SMALL', label: '🏁 小線' },
@@ -964,7 +957,6 @@ export default {
       const baseZId = zId.replace(/-STORAGE$/, '')
       return (this.modeSettings.picking_routes || []).filter(rt => rt.zoneId === baseZId || rt.zoneId === zId)
     },
-    // 找出與目前正在編輯的虛路線「線與線有接觸（含 T 型貼合、十字交叉、端點相連）」的所有虛路線 ID
     connectedEditingShortcutIds() {
       const ids = new Set()
       if (!this.editingRouteId) return ids
@@ -976,10 +968,8 @@ export default {
       ids.add(target.id)
 
       const TOL = 0.35
-
       const distPointToSeg = (px, py, x1, y1, x2, y2) => {
-        const dx = x2 - x1
-        const dy = y2 - y1
+        const dx = x2 - x1, dy = y2 - y1
         const lenSq = dx * dx + dy * dy
         if (lenSq < 1e-6) return Math.hypot(px - x1, py - y1)
         const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq))
@@ -996,10 +986,7 @@ export default {
           return true
         }
         const cross = (o, p, q) => (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x)
-        const d1 = cross(a1, a2, b1)
-        const d2 = cross(a1, a2, b2)
-        const d3 = cross(b1, b2, a1)
-        const d4 = cross(b1, b2, a2)
+        const d1 = cross(a1, a2, b1), d2 = cross(a1, a2, b2), d3 = cross(b1, b2, a1), d4 = cross(b1, b2, a2)
         return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
       }
 
@@ -1026,12 +1013,10 @@ export default {
       }
       return ids
     },
-    // 統整表可選的樓層清單
     routeSummaryFloorOptions() {
       const set = new Set((this.modeSettings.picking_routes || []).map(r => r.floor).filter(Boolean))
       return Array.from(set).sort()
     },
-    // 統整表可選的區域清單（連動樓層篩選）
     routeSummaryZoneOptions() {
       const routes = this.modeSettings.picking_routes || []
       const filtered = this.routeSummaryFilterFloor === 'ALL'
@@ -1039,7 +1024,6 @@ export default {
         : routes.filter(r => r.floor === this.routeSummaryFilterFloor)
       return Array.from(new Set(filtered.map(r => r.zoneId).filter(Boolean))).sort()
     },
-    // 全樓層、全區域路線統整表資料
     routeSummaryRows() {
       const px = this.currentZoneObj?.pxPerM || 20
       const curBaseZId = (this.currentZoneObj?.id || '').replace(/-STORAGE$/, '')
@@ -1086,7 +1070,7 @@ export default {
       const curZoneRacksMap = new Map()
       curZoneMainRoutes.forEach(rt => curZoneRacksMap.set(rt.id, []))
 
-      if (curZoneMainRoutes.length > 0) {
+      if (!this.isStandaloneSummary && curZoneMainRoutes.length > 0) {
         racks.forEach(rk => {
           let bestId = null, bestDist = Infinity
           curZoneMainRoutes.forEach(rt => {
@@ -1107,7 +1091,7 @@ export default {
         for (let i = 0; i < pts.length - 1; i++) {
           lengthM += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y)
         }
-        const isCurrentZone = rt.zoneId === curBaseZId
+        const isCurrentZone = !this.isStandaloneSummary && rt.zoneId === curBaseZId
         const isLocked = Boolean(this.zoneLocks?.[rt.zoneId])
         const uniqRacks = isCurrentZone && rt.routeType !== 'SHORTCUT'
           ? Array.from(new Set(curZoneRacksMap.get(rt.id) || []))
@@ -1375,11 +1359,33 @@ export default {
     selectedRackHealth() { return this.evaluateCubicHealth(this.selectedRackStats.usedCf, this.mapEditRule.max_cubic_feet) }
   },
   mounted() {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('routeSummary') === '1') {
+      this.isStandaloneSummary = true
+      this.showRouteSummaryModal = true
+    }
+
+    if (typeof BroadcastChannel !== 'undefined') {
+      this._routeChannel = new BroadcastChannel('storage_route_sync')
+      this._routeChannel.onmessage = (ev) => {
+        const msg = ev.data || {}
+        if (msg.type === 'FOCUS_ROUTE' && !this.isStandaloneSummary) {
+          this.focusRouteOnCanvas(msg.row)
+        } else if (msg.type === 'ROUTES_UPDATED') {
+          this.$emit('refresh')
+        }
+      }
+    }
+
     window.addEventListener('mousemove', this.onCanvasMouseMove)
     window.addEventListener('mouseup', this.onCanvasMouseUp)
     window.addEventListener('keydown', this.onGlobalKeyDown)
   },
   beforeUnmount() {
+    if (this._routeChannel) {
+      this._routeChannel.close()
+      this._routeChannel = null
+    }
     if (this._dragRaf) cancelAnimationFrame(this._dragRaf)
     if (this._nudgeSaveTimer) clearTimeout(this._nudgeSaveTimer)
     this.onShortcutMouseUp()
@@ -1388,12 +1394,40 @@ export default {
     window.removeEventListener('keydown', this.onGlobalKeyDown)
   },
   methods: {
-    // 判斷主路線終點是否已連接到另一條主路線（有連接就隱藏箭頭）
+    openStandaloneRouteSummary() {
+      const url = new URL(window.location.href)
+      url.searchParams.set('routeSummary', '1')
+      window.open(url.toString(), 'RouteSummaryWindow', 'width=1280,height=760,menubar=no,toolbar=no,location=no')
+    },
+    focusRouteOnCanvas(row) {
+      if (!row) return
+      if (row.floor && row.floor !== this.selectedMapFloor) {
+        this.selectMapFloor(row.floor.startsWith('2F') ? '2F' : row.floor)
+      }
+      if (row.zoneId && row.zoneId !== (this.currentZoneObj?.id || '').replace(/-STORAGE$/, '')) {
+        this.selectMapZone(row.zoneId)
+      }
+      this.$nextTick(() => {
+        this.editingRouteId = row.id
+        this.selectedVertexIdx = -1
+        ElMessage.info(`已於平面圖定位【${row.zoneId}】${row.rawName || row.label}`)
+      })
+    },
+    focusRouteFromSummary(row) {
+      if (this.isStandaloneSummary && this._routeChannel) {
+        this._routeChannel.postMessage({
+          type: 'FOCUS_ROUTE',
+          row: { id: row.id, floor: row.floor, zoneId: row.zoneId, rawName: row.rawName, label: row.label }
+        })
+        ElMessage.success(`已通知平面圖視窗定位【${row.zoneId}】${row.rawName || row.label}`)
+      } else {
+        this.focusRouteOnCanvas(row)
+      }
+    },
     shouldShowRouteEndArrow(rt) {
       if (!rt || rt.routeType === 'SHORTCUT' || !Array.isArray(rt.points) || rt.points.length < 2) return false
       const endPt = rt.points[rt.points.length - 1]
-      const ex = Number(endPt.x)
-      const ey = Number(endPt.y)
+      const ex = Number(endPt.x), ey = Number(endPt.y)
       const TOL = 0.45
 
       const distPtToSeg = (px, py, x1, y1, x2, y2) => {
@@ -1418,7 +1452,6 @@ export default {
         return false
       })
     },
-    // 在全區統整表直接修改主路線撿貨順序
     async onChangeRouteOrderInSummary(routeId, newOrder) {
       const rt = (this.modeSettings.picking_routes || []).find(r => r.id === routeId)
       if (!rt || rt.routeType === 'SHORTCUT') return
@@ -1426,8 +1459,8 @@ export default {
       if (rt.order === cleanOrder) return
       rt.order = cleanOrder
       await this.persistMotionSettings(`🔢 已更新【${rt.zoneId}】順序為 #${cleanOrder || '-'}`)
+      if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
     },
-    // 在全區統整表直接修改路線名稱
     async onChangeRouteNameInSummary(routeId, newName) {
       const rt = (this.modeSettings.picking_routes || []).find(r => r.id === routeId)
       if (!rt) return
@@ -1435,32 +1468,20 @@ export default {
       if (!cleanName || rt.name === cleanName) return
       rt.name = cleanName
       await this.persistMotionSettings(`✏️ 已更新路線名稱為【${cleanName}】`)
-    },
-    focusRouteFromSummary(row) {
-      // 不關閉底部抽屜，直接切換上方平面圖並高亮路線
-      if (row.floor && row.floor !== this.selectedMapFloor) {
-        this.selectMapFloor(row.floor.startsWith('2F') ? '2F' : row.floor)
-      }
-      if (row.zoneId && row.zoneId !== (this.currentZoneObj?.id || '').replace(/-STORAGE$/, '')) {
-        this.selectMapZone(row.zoneId)
-      }
-      this.$nextTick(() => {
-        this.editingRouteId = row.id
-        this.selectedVertexIdx = -1
-        ElMessage.info(`已於上方平面圖定位【${row.zoneId}】${row.rawName || row.label}`)
-      })
+      if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
     },
     exportRouteSummaryCsv() {
-      const headers = ['樓層', '區域', '順序', '路線名稱', '類型', '長度(m)', '經過儲位數', '經過儲位清單']
+      const headers = ['路線ID', '樓層', '區域', '順序', '路線名稱', '類型', '長度(m)', '經過儲位數', '經過儲位清單']
       const rows = this.routeSummaryRows.map(r => [
+        r.id,
         r.floor,
         r.zoneId,
         r.order || '',
-        r.rawName || r.label,
+        `"${String(r.rawName || r.label).replace(/"/g, '""')}"`,
         r.typeLabel,
         r.lengthM,
         r.isCurrentZone ? r.rackCount : '',
-        `"${r.racksText}"`
+        `"${String(r.racksText || '').replace(/"/g, '""')}"`
       ].join(','))
       const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n')
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
@@ -1470,6 +1491,68 @@ export default {
       a.download = `全區路線統整表_${this.routeSummaryFilterFloor}_${this.routeSummaryFilterZone}.csv`
       a.click()
       URL.revokeObjectURL(url)
+    },
+    triggerImportRouteCsv() {
+      if (this.$refs.routeCsvInput) {
+        this.$refs.routeCsvInput.value = ''
+        this.$refs.routeCsvInput.click()
+      }
+    },
+    async handleImportRouteCsv(e) {
+      const file = e.target.files?.[0]
+      if (!file) return
+      try {
+        const text = await file.text()
+        const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0)
+        if (lines.length < 2) return ElMessage.warning('CSV 內容為空')
+
+        const parseLine = (line) => {
+          const res = []
+          let cur = '', inQ = false
+          for (let i = 0; i < line.length; i++) {
+            const ch = line[i]
+            if (ch === '"') inQ = !inQ
+            else if (ch === ',' && !inQ) { res.push(cur.trim()); cur = '' }
+            else cur += ch
+          }
+          res.push(cur.trim())
+          return res
+        }
+
+        const headers = parseLine(lines[0]).map(h => h.replace(/^\uFEFF/, ''))
+        const idxId = headers.indexOf('路線ID')
+        const idxOrder = headers.indexOf('順序')
+        const idxName = headers.indexOf('路線名稱')
+        if (idxId === -1 || (idxOrder === -1 && idxName === -1)) {
+          return ElMessage.error('CSV 缺少必要欄位（路線ID、順序 或 路線名稱），請先匯出 CSV 再修改！')
+        }
+
+        const routeMap = new Map((this.modeSettings.picking_routes || []).map(r => [r.id, r]))
+        let updated = 0
+        for (let i = 1; i < lines.length; i++) {
+          const cols = parseLine(lines[i])
+          const id = cols[idxId]
+          const rt = routeMap.get(id)
+          if (!rt) continue
+          let changed = false
+          if (idxName !== -1 && cols[idxName] !== undefined) {
+            const newName = String(cols[idxName]).trim()
+            if (newName && rt.name !== newName) { rt.name = newName; changed = true }
+          }
+          if (idxOrder !== -1 && rt.routeType !== 'SHORTCUT') {
+            const rawOrd = cols[idxOrder]
+            const newOrd = rawOrd === '' ? null : (Number.isFinite(Number(rawOrd)) && Number(rawOrd) > 0 ? Number(rawOrd) : null)
+            if (rt.order !== newOrd) { rt.order = newOrd; changed = true }
+          }
+          if (changed) updated++
+        }
+
+        if (updated === 0) return ElMessage.info('沒有偵測到任何變更')
+        await this.persistMotionSettings(`🎉 已成功匯入並更新 ${updated} 條路線的順序與名稱！`)
+        if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
+      } catch (err) {
+        ElMessage.error('匯入 CSV 失敗：' + err.message)
+      }
     },
     switchToolMode(val) {
       if (val !== 'SELECT' && this.isCurrentZoneLocked) {
@@ -1625,7 +1708,7 @@ export default {
       this._nudgeSaveTimer = setTimeout(() => { this._nudgeSaveTimer = null; this.persistMotionSettings(msg) }, 400)
     },
     onGlobalKeyDown(event) {
-      if (!this.isSysAdmin || !this.canEditCurrentZone) return
+      if (this.isStandaloneSummary || !this.isSysAdmin || !this.canEditCurrentZone) return
       const tag = String(event.target?.tagName || '').toUpperCase()
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || event.target?.isContentEditable) return
       if (event.key === 'Escape') {
@@ -1694,12 +1777,7 @@ export default {
         y: Number(Math.max(0, Number(p.y)).toFixed(2))
       }))
 
-      const newRoute = {
-        ...rt,
-        id: `rt_${Date.now()}`,
-        order: nextOrder,
-        points: newPoints
-      }
+      const newRoute = { ...rt, id: `rt_${Date.now()}`, order: nextOrder, points: newPoints }
       if (!Array.isArray(this.modeSettings.picking_routes)) this.modeSettings.picking_routes = []
       this.modeSettings.picking_routes.push(newRoute)
       this.editingRouteId = newRoute.id
@@ -1729,19 +1807,13 @@ export default {
     openWaypointEditModal(wp) {
       if (!this.isSysAdmin || !wp) return
       this.waypointEditModal = {
-        visible: true,
-        wp,
-        origName: wp.name,
-        type: wp.type,
-        name: wp.name,
-        side: wp.side || 'EAST',
-        area: wp.area || this.currentZoneAreaCode || 'A',
+        visible: true, wp, origName: wp.name, type: wp.type, name: wp.name,
+        side: wp.side || 'EAST', area: wp.area || this.currentZoneAreaCode || 'A',
         targetFloors: Array.isArray(wp.targetFloors) ? [...wp.targetFloors] : []
       }
     },
     async saveWaypointFromModal() {
-      const m = this.waypointEditModal
-      const wp = m.wp
+      const m = this.waypointEditModal, wp = m.wp
       if (!wp) return
       const newName = String(m.name || '').trim()
       if (!newName) return ElMessage.warning('名稱不可為空白！')
@@ -1807,6 +1879,7 @@ export default {
       this.drawingRouteDraft.points = []
       this.drawingHoverPoint = null
       await this.persistMotionSettings(`🎉 已儲存【${nextOrder ? `#${nextOrder} ` : ''}${routeName}】並自動重算動線距離！`)
+      if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
     },
     cancelDrawingRoute() { this.drawingRouteDraft.points = []; this.drawingHoverPoint = null; this.mapToolMode = 'SELECT' },
     async clearCurrentZoneRoutes() {
@@ -1816,6 +1889,7 @@ export default {
           this.modeSettings.picking_routes = (this.modeSettings.picking_routes || []).filter(rt => rt.zoneId !== zId && rt.zoneId !== this.currentZoneObj?.id)
           this.editingRouteId = null; this.selectedVertexIdx = -1
           await this.persistMotionSettings('🧹 已清除本區手繪路線')
+          if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
         }).catch(() => {})
     },
     async onClickRouteLine(rt) {
@@ -1840,6 +1914,7 @@ export default {
           if (newName !== rt.name || newOrder !== rt.order) {
             rt.name = newName; if (!isShortcut) rt.order = newOrder
             await this.persistMotionSettings(`✏️ 已將路線更新為【${this.formatRouteDisplayLabel(rt)}】`)
+            if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
           }
         }
         this.editingRouteId = rt.id
@@ -1849,6 +1924,7 @@ export default {
           this.modeSettings.picking_routes = (this.modeSettings.picking_routes || []).filter(item => item.id !== rt.id)
           if (this.editingRouteId === rt.id) { this.editingRouteId = null; this.selectedVertexIdx = -1 }
           await this.persistMotionSettings(`🗑️ 已刪除路線【${this.formatRouteDisplayLabel(rt)}】`)
+          if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
         }
       })
     },
@@ -2305,6 +2381,8 @@ export default {
 
 <style scoped>
 .tab-content { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.standalone-summary-page { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #0f172a; border: 1px solid #334155; border-radius: 8px; overflow: hidden; }
+.standalone-summary-header { padding: 10px 14px; background: #1e293b; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
 .panel-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
 .compact-fp-toolbar { padding: 6px 10px !important; gap: 6px !important; flex-shrink: 0; }
 .fp-single-bar, .fp-bar-group { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
