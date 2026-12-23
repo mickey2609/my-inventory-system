@@ -420,7 +420,7 @@
                     :stroke-dasharray="rt.routeType === 'SHORTCUT' ? '5,4' : undefined"
                     stroke-linecap="round"
                     stroke-linejoin="round"
-                    :marker-end="rt.routeType === 'SHORTCUT' ? undefined : (rt.routeType === 'SMALL' ? 'url(#fpRouteArrowSmall)' : (rt.routeType === 'LARGE' ? 'url(#fpRouteArrowLarge)' : 'url(#fpRouteArrow)'))"
+                    :marker-end="shouldShowRouteEndArrow(rt) ? (rt.routeType === 'SMALL' ? 'url(#fpRouteArrowSmall)' : (rt.routeType === 'LARGE' ? 'url(#fpRouteArrowLarge)' : 'url(#fpRouteArrow)')) : undefined"
                   />
 
                   <!-- 編輯中或串連高亮的路線，都顯示「中間加點」藍色小圓點 -->
@@ -616,20 +616,33 @@
     <el-dialog
       v-model="showRouteSummaryModal"
       :title="`📋 ${selectedMapFloor} - ${currentZoneObj?.label || ''} 路線統整表`"
-      width="820px"
+      width="860px"
       append-to-body
     >
       <div style="margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; flex-wrap: wrap; gap: 8px;">
-        <span class="text-dim">判定條件：貨架距離路線中心 <strong>≤ {{ routeCoverRadiusM }}m</strong> 即視為該路線經過之儲位</span>
-        <div style="display: flex; align-items: center; gap: 8px;">
-          <span>判定半徑(m)：</span>
-          <el-input-number v-model="routeCoverRadiusM" :min="1" :max="8" :step="0.5" size="mini" style="width: 95px;" />
-          <el-button size="mini" type="success" plain @click="exportRouteSummaryCsv">📥 匯出 CSV</el-button>
-        </div>
+        <span class="text-dim">歸屬規則：每座儲位自動配對至<strong>「距離最近的主路線」</strong>（自動適應寬窄走道）</span>
+        <el-button size="mini" type="success" plain @click="exportRouteSummaryCsv">📥 匯出 CSV</el-button>
       </div>
 
       <el-table :data="routeSummaryRows" size="small" border stripe max-height="460" style="width: 100%;">
-        <el-table-column prop="label" label="路線名稱" width="150" fixed />
+        <el-table-column label="順序 / 路線名稱" width="215" fixed>
+          <template #default="{ row }">
+            <div style="display: flex; align-items: center; gap: 6px;">
+              <el-input-number
+                v-if="!row.isShortcut && canEditCurrentZone"
+                :model-value="row.order"
+                :min="1"
+                :max="999"
+                size="mini"
+                controls-position="right"
+                style="width: 68px;"
+                placeholder="#"
+                @change="(val) => onChangeRouteOrderInSummary(row.id, val)"
+              />
+              <span style="font-size: 12px; font-weight: bold;">{{ row.rawName || row.label }}</span>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column prop="typeLabel" label="類型" width="82" align="center">
           <template #default="{ row }">
             <el-tag :type="row.isShortcut ? 'warning' : 'primary'" size="small">{{ row.typeLabel }}</el-tag>
@@ -775,7 +788,6 @@ export default {
       autoWideAisle: true,
       _cachedCanvasNodes: null,
       showRouteSummaryModal: false,
-      routeCoverRadiusM: 3.5,
       nodeTypeButtons: [
         { value: 'START', label: '🚩 出發地' },
         { value: 'PACK_SMALL', label: '🏁 小線' },
@@ -911,9 +923,8 @@ export default {
       const queue = [target]
       ids.add(target.id)
 
-      const TOL = 0.35 // 接觸容許誤差（公尺）
+      const TOL = 0.35
 
-      // 點 (px, py) 到線段 (x1, y1)-(x2, y2) 的最短距離
       const distPointToSeg = (px, py, x1, y1, x2, y2) => {
         const dx = x2 - x1
         const dy = y2 - y1
@@ -923,7 +934,6 @@ export default {
         return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
       }
 
-      // 兩線段是否相交或距離在容許誤差內（T型、十字型、重疊都算接觸）
       const isSegsTouch = (a1, a2, b1, b2) => {
         if (
           distPointToSeg(a1.x, a1.y, b1.x, b1.y, b2.x, b2.y) < TOL ||
@@ -964,10 +974,9 @@ export default {
       }
       return ids
     },
-    // 路線與經過儲位統整表資料
+    // 路線與經過儲位統整表資料（改為：每個儲位自動歸屬給「距離最近的主路線」，適應寬窄走道不失真）
     routeSummaryRows() {
       const px = this.currentZoneObj?.pxPerM || 20
-      const radius = Number(this.routeCoverRadiusM || 3.5)
       const racks = (this.currentFloorCanvas?.nodes || []).filter(n => n.isRack)
 
       const distPtToSeg = (px0, py0, x1, y1, x2, y2) => {
@@ -978,6 +987,17 @@ export default {
         return Math.hypot(px0 - (x1 + t * dx), py0 - (y1 + t * dy))
       }
 
+      const distRackToRoute = (rk, pts) => {
+        const cx = ((rk.left + rk.width / 2) - 36) / px
+        const cy = ((rk.top + rk.height / 2) - 36) / px
+        let minD = Infinity
+        for (let i = 0; i < pts.length - 1; i++) {
+          const d = distPtToSeg(cx, cy, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y)
+          if (d < minD) minD = d
+        }
+        return minD
+      }
+
       const sortedRoutes = [...this.currentZoneRoutes].sort((a, b) => {
         const aIsSc = a.routeType === 'SHORTCUT' ? 1 : 0
         const bIsSc = b.routeType === 'SHORTCUT' ? 1 : 0
@@ -985,29 +1005,47 @@ export default {
         return Number(a.order || 999) - Number(b.order || 999)
       })
 
+      const routePtsMap = new Map()
+      const routeRacksMap = new Map()
+      sortedRoutes.forEach(rt => {
+        routePtsMap.set(rt.id, (rt.points || []).map(p => ({ x: Number(p.x), y: Number(p.y) })))
+        routeRacksMap.set(rt.id, [])
+      })
+
+      const mainRoutes = sortedRoutes.filter(rt => rt.routeType !== 'SHORTCUT')
+      const MAX_SNAP_M = 12
+
+      if (mainRoutes.length > 0) {
+        racks.forEach(rk => {
+          let bestRouteId = null
+          let bestDist = Infinity
+          mainRoutes.forEach(rt => {
+            const pts = routePtsMap.get(rt.id) || []
+            if (pts.length < 2) return
+            const d = distRackToRoute(rk, pts)
+            if (d < bestDist) {
+              bestDist = d
+              bestRouteId = rt.id
+            }
+          })
+          if (bestRouteId && bestDist <= MAX_SNAP_M) {
+            routeRacksMap.get(bestRouteId).push(rk.shortLabel || rk.label || rk.xCode)
+          }
+        })
+      }
+
       return sortedRoutes.map(rt => {
-        const pts = (rt.points || []).map(p => ({ x: Number(p.x), y: Number(p.y) }))
+        const pts = routePtsMap.get(rt.id) || []
         let lengthM = 0
         for (let i = 0; i < pts.length - 1; i++) {
           lengthM += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y)
         }
 
-        const matchedRacks = []
-        racks.forEach(rk => {
-          const cx = ((rk.left + rk.width / 2) - 36) / px
-          const cy = ((rk.top + rk.height / 2) - 36) / px
-          const hit = pts.some((p, idx) => {
-            if (idx >= pts.length - 1) return false
-            return distPtToSeg(cx, cy, p.x, p.y, pts[idx + 1].x, pts[idx + 1].y) <= radius
-          })
-          if (hit) {
-            matchedRacks.push(rk.shortLabel || rk.label || rk.xCode)
-          }
-        })
-
-        const uniqRacks = Array.from(new Set(matchedRacks))
+        const uniqRacks = Array.from(new Set(routeRacksMap.get(rt.id) || []))
         return {
           id: rt.id,
+          order: rt.order || null,
+          rawName: rt.name || '',
           label: this.formatRouteDisplayLabel(rt),
           isShortcut: rt.routeType === 'SHORTCUT',
           typeLabel: rt.routeType === 'SHORTCUT' ? '虛路線' : '主路線',
@@ -1275,6 +1313,45 @@ export default {
     window.removeEventListener('keydown', this.onGlobalKeyDown)
   },
   methods: {
+    // 判斷主路線終點是否已連接到另一條主路線（有連接就隱藏箭頭）
+    shouldShowRouteEndArrow(rt) {
+      if (!rt || rt.routeType === 'SHORTCUT' || !Array.isArray(rt.points) || rt.points.length < 2) return false
+      const endPt = rt.points[rt.points.length - 1]
+      const ex = Number(endPt.x)
+      const ey = Number(endPt.y)
+      const TOL = 0.45
+
+      const distPtToSeg = (px, py, x1, y1, x2, y2) => {
+        const dx = x2 - x1, dy = y2 - y1
+        const lenSq = dx * dx + dy * dy
+        if (lenSq < 1e-6) return Math.hypot(px - x1, py - y1)
+        const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq))
+        return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+      }
+
+      const otherMainRoutes = this.currentZoneRoutes.filter(r => r.id !== rt.id && r.routeType !== 'SHORTCUT')
+      return !otherMainRoutes.some(other => {
+        const pts = other.points || []
+        for (let i = 0; i < pts.length; i++) {
+          if (Math.hypot(ex - Number(pts[i].x), ey - Number(pts[i].y)) < TOL) return true
+          if (i < pts.length - 1) {
+            if (distPtToSeg(ex, ey, Number(pts[i].x), Number(pts[i].y), Number(pts[i + 1].x), Number(pts[i + 1].y)) < TOL) {
+              return true
+            }
+          }
+        }
+        return false
+      })
+    },
+    // 在路線統整表直接修改主路線撿貨順序
+    async onChangeRouteOrderInSummary(routeId, newOrder) {
+      const rt = this.currentZoneRoutes.find(r => r.id === routeId)
+      if (!rt || rt.routeType === 'SHORTCUT') return
+      const cleanOrder = (Number.isFinite(Number(newOrder)) && Number(newOrder) > 0) ? Number(newOrder) : null
+      if (rt.order === cleanOrder) return
+      rt.order = cleanOrder
+      await this.persistMotionSettings(`🔢 已更新【${this.formatRouteDisplayLabel(rt)}】的撿貨順序為 #${cleanOrder || '-'}`)
+    },
     focusRouteFromSummary(routeId) {
       this.showRouteSummaryModal = false
       this.editingRouteId = routeId
@@ -1282,11 +1359,12 @@ export default {
       ElMessage.info('已於畫布高亮並開啟此路線微調模式')
     },
     exportRouteSummaryCsv() {
-      const headers = ['樓層', '區域', '路線名稱', '類型', '長度(m)', '經過儲位數', '經過儲位清單']
+      const headers = ['樓層', '區域', '順序', '路線名稱', '類型', '長度(m)', '經過儲位數', '經過儲位清單']
       const rows = this.routeSummaryRows.map(r => [
         this.selectedMapFloor,
         this.currentZoneObj?.id || '',
-        r.label,
+        r.order || '',
+        r.rawName || r.label,
         r.typeLabel,
         r.lengthM,
         r.rackCount,
@@ -1409,7 +1487,6 @@ export default {
       }
       return mids
     },
-    // 計算每段線段的角度（0°~180°），並自動偏移避開路線名稱與藍色中點
     getRouteSegmentAngles(rt) {
       const pts = rt?.points || []
       const segs = []
@@ -1519,7 +1596,7 @@ export default {
 
       const isShortcut = rt.routeType === 'SHORTCUT'
       const nextOrder = isShortcut ? null : (this.currentZoneRoutes.filter(r => r.routeType !== 'SHORTCUT').length + 1)
-      const offsetX = -2.0 // 複製後自動往左偏移 2 公尺，避免重疊
+      const offsetX = -2.0
       const newPoints = rt.points.map(p => ({
         x: Number(Math.max(0, Number(p.x) + offsetX).toFixed(2)),
         y: Number(Math.max(0, Number(p.y)).toFixed(2))
@@ -1637,7 +1714,6 @@ export default {
       })
       this.drawingRouteDraft.points = []
       this.drawingHoverPoint = null
-      // 完成後保留在 DRAW_ROUTE 模式，不跳回 SELECT，方便連續畫下一條
       await this.persistMotionSettings(`🎉 已儲存【${nextOrder ? `#${nextOrder} ` : ''}${routeName}】並自動重算動線距離！`)
     },
     cancelDrawingRoute() { this.drawingRouteDraft.points = []; this.drawingHoverPoint = null; this.mapToolMode = 'SELECT' },
