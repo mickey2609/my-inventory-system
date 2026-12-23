@@ -59,6 +59,9 @@ transferDb.run(`ATTACH DATABASE '${path.join(__dirname, 'inbound.sqlite').replac
 const dispatchDb = createSqliteConnection('dispatch.sqlite', '收發魚群庫');
 const deliveryDb = createSqliteConnection('delivery.sqlite', '宅配物流分析庫');
 const abnormalDb = createSqliteConnection('abnormal.sqlite', '不合理進貨庫');
+// ✅ 關鍵修正：讓 abnormalDb 跨庫掛載 inbound.sqlite 與主庫 inventory_local.sqlite
+abnormalDb.run(`ATTACH DATABASE '${path.join(__dirname, 'inbound.sqlite').replace(/'/g, "''")}' AS inbound_db`);
+abnormalDb.run(`ATTACH DATABASE '${path.join(__dirname, 'inventory_local.sqlite').replace(/'/g, "''")}' AS main_db`);
 const staffCompetencyDb = createSqliteConnection('staff_competency.sqlite', '人員綜合能力庫');
 const generalAffairsDb = createSqliteConnection('general_affairs.sqlite', '總務文具耗材庫');
 
@@ -185,7 +188,7 @@ app.use('/api/location-stats', locationStatsModule(db));
 app.use('/api/turnover15', turnover15Module(db));
 app.use('/api/turnover80', turnover80Module(db));
 
-// 7. 不合理進貨分析 API -> abnormal.sqlite
+// 7. 不合理進貨分析 API -> abnormal.sqlite (已掛載 inbound_db 與 main_db)
 const abnormalRouter = require('./routes/abnormal')(abnormalDb);
 app.use('/api/abnormal', abnormalRouter);
 
