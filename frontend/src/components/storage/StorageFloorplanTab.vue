@@ -263,7 +263,18 @@
         <span class="text-yellow" style="font-size: 12px; font-weight: bold;">
           ✏️ 正在調整路線：拖曳黃色大圓點（支援方向鍵微調）、點藍色小圓點可「中間加點」、右鍵或 Delete 可「刪除節點」
         </span>
-        <el-button size="mini" type="success" @click="editingRouteId = null; selectedVertexIdx = -1">✔ 完成調整</el-button>
+        <div style="display: flex; align-items: center; gap: 6px;">
+          <el-button
+            size="mini"
+            type="warning"
+            :disabled="selectedVertexIdx < 0"
+            title="先點一下路線上的黃色圓點，再按此按鈕即可從該點拉出 T 型或十字型分支"
+            @click="startBranchFromSelectedVertex"
+          >
+            🌿 從選取節點長出分支 (T/十)
+          </el-button>
+          <el-button size="mini" type="success" @click="editingRouteId = null; selectedVertexIdx = -1">✔ 完成調整</el-button>
+        </div>
       </div>
     </div>
 
@@ -385,8 +396,8 @@
                   <polyline
                     :points="formatRouteSvgPoints(rt.points)"
                     fill="none"
-                    :stroke="editingRouteId === rt.id ? '#facc15' : getRouteStrokeColor(rt.routeType)"
-                    :stroke-width="editingRouteId === rt.id ? 4.2 : (rt.routeType === 'SHORTCUT' ? 3.5 : 3.2)"
+                    :stroke="(editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id)) ? '#facc15' : getRouteStrokeColor(rt.routeType)"
+                    :stroke-width="(editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id)) ? 4.2 : (rt.routeType === 'SHORTCUT' ? 3.5 : 3.2)"
                     :stroke-dasharray="rt.routeType === 'SHORTCUT' ? '5,4' : undefined"
                     stroke-linecap="round"
                     stroke-linejoin="round"
@@ -411,6 +422,62 @@
                     </circle>
                   </g>
 
+                  <!-- 1. 編輯中或串連高亮的路線，都顯示「中間加點」藍色小圓點 -->
+                  <g v-if="editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id)">
+                    <circle
+                      v-for="mid in getRouteMidpoints(rt)"
+                      :key="`${rt.id}-mid-${mid.insertIdx}`"
+                      :cx="36 + mid.x * (currentZoneObj?.pxPerM || 20)"
+                      :cy="36 + mid.y * (currentZoneObj?.pxPerM || 20)"
+                      r="5.5"
+                      fill="#0f172a"
+                      stroke="#38bdf8"
+                      stroke-width="1.8"
+                      style="pointer-events: auto; cursor: copy;"
+                      @mousedown.left.stop.prevent
+                      @click.stop="insertRouteVertex(rt, mid.insertIdx, mid.x, mid.y)"
+                    >
+                      <title>點擊於此處新增一個轉角節點</title>
+                    </circle>
+                  </g>
+
+                  <!-- 2. 角度標籤（自動避開路線名稱與藍色中點） -->
+                  <g v-if="editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id)">
+                    <text
+                      v-for="ang in getRouteSegmentAngles(rt)"
+                      :key="`${rt.id}-ang-${ang.idx}`"
+                      :x="36 + ang.x * (currentZoneObj?.pxPerM || 20) + ang.offsetX"
+                      :y="36 + ang.y * (currentZoneObj?.pxPerM || 20) + ang.offsetY"
+                      :fill="ang.isStraight ? '#4ade80' : '#fb923c'"
+                      font-size="11.5"
+                      font-weight="bold"
+                      text-anchor="middle"
+                      style="pointer-events: none; paint-order: stroke; stroke: #020617; stroke-width: 4px; stroke-linejoin: round;"
+                    >
+                      {{ ang.label }}
+                    </text>
+                  </g>
+
+                  <!-- 3. 轉角節點：只要是串連變黃的線，每一點都直接變成可點、可拖的黃色大圓點 -->
+                  <circle
+                    v-for="(pt, pIdx) in rt.points"
+                    :key="`${rt.id}-p-${pIdx}`"
+                    :cx="36 + pt.x * (currentZoneObj?.pxPerM || 20)"
+                    :cy="36 + pt.y * (currentZoneObj?.pxPerM || 20)"
+                    :r="(editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id)) ? (editingRouteId === rt.id && selectedVertexIdx === pIdx ? 9 : 7.5) : 3.5"
+                    :fill="(editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id)) ? (editingRouteId === rt.id && selectedVertexIdx === pIdx ? '#38bdf8' : '#facc15') : getRouteStrokeColor(rt.routeType)"
+                    stroke="#0f172a"
+                    :stroke-width="(editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id)) ? 2 : 1.2"
+                    :style="(editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id)) ? 'pointer-events: auto; cursor: grab;' : ''"
+                    @mousedown.left.stop.prevent="(editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id)) && onRouteVertexMouseDown(rt, pIdx, $event)"
+                    @contextmenu.prevent.stop="(editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id)) && removeRouteVertex(rt, pIdx)"
+                    @click.stop="(editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id)) && (editingRouteId = rt.id, selectedVertexIdx = pIdx)"
+                  >
+                    <title v-if="editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id)">
+                      左鍵拖曳或方向鍵微調第 {{ pIdx + 1 }} 個轉角｜右鍵或 Delete 刪除此節點
+                    </title>
+                  </circle>
+
                   <circle
                     v-for="(pt, pIdx) in rt.points"
                     :key="`${rt.id}-p-${pIdx}`"
@@ -432,7 +499,7 @@
                     v-if="rt.points.length >= 2"
                     :x="36 + ((rt.points[0].x + rt.points[1].x) / 2) * (currentZoneObj?.pxPerM || 20)"
                     :y="30 + ((rt.points[0].y + rt.points[1].y) / 2) * (currentZoneObj?.pxPerM || 20)"
-                    :fill="editingRouteId === rt.id ? '#facc15' : getRouteStrokeColor(rt.routeType)"
+                    :fill="(editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id)) ? '#facc15' : getRouteStrokeColor(rt.routeType)"
                     font-size="11"
                     font-weight="bold"
                     text-anchor="middle"
@@ -452,23 +519,31 @@
                 </g>
               </svg>
 
-              <!-- 本區動線節點標記 -->
+              <!-- 本區動線節點標記（自動將舊資料中符合傳送門規則的點位強制渲染為紫底＋🔀） -->
               <div
                 v-for="wp in currentZoneWaypoints"
                 v-show="isWaypointVisible(wp) || mapToolMode !== 'SELECT'"
                 :key="wp.id"
                 :data-wp-id="wp.id"
                 class="fp-waypoint-pin"
-                :class="[`wp-type-${wp.type}`, { 'is-dragging-wp': draggingWaypoint && draggingWaypoint.wp?.id === wp.id, 'is-portal-wp': Boolean(resolvePortalTarget(wp)), 'is-highlighted-wp': highlightedWaypointId === wp.id, 'is-selected-wp': selectedWaypointId === wp.id }]"
+                :class="[
+                  `wp-type-${resolvePortalTarget(wp) ? 'CROSS_ZONE' : wp.type}`,
+                  {
+                    'is-dragging-wp': draggingWaypoint && draggingWaypoint.wp?.id === wp.id,
+                    'is-portal-wp': Boolean(resolvePortalTarget(wp)),
+                    'is-highlighted-wp': highlightedWaypointId === wp.id,
+                    'is-selected-wp': selectedWaypointId === wp.id
+                  }
+                ]"
                 :style="{ left: `${36 + wp.x * (currentZoneObj?.pxPerM || 20)}px`, top: `${36 + wp.y * (currentZoneObj?.pxPerM || 20)}px` }"
-                :title="resolvePortalTarget(wp) ? `${getWaypointIcon(wp.type)} ${wp.name}${isWaypointConnected(wp) ? ' [已連接路線]' : ''}｜點擊直接跳轉至【${resolvePortalTarget(wp).floor} - ${resolvePortalTarget(wp).zoneId}${resolvePortalTarget(wp).channelNo ? ' 通道 ' + resolvePortalTarget(wp).channelNo : ''}】｜拖曳移動(按住Shift解除連動)｜右鍵改名/移除` : `${getWaypointIcon(wp.type)} ${wp.name}${wp.type === 'ELEVATOR' && wp.targetFloors?.length ? ' → ' + wp.targetFloors.join('/') : ''}${isWaypointConnected(wp) ? ' [已連接路線]' : ''} (${wp.x}m, ${wp.y}m)｜按住拖曳移動、輕點或右鍵編輯/移除`"
+                :title="resolvePortalTarget(wp) ? `${getWaypointIcon('CROSS_ZONE')} ${wp.name}${isWaypointConnected(wp) ? ' [已連接路線]' : ''}｜點擊直接跳轉至【${resolvePortalTarget(wp).floor} - ${resolvePortalTarget(wp).zoneId}${resolvePortalTarget(wp).channelNo ? ' 通道 ' + resolvePortalTarget(wp).channelNo : ''}】｜拖曳移動(按住Shift解除連動)｜右鍵改名/移除` : `${getWaypointIcon(wp.type)} ${wp.name}${wp.type === 'ELEVATOR' && wp.targetFloors?.length ? ' → ' + wp.targetFloors.join('/') : ''}${isWaypointConnected(wp) ? ' [已連接路線]' : ''} (${wp.x}m, ${wp.y}m)｜按住拖曳移動、輕點或右鍵編輯/移除`"
                 @mousedown.left.stop="onWaypointMouseDown(wp, $event)"
                 @click.stop="onClickWaypointPin(wp, $event)"
                 @contextmenu.prevent.stop="openWaypointEditModal(wp)"
               >
                 <span>
                   <i v-if="isWaypointConnected(wp)" class="wp-connected-dot" title="已連接路線"></i>
-                  {{ getWaypointIcon(wp.type) }} {{ wp.name }}
+                  {{ getWaypointIcon(resolvePortalTarget(wp) ? 'CROSS_ZONE' : wp.type) }} {{ wp.name }}
                   <template v-if="wp.type === 'ELEVATOR' && Array.isArray(wp.targetFloors) && wp.targetFloors.length"> → {{ wp.targetFloors.join('/') }}</template>
                   <template v-if="resolvePortalTarget(wp)"> ↗</template>
                 </span>
@@ -792,6 +867,72 @@ export default {
       const baseZId = zId.replace(/-STORAGE$/, '')
       return (this.modeSettings.picking_routes || []).filter(rt => rt.zoneId === baseZId || rt.zoneId === zId)
     },
+    // 找出與目前正在編輯的虛路線「線與線有接觸（含 T 型貼合、十字交叉、端點相連）」的所有虛路線 ID
+    connectedEditingShortcutIds() {
+      const ids = new Set()
+      if (!this.editingRouteId) return ids
+      const target = this.currentZoneRoutes.find(r => r.id === this.editingRouteId)
+      if (!target || target.routeType !== 'SHORTCUT') return ids
+
+      const shortcuts = this.currentZoneRoutes.filter(r => r.routeType === 'SHORTCUT')
+      const queue = [target]
+      ids.add(target.id)
+
+      const TOL = 0.35 // 接觸容許誤差（公尺）
+
+      // 點 (px, py) 到線段 (x1, y1)-(x2, y2) 的最短距離
+      const distPointToSeg = (px, py, x1, y1, x2, y2) => {
+        const dx = x2 - x1
+        const dy = y2 - y1
+        const lenSq = dx * dx + dy * dy
+        if (lenSq < 1e-6) return Math.hypot(px - x1, py - y1)
+        const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq))
+        return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+      }
+
+      // 兩線段是否相交或距離在容許誤差內（T型、十字型、重疊都算接觸）
+      const isSegsTouch = (a1, a2, b1, b2) => {
+        // 1. 先檢查四個端點是否貼到對方線段
+        if (
+          distPointToSeg(a1.x, a1.y, b1.x, b1.y, b2.x, b2.y) < TOL ||
+          distPointToSeg(a2.x, a2.y, b1.x, b1.y, b2.x, b2.y) < TOL ||
+          distPointToSeg(b1.x, b1.y, a1.x, a1.y, a2.x, a2.y) < TOL ||
+          distPointToSeg(b2.x, b2.y, a1.x, a1.y, a2.x, a2.y) < TOL
+        ) {
+          return true
+        }
+        // 2. 再檢查兩線段是否交叉（十字型）
+        const cross = (o, p, q) => (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x)
+        const d1 = cross(a1, a2, b1)
+        const d2 = cross(a1, a2, b2)
+        const d3 = cross(b1, b2, a1)
+        const d4 = cross(b1, b2, a2)
+        return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
+      }
+
+      const isRoutesTouch = (a, b) => {
+        const ptsA = (a.points || []).map(p => ({ x: Number(p.x), y: Number(p.y) }))
+        const ptsB = (b.points || []).map(p => ({ x: Number(p.x), y: Number(p.y) }))
+        for (let i = 0; i < ptsA.length - 1; i++) {
+          for (let j = 0; j < ptsB.length - 1; j++) {
+            if (isSegsTouch(ptsA[i], ptsA[i + 1], ptsB[j], ptsB[j + 1])) return true
+          }
+        }
+        return false
+      }
+
+      while (queue.length > 0) {
+        const cur = queue.shift()
+        shortcuts.forEach(other => {
+          if (ids.has(other.id)) return
+          if (isRoutesTouch(cur, other)) {
+            ids.add(other.id)
+            queue.push(other)
+          }
+        })
+      }
+      return ids
+    },
     currentZoneReconcileStats() {
       const role = this.currentZoneObj?.defaultRole
       const roleShort = role === 'STORAGE' ? '庫區' : (role === 'PICK' ? '撿貨區' : '全區')
@@ -1097,7 +1238,7 @@ export default {
     },
     isWaypointVisible(wp) {
       if (!wp) return false
-      if (wp.type === 'CROSS_ZONE') return this.visibleLayers.includes('PORTAL')
+      if (wp.type === 'CROSS_ZONE' || this.resolvePortalTarget(wp)) return this.visibleLayers.includes('PORTAL')
       if (wp.type === 'ELEVATOR') return this.visibleLayers.includes('ELEVATOR')
       return this.visibleLayers.includes('WAYPOINT')
     },
@@ -1156,6 +1297,34 @@ export default {
         mids.push({ insertIdx: i + 1, x: Number(((Number(pts[i].x) + Number(pts[i + 1].x)) / 2).toFixed(2)), y: Number(((Number(pts[i].y) + Number(pts[i + 1].y)) / 2).toFixed(2)) })
       }
       return mids
+    },
+    // 計算每段線段的角度（0°~180°），並自動偏移避開路線名稱與藍色中點
+    getRouteSegmentAngles(rt) {
+      const pts = rt?.points || []
+      const segs = []
+      for (let i = 0; i < pts.length - 1; i++) {
+        const dx = Number(pts[i + 1].x) - Number(pts[i].x)
+        const dy = Number(pts[i + 1].y) - Number(pts[i].y)
+        const len = Math.hypot(dx, dy)
+        if (len < 0.2) continue
+        let deg = Math.atan2(dy, dx) * (180 / Math.PI)
+        if (deg < 0) deg += 180
+        const rounded = Number(deg.toFixed(1))
+        const isStraight = rounded <= 0.3 || rounded >= 179.7 || Math.abs(rounded - 90) <= 0.3
+        const isVertical = Math.abs(dy) >= Math.abs(dx)
+        segs.push({
+          idx: i,
+          x: (Number(pts[i].x) + Number(pts[i + 1].x)) / 2,
+          y: (Number(pts[i].y) + Number(pts[i + 1].y)) / 2,
+          // 垂直線往右側拉開 28px，水平線往上方拉開 18px，徹底避開藍點與路線名稱
+          offsetX: isVertical ? 28 : 0,
+          offsetY: isVertical ? 4 : -18,
+          deg: rounded,
+          isStraight,
+          label: `${rounded}°`
+        })
+      }
+      return segs
     },
     async insertRouteVertex(rt, insertIdx, x, y) {
       if (!this.canEditCurrentZone || !rt?.points) return
@@ -1225,6 +1394,26 @@ export default {
         await axios.post('/api/storage-accuracy/mode-settings/save', { settings: this.modeSettings }, this.adminHeaders)
         if (successMsg) ElMessage.success(successMsg)
       } catch (e) { ElMessage.error('儲存動線設定失敗：' + (e.response?.data?.message || e.message)) }
+    },
+    startBranchFromSelectedVertex() {
+      if (!this.canEditCurrentZone || !this.editingRouteId || this.selectedVertexIdx < 0) {
+        return ElMessage.warning('請先點擊路線上的任一個黃色圓點（轉角節點）')
+      }
+      const rt = this.currentZoneRoutes.find(r => r.id === this.editingRouteId)
+      const pt = rt?.points?.[this.selectedVertexIdx]
+      if (!rt || !pt) return
+
+      const branchType = rt.routeType === 'SHORTCUT' ? 'SHORTCUT' : 'GENERAL'
+      const startPt = { x: Number(pt.x), y: Number(pt.y) }
+
+      this.editingRouteId = null
+      this.selectedVertexIdx = -1
+      this.mapToolMode = 'DRAW_ROUTE'
+      this.selectAllLayers()
+      this.selectRouteDrawType(branchType)
+      this.drawingRouteDraft.points = [startPt]
+      this.drawingHoverPoint = startPt
+      ElMessage.success(`🌿 已從 (${startPt.x}m, ${startPt.y}m) 開始繪製分支，請直接點擊下一個轉角！`)
     },
     openWaypointEditModal(wp) {
       if (!this.isSysAdmin || !wp) return
@@ -1359,6 +1548,7 @@ export default {
     },
     onRouteVertexMouseDown(rt, pIdx, event) {
       if (!this.isSysAdmin || event.button !== 0) return
+      this.editingRouteId = rt.id
       this.selectedVertexIdx = pIdx
       this.draggingRouteVertex = { route: rt, index: pIdx, moved: false }
     },
