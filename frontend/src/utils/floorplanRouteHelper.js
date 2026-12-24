@@ -257,6 +257,7 @@ export function calcNodeMotionMetrics({
     : (roundTripSec < 120 ? '🥈 T2次級黃金' : (roundTripSec < 180 ? '🥉 T3一般區' : '📦 T4遠端區'))
   return { roundTripM, roundTripSec, tier }
 }
+
 /**
  * 計算點 (px, py) 到線段 (ax, ay)-(bx, by) 的最近投影點與距離
  */
@@ -291,6 +292,7 @@ export function snapToNearbyRouteSegment(x, y, routes = [], threshold = 0.85, ro
   }
   return best ? { x: Number(best.x.toFixed(2)), y: Number(best.y.toFixed(2)) } : null
 }
+
 /**
  * 依 Y 座號線性插值出單格儲位在貨架上的精準 (x, y) 公尺座標，
  * 並投影至最近的主路線，回傳 { routeId, routeOrder, alongDist, dist }

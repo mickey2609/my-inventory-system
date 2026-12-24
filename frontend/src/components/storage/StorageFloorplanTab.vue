@@ -272,7 +272,7 @@
       <!-- 單條路線轉角微調提示列 -->
       <div v-if="isSysAdmin && editingRouteId" class="fp-route-tool-bar" style="border-color: #facc15; background: rgba(113, 63, 18, 0.35);">
         <span class="text-yellow" style="font-size: 12px; font-weight: bold;">
-          ✏️ 正在調整路線：拖曳黃色大圓點（支援方向鍵微調）、點藍色小圓點可「中間加點」、右鍵或 Delete 可「刪除節點」
+          ✏️ 正在調整路線：拖曳黃色大圓點（支援方向鍵微調）、點藍色小圓點可「中間加點」、右鍵或 Delete 可「刪除節點」（改名請至統整表）
         </span>
         <div style="display: flex; align-items: center; gap: 6px;">
           <el-button
@@ -282,6 +282,14 @@
             @click="duplicateEditingRoute"
           >
             📋 複製此線
+          </el-button>
+          <el-button
+            size="mini"
+            type="danger"
+            title="刪除目前選取的路線"
+            @click="deleteEditingRoute"
+          >
+            🗑️ 刪除此線
           </el-button>
           <el-button
             size="mini"
@@ -407,9 +415,9 @@
                     class="fp-route-hit-area"
                     :style="{ pointerEvents: (editingRouteId && editingRouteId !== rt.id && !connectedEditingShortcutIds.has(rt.id)) ? 'none' : 'stroke' }"
                     @mousedown.left.stop="onRouteLineMouseDown(rt, $event)"
-                    @click.stop="onClickRouteLine(rt)"
+                    @dblclick.stop="onDblClickRouteLine(rt)"
                   >
-                    <title>路線【{{ formatRouteDisplayLabel(rt) }}】｜點擊改名/調順序/調轉角/刪除｜按住拖曳整條平移</title>
+                    <title>路線【{{ formatRouteDisplayLabel(rt) }}】｜點兩下進入調整轉角｜按住拖曳整條平移（改名請至統整表）</title>
                   </polyline>
 
                   <polyline
@@ -490,7 +498,7 @@
                     class="fp-route-hit-area"
                     :style="{ pointerEvents: (editingRouteId && editingRouteId !== rt.id && !connectedEditingShortcutIds.has(rt.id)) ? 'none' : 'auto' }"
                     @mousedown.left.stop="onRouteLineMouseDown(rt, $event)"
-                    @click.stop="onClickRouteLine(rt)"
+                    @dblclick.stop="onDblClickRouteLine(rt)"
                   >
                     {{ formatRouteDisplayLabel(rt) }}
                   </text>
@@ -499,7 +507,17 @@
                 <g v-if="drawingRouteDraft.points.length > 0">
                   <polyline :points="formatRouteSvgPoints(drawingPreviewPoints)" fill="none" :stroke="drawingRouteDraft.routeType === 'SHORTCUT' ? '#e879f9' : '#4ade80'" stroke-width="3" stroke-dasharray="6,4" :marker-end="drawingRouteDraft.routeType === 'SHORTCUT' ? undefined : 'url(#fpRouteArrow)'" />
                   <circle v-for="(pt, pIdx) in drawingRouteDraft.points" :key="`draft-p-${pIdx}`" :cx="36 + pt.x * (currentZoneObj?.pxPerM || 20)" :cy="36 + pt.y * (currentZoneObj?.pxPerM || 20)" r="4.5" :fill="drawingRouteDraft.routeType === 'SHORTCUT' ? '#e879f9' : '#4ade80'" stroke="#0f172a" stroke-width="1.5" />
-                  <text v-if="drawingHoverSegmentLabel && drawingHoverPoint" :x="36 + drawingHoverPoint.x * (currentZoneObj?.pxPerM || 20) + 10" :y="36 + drawingHoverPoint.y * (currentZoneObj?.pxPerM || 20) - 8" fill="#fde047" font-size="11" font-weight="bold">{{ drawingHoverSegmentLabel }}</text>
+                  <text
+                    v-if="drawingHoverSegmentLabel && drawingHoverPoint"
+                    :x="36 + drawingHoverPoint.x * (currentZoneObj?.pxPerM || 20) + 10"
+                    :y="36 + drawingHoverPoint.y * (currentZoneObj?.pxPerM || 20) - 8"
+                    :fill="drawingHoverSegmentInfo.isStraight ? '#4ade80' : '#fb923c'"
+                    font-size="11.5"
+                    font-weight="bold"
+                    style="paint-order: stroke; stroke: #020617; stroke-width: 3px; stroke-linejoin: round;"
+                  >
+                    {{ drawingHoverSegmentLabel }}
+                  </text>
                 </g>
               </svg>
 
@@ -647,7 +665,7 @@
               :model-value="Boolean(zoneLocks[routeSummaryFilterZone])"
               active-color="#ef4444"
               inactive-color="#475569"
-              @change="(val) => $emit('toggle-zone-lock', { zoneId: routeSummaryFilterZone, zoneLabel: routeSummaryFilterZone, locked: Boolean(val) })"
+              @change="(val) => onToggleStandaloneZoneLock(routeSummaryFilterZone, val)"
             />
           </div>
         </div>
@@ -700,9 +718,12 @@
           <el-table-column prop="rackCount" label="儲位數" width="72" align="center" />
           <el-table-column label="經過儲位" min-width="280">
             <template #default="{ row }">
-              <span v-if="!row.isShortcut && row.racks.length > 0" style="font-size: 12px; line-height: 1.5;">
+              <div
+                v-if="!row.isShortcut && row.racks.length > 0"
+                style="font-size: 12px; line-height: 1.5; max-height: 76px; overflow-y: auto; padding-right: 4px;"
+              >
                 {{ row.racksText }}
-              </span>
+              </div>
               <span v-else-if="row.isShortcut" class="text-dim">（虛路線不歸屬儲位）</span>
               <span v-else class="text-dim">（此路線旁無貨架）</span>
             </template>
@@ -951,12 +972,22 @@ export default {
       const pts = this.drawingRouteDraft.points || []
       return pts.length === 0 ? [] : (this.drawingHoverPoint ? [...pts, this.drawingHoverPoint] : pts)
     },
-    drawingHoverSegmentLabel() {
+    drawingHoverSegmentInfo() {
       const pts = this.drawingRouteDraft.points || []
-      if (pts.length === 0 || !this.drawingHoverPoint) return ''
+      if (pts.length === 0 || !this.drawingHoverPoint) return { label: '', isStraight: true }
       const last = pts[pts.length - 1]
-      const dist = Math.hypot(this.drawingHoverPoint.x - last.x, this.drawingHoverPoint.y - last.y)
-      return dist > 0.1 ? `${dist.toFixed(1)} m` : ''
+      const dx = this.drawingHoverPoint.x - last.x
+      const dy = this.drawingHoverPoint.y - last.y
+      const dist = Math.hypot(dx, dy)
+      if (dist <= 0.1) return { label: '', isStraight: true }
+      let deg = Math.atan2(dy, dx) * (180 / Math.PI)
+      if (deg < 0) deg += 180
+      const rounded = Number(deg.toFixed(1))
+      const isStraight = rounded <= 0.3 || rounded >= 179.7 || Math.abs(rounded - 90) <= 0.3
+      return { label: `${dist.toFixed(1)} m / ${rounded}°`, isStraight }
+    },
+    drawingHoverSegmentLabel() {
+      return this.drawingHoverSegmentInfo.label
     },
     currentZoneWaypoints() {
       const zId = this.currentZoneObj?.id || ''
@@ -1035,16 +1066,8 @@ export default {
         : routes.filter(r => r.floor === this.routeSummaryFilterFloor)
       return Array.from(new Set(filtered.map(r => r.zoneId).filter(Boolean))).sort()
     },
-    // 全樓層、全區域路線統整表資料（直接讀取 FLOOR_MODULES，獨立視窗也能算出每條主路線經過的儲位）
+    // 全樓層、全區域路線統整表資料（直接讀取 FLOOR_MODULES，並依 alongDist 行走順序排列儲位）
     routeSummaryRows() {
-      const distPtToSeg = (px0, py0, x1, y1, x2, y2) => {
-        const dx = x2 - x1, dy = y2 - y1
-        const lenSq = dx * dx + dy * dy
-        if (lenSq < 1e-6) return Math.hypot(px0 - x1, py0 - y1)
-        const t = Math.max(0, Math.min(1, ((px0 - x1) * dx + (py0 - y1) * dy) / lenSq))
-        return Math.hypot(px0 - (x1 + t * dx), py0 - (y1 + t * dy))
-      }
-
       const getZoneRackCenters = (floorKey, zoneId) => {
         const baseFl = String(floorKey || '').startsWith('2F') ? '2F' : String(floorKey || '')
         const floorMod = FLOOR_MODULES[baseFl] || Object.values(FLOOR_MODULES).find(m => (m.zones || []).some(z => z.id === zoneId))
@@ -1098,20 +1121,29 @@ export default {
         if (racks.length === 0) return
 
         racks.forEach(rk => {
-          let bestId = null, bestDist = Infinity
+          let bestId = null, bestDist = Infinity, bestAlong = 0
           mainRoutes.forEach(rt => {
             const pts = (rt.points || []).map(p => ({ x: Number(p.x), y: Number(p.y) }))
             if (pts.length < 2) return
+            let accLen = 0
             for (let i = 0; i < pts.length - 1; i++) {
-              const d = distPtToSeg(rk.cx, rk.cy, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y)
+              const x1 = pts[i].x, y1 = pts[i].y
+              const x2 = pts[i + 1].x, y2 = pts[i + 1].y
+              const dx = x2 - x1, dy = y2 - y1
+              const segLenSq = dx * dx + dy * dy
+              const segLen = Math.sqrt(segLenSq)
+              const t = segLenSq < 1e-6 ? 0 : Math.max(0, Math.min(1, ((rk.cx - x1) * dx + (rk.cy - y1) * dy) / segLenSq))
+              const d = Math.hypot(rk.cx - (x1 + t * dx), rk.cy - (y1 + t * dy))
               if (d < bestDist) {
                 bestDist = d
                 bestId = rt.id
+                bestAlong = accLen + t * segLen
               }
+              accLen += segLen
             }
           })
           if (bestId && bestDist <= 12) {
-            routeRacksMap.get(bestId).push(rk.label)
+            routeRacksMap.get(bestId).push({ label: rk.label, along: bestAlong })
           }
         })
       })
@@ -1140,8 +1172,11 @@ export default {
           lengthM += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y)
         }
         const isLocked = Boolean(this.zoneLocks?.[rt.zoneId])
+        const sortedLabels = (routeRacksMap.get(rt.id) || [])
+          .sort((a, b) => a.along - b.along)
+          .map(item => item.label)
         const uniqRacks = rt.routeType !== 'SHORTCUT'
-          ? Array.from(new Set(routeRacksMap.get(rt.id) || []))
+          ? Array.from(new Set(sortedLabels))
           : []
 
         return {
@@ -1445,10 +1480,6 @@ export default {
       url.searchParams.set('routeSummary', '1')
       window.open(url.toString(), 'RouteSummaryWindow', 'width=1280,height=760,menubar=no,toolbar=no,location=no')
     },
-    onTypingRouteName(routeId, val) {
-      const rt = (this.modeSettings.picking_routes || []).find(r => r.id === routeId)
-      if (rt) rt.name = val
-    },
     focusRouteOnCanvas(row) {
       if (!row) return
       if (row.floor && row.floor !== this.selectedMapFloor) {
@@ -1473,6 +1504,41 @@ export default {
       } else {
         this.focusRouteOnCanvas(row)
       }
+    },
+    // 獨立視窗切換鎖定後，通知主視窗即時刷新 zoneLocks
+    onToggleStandaloneZoneLock(zoneId, val) {
+      this.$emit('toggle-zone-lock', { zoneId, zoneLabel: zoneId, locked: Boolean(val) })
+      setTimeout(() => {
+        if (this._routeChannel) {
+          this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
+        }
+      }, 300)
+    },
+    // 獨立視窗打字時即時更新原始路線名稱（避免單向綁定彈回）
+    onTypingRouteName(routeId, val) {
+      const rt = (this.modeSettings.picking_routes || []).find(r => r.id === routeId)
+      if (rt) rt.name = val
+    },
+    // 點兩下路線直接進入微調模式（不再跳出改名視窗）
+    onDblClickRouteLine(rt) {
+      if (!this.isSysAdmin || this.mapToolMode === 'DRAW_ROUTE' || this._justDraggedRoute) return
+      if (this.isCurrentZoneLocked) {
+        return ElMessage.warning('🔒 本區已鎖定，無法編輯路線')
+      }
+      this.editingRouteId = rt.id
+      this.selectedVertexIdx = -1
+      ElMessage.info(`已開啟【${this.formatRouteDisplayLabel(rt)}】微調模式（改名稱／順序請至路線統整表）`)
+    },
+    // 微調列上的「刪除此線」按鈕
+    async deleteEditingRoute() {
+      if (!this.canEditCurrentZone || !this.editingRouteId) return
+      const rt = this.currentZoneRoutes.find(r => r.id === this.editingRouteId)
+      if (!rt) return
+      this.modeSettings.picking_routes = (this.modeSettings.picking_routes || []).filter(item => item.id !== rt.id)
+      this.editingRouteId = null
+      this.selectedVertexIdx = -1
+      await this.persistMotionSettings(`🗑️ 已刪除路線【${this.formatRouteDisplayLabel(rt)}】`)
+      if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
     },
     shouldShowRouteEndArrow(rt) {
       if (!rt || rt.routeType === 'SHORTCUT' || !Array.isArray(rt.points) || rt.points.length < 2) return false
@@ -1515,7 +1581,7 @@ export default {
       const rt = (this.modeSettings.picking_routes || []).find(r => r.id === routeId)
       if (!rt) return
       const cleanName = String(newName || '').trim()
-      if (!cleanName || rt.name === cleanName) return
+      if (!cleanName) return
       rt.name = cleanName
       await this.persistMotionSettings(`✏️ 已更新路線名稱為【${cleanName}】`)
       if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
@@ -1747,7 +1813,7 @@ export default {
     },
     async removeRouteVertex(rt, pIdx) {
       if (!this.canEditCurrentZone || !rt?.points) return
-      if (rt.points.length <= 2) return ElMessage.warning('路線至少需保留 2 個端點，若要移除整條請點擊線段選擇刪除。')
+      if (rt.points.length <= 2) return ElMessage.warning('路線至少需保留 2 個端點，若要移除整條請按上方「刪除此線」。')
       rt.points.splice(pIdx, 1)
       this.editingRouteId = rt.id
       this.selectedVertexIdx = -1
@@ -1833,6 +1899,7 @@ export default {
       this.editingRouteId = newRoute.id
       this.selectedVertexIdx = -1
       await this.persistMotionSettings(`📋 已複製路線【${this.formatRouteDisplayLabel(newRoute)}】，可直接拖曳或用方向鍵微調位置！`)
+      if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
     },
     startBranchFromSelectedVertex() {
       if (!this.canEditCurrentZone || !this.editingRouteId || this.selectedVertexIdx < 0) {
@@ -1941,42 +2008,6 @@ export default {
           await this.persistMotionSettings('🧹 已清除本區手繪路線')
           if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
         }).catch(() => {})
-    },
-    async onClickRouteLine(rt) {
-      if (!this.isSysAdmin || this.mapToolMode === 'DRAW_ROUTE' || this._justDraggedRoute) return
-      this.selectedVertexIdx = -1
-      const isShortcut = rt.routeType === 'SHORTCUT'
-      const defaultInput = !isShortcut && rt.order ? `#${rt.order} ${rt.name}` : rt.name
-      ElMessageBox.prompt(
-        isShortcut ? '可直接修改虛路線名稱；按「儲存並調整轉角」後可拖曳黃色圓點、點藍點加點、右鍵/Delete刪點。' : '可直接修改路線名稱（開頭加上「#數字 」如 #2 路線名 可調整撿貨順序編號）；按「儲存並調整轉角」後可微調。',
-        `編輯路線【${this.formatRouteDisplayLabel(rt)}】`,
-        { inputValue: defaultInput, confirmButtonText: '💾 儲存並調整轉角', cancelButtonText: '🗑️ 刪除此條路線', distinguishCancelAndClose: true }
-      ).then(async ({ value }) => {
-        const rawVal = String(value || '').trim()
-        if (rawVal) {
-          let newOrder = rt.order, newName = rawVal
-          if (!isShortcut) {
-            const mFull = rawVal.match(/^#?(\d+)\s+(.+)$/)
-            const mOnlyOrder = rawVal.match(/^#?(\d+)$/)
-            if (mFull) { newOrder = Number(mFull[1]); newName = mFull[2].trim() }
-            else if (mOnlyOrder) { newOrder = Number(mOnlyOrder[1]); newName = /^#?\d+$/.test(String(rt.name || '').trim()) ? '' : rt.name }
-          }
-          if (newName !== rt.name || newOrder !== rt.order) {
-            rt.name = newName; if (!isShortcut) rt.order = newOrder
-            await this.persistMotionSettings(`✏️ 已將路線更新為【${this.formatRouteDisplayLabel(rt)}】`)
-            if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
-          }
-        }
-        this.editingRouteId = rt.id
-        ElMessage.info(`已開啟【${this.formatRouteDisplayLabel(rt)}】微調：支援方向鍵、Ctrl+D 複製、藍點中間加點、右鍵/Delete刪點`)
-      }).catch(async (action) => {
-        if (action === 'cancel') {
-          this.modeSettings.picking_routes = (this.modeSettings.picking_routes || []).filter(item => item.id !== rt.id)
-          if (this.editingRouteId === rt.id) { this.editingRouteId = null; this.selectedVertexIdx = -1 }
-          await this.persistMotionSettings(`🗑️ 已刪除路線【${this.formatRouteDisplayLabel(rt)}】`)
-          if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
-        }
-      })
     },
     onRouteLineMouseDown(rt, event) {
       if (!this.isSysAdmin || this.mapToolMode === 'DRAW_ROUTE' || event.button !== 0) return
