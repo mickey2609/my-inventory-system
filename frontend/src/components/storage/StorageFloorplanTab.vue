@@ -105,7 +105,7 @@
             size="mini"
             type="info"
             plain
-            title="另開獨立視窗顯示全樓層全區路線統整表，可搭配雙螢幕邊看邊改"
+            title="另開獨立視窗顯示全樓層全區路線與點位統整表，可搭配雙螢幕邊看邊改"
             @click="openStandaloneRouteSummary"
           >
             📋 路線統整表 ({{ (modeSettings.picking_routes || []).length }})
@@ -630,13 +630,15 @@
       />
     </div>
 
-    <!-- 📋 獨立視窗模式：全樓層全區路線統整表 -->
+    <!-- 📋 獨立視窗模式：全樓層全區路線與點位統整表（方案 A：雙分頁） -->
     <div v-if="isStandaloneSummary" class="standalone-summary-page">
       <div class="standalone-summary-header">
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-          <span style="font-size: 16px; font-weight: bold; color: #38bdf8;">
-            📋 全樓層全區路線統整表（共 {{ routeSummaryRows.length }} 條）
-          </span>
+          <el-radio-group v-model="summaryActiveTab" size="small">
+            <el-radio-button label="ROUTES">📋 路線清單 ({{ routeSummaryRows.length }})</el-radio-button>
+            <el-radio-button label="WAYPOINTS">📍 點位與電梯清單 ({{ waypointSummaryRows.length }})</el-radio-button>
+          </el-radio-group>
+
           <el-select v-model="routeSummaryFilterFloor" size="small" style="width: 108px;" @change="routeSummaryFilterZone = 'ALL'">
             <el-option label="全部樓層" value="ALL" />
             <el-option v-for="fl in routeSummaryFloorOptions" :key="fl" :label="fl" :value="fl" />
@@ -647,10 +649,18 @@
             <el-option v-for="z in routeSummaryZoneOptions" :key="z" :label="z" :value="z" />
           </el-select>
 
-          <el-select v-model="routeSummaryFilterType" size="small" style="width: 112px;">
+          <el-select v-if="summaryActiveTab === 'ROUTES'" v-model="routeSummaryFilterType" size="small" style="width: 112px;">
             <el-option label="全部類型" value="ALL" />
             <el-option label="主路線" value="MAIN" />
             <el-option label="虛路線" value="SHORTCUT" />
+          </el-select>
+
+          <el-select v-else v-model="waypointSummaryFilterType" size="small" style="width: 120px;">
+            <el-option label="全部點位" value="ALL" />
+            <el-option label="🛗 電梯" value="ELEVATOR" />
+            <el-option label="🔀 傳送門" value="CROSS_ZONE" />
+            <el-option label="🚩 出發地" value="START" />
+            <el-option label="🏁/📦 出貨" value="PACK" />
           </el-select>
 
           <div
@@ -671,13 +681,21 @@
         </div>
 
         <div style="display: flex; align-items: center; gap: 8px;">
-          <input ref="routeCsvInput" type="file" accept=".csv" style="display: none;" @change="handleImportRouteCsv" />
-          <el-button v-if="isSysAdmin" size="small" type="primary" plain @click="triggerImportRouteCsv">📤 匯入 CSV</el-button>
-          <el-button size="small" type="success" plain @click="exportRouteSummaryCsv">📥 匯出 CSV</el-button>
+          <template v-if="summaryActiveTab === 'ROUTES'">
+            <input ref="routeCsvInput" type="file" accept=".csv" style="display: none;" @change="handleImportRouteCsv" />
+            <el-button v-if="isSysAdmin" size="small" type="primary" plain @click="triggerImportRouteCsv">📤 匯入 CSV</el-button>
+            <el-button size="small" type="success" plain @click="exportRouteSummaryCsv">📥 匯出 CSV</el-button>
+          </template>
+          <template v-else>
+            <el-button v-if="isSysAdmin" size="small" type="warning" plain @click="alignAllPortalCoordinates">
+              ⚡ 一鍵對齊傳送門座標
+            </el-button>
+          </template>
         </div>
       </div>
 
-      <div style="flex: 1; min-height: 0; padding: 10px;">
+      <!-- 分頁 1：路線清單 -->
+      <div v-if="summaryActiveTab === 'ROUTES'" style="flex: 1; min-height: 0; padding: 10px;">
         <el-table :data="routeSummaryRows" size="small" border stripe height="100%" style="width: 100%;">
           <el-table-column prop="floor" label="樓層" width="76" align="center" fixed />
           <el-table-column prop="zoneId" label="區域" width="108" align="center" fixed />
@@ -732,6 +750,75 @@
           <el-table-column label="操作" width="105" align="center" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" size="small" @click="focusRouteFromSummary(row)">定位到圖</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <!-- 分頁 2：點位與電梯清單（方案 A） -->
+      <div v-else style="flex: 1; min-height: 0; padding: 10px;">
+        <el-table :data="waypointSummaryRows" size="small" border stripe height="100%" style="width: 100%;">
+          <el-table-column prop="floor" label="樓層" width="76" align="center" fixed />
+          <el-table-column prop="zoneId" label="區域" width="108" align="center" fixed />
+          <el-table-column prop="typeLabel" label="類型" width="105" align="center">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.tagType">{{ row.typeLabel }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="點位名稱" width="210">
+            <template #default="{ row }">
+              <el-input
+                v-if="isSysAdmin && !row.isLocked"
+                :model-value="row.name"
+                size="small"
+                @update:model-value="(val) => onTypingWaypointName(row.id, val)"
+                @change="(val) => onSaveWaypointField(row.id, 'name', val)"
+              />
+              <span v-else>{{ row.name }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="X (m)" width="96" align="center">
+            <template #default="{ row }">
+              <el-input-number
+                v-if="isSysAdmin && !row.isLocked"
+                :model-value="row.x"
+                :step="0.1"
+                :precision="2"
+                :controls="false"
+                size="small"
+                style="width: 74px;"
+                @change="(val) => onSaveWaypointField(row.id, 'x', Number(val))"
+              />
+              <span v-else>{{ row.x }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="Y (m)" width="96" align="center">
+            <template #default="{ row }">
+              <el-input-number
+                v-if="isSysAdmin && !row.isLocked"
+                :model-value="row.y"
+                :step="0.1"
+                :precision="2"
+                :controls="false"
+                size="small"
+                style="width: 74px;"
+                @change="(val) => onSaveWaypointField(row.id, 'y', Number(val))"
+              />
+              <span v-else>{{ row.y }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="targetFloorsText" label="到達樓層" min-width="130" align="center" />
+          <el-table-column label="連線" width="84" align="center">
+            <template #default="{ row }">
+              <span :style="{ color: row.connected ? '#4ade80' : '#fb923c', fontWeight: 'bold' }">
+                {{ row.connected ? '✅ 已連' : '⚠️ 未連' }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="135" align="center" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="focusWaypointFromSummary(row)">定位</el-button>
+              <el-button v-if="isSysAdmin && !row.isLocked" link type="danger" size="small" @click="deleteWaypointFromSummary(row)">刪除</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -860,6 +947,8 @@ export default {
       autoWideAisle: true,
       _cachedCanvasNodes: null,
       showRouteSummaryModal: false,
+      summaryActiveTab: 'ROUTES',
+      waypointSummaryFilterType: 'ALL',
       routeSummaryFilterFloor: 'ALL',
       routeSummaryFilterZone: 'ALL',
       routeSummaryFilterType: 'ALL',
@@ -1056,17 +1145,69 @@ export default {
       return ids
     },
     routeSummaryFloorOptions() {
-      const set = new Set((this.modeSettings.picking_routes || []).map(r => r.floor).filter(Boolean))
+      const set = new Set([
+        ...(this.modeSettings.picking_routes || []).map(r => r.floor),
+        ...(this.modeSettings.waypoint_nodes || []).map(w => w.floor)
+      ].filter(Boolean))
       return Array.from(set).sort()
     },
     routeSummaryZoneOptions() {
-      const routes = this.modeSettings.picking_routes || []
-      const filtered = this.routeSummaryFilterFloor === 'ALL'
-        ? routes
-        : routes.filter(r => r.floor === this.routeSummaryFilterFloor)
-      return Array.from(new Set(filtered.map(r => r.zoneId).filter(Boolean))).sort()
+      const allZones = [
+        ...(this.modeSettings.picking_routes || []).filter(r => this.routeSummaryFilterFloor === 'ALL' || r.floor === this.routeSummaryFilterFloor).map(r => r.zoneId),
+        ...(this.modeSettings.waypoint_nodes || []).filter(w => this.routeSummaryFilterFloor === 'ALL' || w.floor === this.routeSummaryFilterFloor).map(w => w.zoneId)
+      ]
+      return Array.from(new Set(allZones.filter(Boolean))).sort()
     },
-    // 全樓層、全區域路線統整表資料（直接讀取 FLOOR_MODULES，並依 alongDist 行走順序排列儲位）
+    waypointSummaryRows() {
+      const wps = [...(this.modeSettings.waypoint_nodes || [])]
+      const routes = this.modeSettings.picking_routes || []
+      const typeNameMap = {
+        START: '🚩 出發地',
+        PACK_SMALL: '🏁 小線出貨',
+        PACK_LARGE: '📦 大線出貨',
+        STAGING: '📥 集貨區',
+        CROSS_ZONE: '🔀 傳送門',
+        ELEVATOR: '🛗 電梯'
+      }
+      const tagMap = {
+        ELEVATOR: 'success',
+        CROSS_ZONE: 'info',
+        START: 'warning',
+        PACK_SMALL: 'warning',
+        PACK_LARGE: 'danger'
+      }
+
+      return wps
+        .filter(w => {
+          if (this.routeSummaryFilterFloor !== 'ALL' && w.floor !== this.routeSummaryFilterFloor) return false
+          if (this.routeSummaryFilterZone !== 'ALL' && w.zoneId !== this.routeSummaryFilterZone) return false
+          if (this.waypointSummaryFilterType === 'PACK') {
+            if (!['PACK_SMALL', 'PACK_LARGE'].includes(w.type)) return false
+          } else if (this.waypointSummaryFilterType !== 'ALL' && w.type !== this.waypointSummaryFilterType) {
+            return false
+          }
+          return true
+        })
+        .sort((a, b) => String(a.floor || '').localeCompare(String(b.floor || '')) || String(a.zoneId || '').localeCompare(String(b.zoneId || '')) || String(a.type || '').localeCompare(String(b.type || '')))
+        .map(w => {
+          const zRoutes = routes.filter(rt => rt.zoneId === w.zoneId || rt.zoneId === `${w.zoneId}-STORAGE`)
+          const connected = isWaypointConnected(w, zRoutes)
+          return {
+            id: w.id,
+            floor: w.floor || '',
+            zoneId: w.zoneId || '',
+            type: w.type,
+            typeLabel: typeNameMap[w.type] || w.type,
+            tagType: tagMap[w.type] || 'info',
+            name: w.name || '',
+            x: Number(w.x || 0),
+            y: Number(w.y || 0),
+            isLocked: Boolean(this.zoneLocks?.[w.zoneId]),
+            connected,
+            targetFloorsText: Array.isArray(w.targetFloors) && w.targetFloors.length ? w.targetFloors.join(' / ') : '-'
+          }
+        })
+    },
     routeSummaryRows() {
       const getZoneRackCenters = (floorKey, zoneId) => {
         const baseFl = String(floorKey || '').startsWith('2F') ? '2F' : String(floorKey || '')
@@ -1489,8 +1630,10 @@ export default {
         this.selectMapZone(row.zoneId)
       }
       this.$nextTick(() => {
-        this.editingRouteId = row.id
-        this.selectedVertexIdx = -1
+        if (row.id) {
+          this.editingRouteId = row.id
+          this.selectedVertexIdx = -1
+        }
         ElMessage.info(`已於平面圖定位【${row.zoneId}】${row.rawName || row.label}`)
       })
     },
@@ -1505,7 +1648,58 @@ export default {
         this.focusRouteOnCanvas(row)
       }
     },
-    // 獨立視窗切換鎖定後，通知主視窗即時刷新 zoneLocks
+    onTypingWaypointName(wpId, val) {
+      const wp = (this.modeSettings.waypoint_nodes || []).find(w => w.id === wpId)
+      if (wp) wp.name = val
+    },
+    async onSaveWaypointField(wpId, field, val) {
+      const wp = (this.modeSettings.waypoint_nodes || []).find(w => w.id === wpId)
+      if (!wp) return
+      wp[field] = val
+      await this.persistMotionSettings(`✏️ 已更新點位【${wp.name}】`)
+      if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
+    },
+    async deleteWaypointFromSummary(row) {
+      this.modeSettings.waypoint_nodes = (this.modeSettings.waypoint_nodes || []).filter(w => w.id !== row.id)
+      await this.persistMotionSettings(`🗑️ 已刪除點位【${row.name}】`)
+      if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
+    },
+    focusWaypointFromSummary(row) {
+      if (this.isStandaloneSummary && this._routeChannel) {
+        this._routeChannel.postMessage({
+          type: 'FOCUS_ROUTE',
+          row: { id: null, floor: row.floor, zoneId: row.zoneId, rawName: row.name, label: row.name }
+        })
+        ElMessage.success(`已通知平面圖視窗切換至【${row.zoneId}】`)
+      } else {
+        this.focusRouteOnCanvas({ id: null, floor: row.floor, zoneId: row.zoneId, rawName: row.name, label: row.name })
+      }
+    },
+    async alignAllPortalCoordinates() {
+      const wps = this.modeSettings.waypoint_nodes || []
+      const groups = new Map()
+      wps.forEach(wp => {
+        const zId = String(wp.zoneId || '').replace(/-STORAGE$/, '')
+        const area = zId.split('-').find(p => ['A', 'B', 'C', 'D'].includes(p)) || ''
+        const m = String(wp.name || '').match(/(?:往|->|➔|>)\s*([A-D])\s*區?\s*(\d+)?/)
+        if (!m || !area) return
+        const pair = [area, m[1]].sort().join('-')
+        const key = `${wp.floor || ''}|${pair}#${m[2] || ''}`
+        if (!groups.has(key)) groups.set(key, [])
+        groups.get(key).push(wp)
+      })
+      let alignedPairs = 0
+      groups.forEach(list => {
+        if (list.length < 2) return
+        const avgX = Number((list.reduce((s, w) => s + Number(w.x || 0), 0) / list.length).toFixed(2))
+        const avgY = Number((list.reduce((s, w) => s + Number(w.y || 0), 0) / list.length).toFixed(2))
+        list.forEach(w => { w.x = avgX; w.y = avgY })
+        alignedPairs++
+      })
+      if (alignedPairs === 0) return ElMessage.info('沒有找到需要對齊的配對傳送門')
+      await this.persistMotionSettings(`⚡ 已自動對齊 ${alignedPairs} 組跨區傳送門座標！`)
+      if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
+    },
     onToggleStandaloneZoneLock(zoneId, val) {
       this.$emit('toggle-zone-lock', { zoneId, zoneLabel: zoneId, locked: Boolean(val) })
       setTimeout(() => {
@@ -1514,12 +1708,10 @@ export default {
         }
       }, 300)
     },
-    // 獨立視窗打字時即時更新原始路線名稱（避免單向綁定彈回）
     onTypingRouteName(routeId, val) {
       const rt = (this.modeSettings.picking_routes || []).find(r => r.id === routeId)
       if (rt) rt.name = val
     },
-    // 點兩下路線直接進入微調模式（不再跳出改名視窗）
     onDblClickRouteLine(rt) {
       if (!this.isSysAdmin || this.mapToolMode === 'DRAW_ROUTE' || this._justDraggedRoute) return
       if (this.isCurrentZoneLocked) {
@@ -1529,7 +1721,6 @@ export default {
       this.selectedVertexIdx = -1
       ElMessage.info(`已開啟【${this.formatRouteDisplayLabel(rt)}】微調模式（改名稱／順序請至路線統整表）`)
     },
-    // 微調列上的「刪除此線」按鈕
     async deleteEditingRoute() {
       if (!this.canEditCurrentZone || !this.editingRouteId) return
       const rt = this.currentZoneRoutes.find(r => r.id === this.editingRouteId)
@@ -1589,14 +1780,9 @@ export default {
     exportRouteSummaryCsv() {
       const headers = ['路線ID', '樓層', '區域', '順序', '路線名稱', '類型', '長度(m)', '經過儲位數', '經過儲位清單']
       const rows = this.routeSummaryRows.map(r => [
-        r.id,
-        r.floor,
-        r.zoneId,
-        r.order || '',
+        r.id, r.floor, r.zoneId, r.order || '',
         `"${String(r.rawName || r.label).replace(/"/g, '""')}"`,
-        r.typeLabel,
-        r.lengthM,
-        r.isShortcut ? '' : r.rackCount,
+        r.typeLabel, r.lengthM, r.isShortcut ? '' : r.rackCount,
         `"${String(r.racksText || '').replace(/"/g, '""')}"`
       ].join(','))
       const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n')

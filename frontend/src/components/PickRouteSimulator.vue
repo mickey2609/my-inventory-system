@@ -184,7 +184,7 @@
           </div>
         </template>
 
-        <!-- 非手動模式：清爽提示，不再顯示一長串商品 ID 卡片 -->
+        <!-- 非手動模式：清爽提示 -->
         <div v-if="orderMode !== 'MANUAL' && !orderResult" class="clean-hint-box">
           產生完成後，請點擊下方 <strong>「📋 撿貨清單明細」</strong> 檢視完整商品ID、儲位、庫齡、月銷量與匯出 Excel。
         </div>
@@ -456,18 +456,18 @@
               </text>
             </g>
 
-            <!-- 你在平面圖編輯器畫的參考路線（藍線主路線＋粉紅虛線） -->
+            <!-- 全樓層手繪參考路線（藍線主路線＋粉紅虛線，已自動拉平對齊跨區傳送門） -->
             <polyline
               v-for="rt in editorOverlayRoutes"
               :key="'ed-rt-' + rt.id"
               :points="rt.points"
               fill="none"
-              :stroke="rt.isShortcut ? 'rgba(232, 121, 249, 0.55)' : 'rgba(56, 189, 248, 0.55)'"
-              :stroke-width="rt.isShortcut ? 0.5 : 0.65"
+              :stroke="rt.isShortcut ? 'rgba(232, 121, 249, 0.72)' : 'rgba(56, 189, 248, 0.72)'"
+              :stroke-width="rt.isShortcut ? 0.52 : 0.68"
               :stroke-dasharray="rt.isShortcut ? '1.2,0.9' : 'none'"
             />
 
-            <!-- 你在平面圖編輯器放置的點位（出發地/大線/小線/集貨/電梯，已排除傳送門） -->
+            <!-- 全樓層手繪點位（出發地/大線/小線/集貨/電梯，排除傳送門） -->
             <g v-for="wp in editorOverlayWaypoints" :key="'ed-wp-' + wp.id">
               <circle :cx="wp.x" :cy="wp.y" r="1.15" :fill="wp.bg" stroke="#ffffff" stroke-width="0.25" />
               <text
@@ -482,7 +482,7 @@
               </text>
             </g>
 
-            <!-- 當前樓層各步直角走道底線（淡虛線，絕無斜穿） -->
+            <!-- 當前樓層各步直角走道底線（淡虛線） -->
             <polyline
               v-for="(segPts, sIdx) in floorFullSegments"
               :key="'fseg' + sIdx"
@@ -493,7 +493,7 @@
               stroke-dasharray="1.4,1.0"
             />
 
-            <!-- 已走過路徑（依訂單編號分色，無斜穿建築物） -->
+            <!-- 已走過路徑（依訂單編號分色） -->
             <polyline
               v-for="(wSeg, wIdx) in floorWalkedSegments"
               :key="'wseg' + wIdx"
@@ -505,7 +505,7 @@
               stroke-linejoin="round"
             />
 
-            <!-- 目標儲位標記點（平時簡潔顯示編號，點擊後才放大顯示 #順序＋儲位） -->
+            <!-- 目標儲位標記點 -->
             <g
               v-for="(pt, idx) in floorPickMarkers"
               :key="'mk' + idx"
@@ -570,7 +570,7 @@
               </text>
             </g>
 
-            <!-- 選中點位的浮動放大標籤（放最上層，保證不被其他綠點或路線蓋住） -->
+            <!-- 選中點位的浮動放大標籤 -->
             <g
               v-if="selectedMarkerObj"
               :transform="`translate(${selectedMarkerObj.x}, ${selectedMarkerObj.y - 4.2})`"
@@ -797,7 +797,7 @@
       </div>
     </div>
 
-    <!-- 撿貨清單／彙整單明細彈出視窗（可拖曳移動、無遮罩方便對照路線、固定撿貨順序） -->
+    <!-- 撿貨清單／彙整單明細彈出視窗 -->
     <el-dialog
       v-model="showPickListModal"
       :title="`📋 ${isConsolidatedMode ? '彙整總單明細（固定撿貨順序）' : '模擬撿貨清單明細（固定撿貨順序）'}`"
@@ -1012,37 +1012,94 @@ export default {
         r.bin_code.toLowerCase().includes(kw)
       )
     },
+    // 全樓層手繪參考路線（支援 7F/6F/8F/3F/4F/2F東/2F西，並自動將配對傳送門的端點水平拉直）
     editorOverlayRoutes() {
-      if (!this.showEditorRoutes || this.activeFloor !== '7F') return []
-      const ZONE_X_OFFSET_7F = { '7F-A': 0, '7F-B': 60, '7F-C': 120, '7F-D': 180 }
-      const toGlobal = (zId, rx, ry) => {
-        const ox = ZONE_X_OFFSET_7F[String(zId || '7F-B').replace(/-STORAGE$/, '')] ?? 60
-        return `${Number((ox + Number(ry || 0)).toFixed(2))},${Number((132 - Number(rx || 0)).toFixed(2))}`
+      if (!this.showEditorRoutes) return []
+      const fl = this.activeFloor
+      const rawRoutes = (this.editorSettings.picking_routes || []).filter(r => {
+        if (!Array.isArray(r.points) || r.points.length < 2) return false
+        const z = String(r.zoneId || '')
+        const rf = String(r.floor || '')
+        if (fl === '2F東') return z.startsWith('2F-E') || rf === '2F東'
+        if (fl === '2F西') return z.startsWith('2F-W') || rf === '2F西'
+        return z.startsWith(`${fl}-`) || rf === fl
+      })
+      if (rawRoutes.length === 0) return []
+
+      // 做法 A：收集本樓層所有傳送門並依「配對通道」算出統一基準 Y，拉平跨區虛線端點
+      const floorWps = (this.editorSettings.waypoint_nodes || []).filter(w => {
+        const z = String(w.zoneId || '')
+        if (fl === '2F東') return z.startsWith('2F-E')
+        if (fl === '2F西') return z.startsWith('2F-W')
+        return z.startsWith(`${fl}-`)
+      })
+      const parsePairKey = (wp) => {
+        const zId = String(wp.zoneId || '').replace(/-STORAGE$/, '')
+        const area = zId.split('-').find(p => ['A', 'B', 'C', 'D'].includes(p)) || ''
+        const m = String(wp.name || '').match(/(?:往|->|➔|>)\s*([A-D])\s*區?\s*(\d+)?/)
+        if (!m || !area) return null
+        const pair = [area, m[1]].sort().join('-')
+        return `${pair}#${m[2] || ''}`
       }
-      return (this.editorSettings.picking_routes || [])
-        .filter(r => String(r.zoneId || '').startsWith('7F') && Array.isArray(r.points) && r.points.length >= 2)
-        .map(r => ({
+      const pairAvgY = new Map()
+      const pairGroups = new Map()
+      floorWps.forEach(wp => {
+        const pk = parsePairKey(wp)
+        if (!pk) return
+        const g = this.toGlobalCoord(fl, wp.zoneId, wp.x, wp.y)
+        if (!pairGroups.has(pk)) pairGroups.set(pk, [])
+        pairGroups.get(pk).push({ wp, gx: g.x, gy: g.y })
+      })
+      pairGroups.forEach((arr, pk) => {
+        if (arr.length >= 2) {
+          const avgY = Number((arr.reduce((s, item) => s + item.gy, 0) / arr.length).toFixed(2))
+          pairAvgY.set(pk, avgY)
+        }
+      })
+
+      return rawRoutes.map(r => {
+        const pts = r.points.map(p => {
+          const gp = this.toGlobalCoord(fl, r.zoneId, p.x, p.y)
+          // 若端點剛好接在某個配對傳送門上，自動將 Y 座標拉平至 pairAvgY
+          let bestY = gp.y
+          pairGroups.forEach((arr, pk) => {
+            if (!pairAvgY.has(pk)) return
+            const hit = arr.find(it => Math.hypot(gp.x - it.gx, gp.y - it.gy) <= 1.2)
+            if (hit) bestY = pairAvgY.get(pk)
+          })
+          return `${gp.x},${bestY}`
+        })
+        return {
           id: r.id,
           isShortcut: r.routeType === 'SHORTCUT',
-          points: r.points.map(p => toGlobal(r.zoneId, p.x, p.y)).join(' ')
-        }))
+          points: pts.join(' ')
+        }
+      })
     },
+    // 全樓層手繪點位（出發地/大線/小線/集貨/電梯，排除傳送門）
     editorOverlayWaypoints() {
-      if (!this.showEditorRoutes || this.activeFloor !== '7F') return []
-      const ZONE_X_OFFSET_7F = { '7F-A': 0, '7F-B': 60, '7F-C': 120, '7F-D': 180 }
+      if (!this.showEditorRoutes) return []
+      const fl = this.activeFloor
       const iconMap = { START: '🚩', PACK_SMALL: '🏁', PACK_LARGE: '📦', STAGING: '📥', ELEVATOR: '🛗' }
       const colorMap = { START: '#15803d', PACK_SMALL: '#b45309', PACK_LARGE: '#c2410c', STAGING: '#0369a1', ELEVATOR: '#0f766e' }
       return (this.editorSettings.waypoint_nodes || [])
-        .filter(w => String(w.zoneId || '').startsWith('7F') && w.type !== 'CROSS_ZONE')
+        .filter(w => {
+          if (w.type === 'CROSS_ZONE') return false
+          if (String(w.name || '').match(/(?:往|->|➔|>)\s*[A-D]\s*區?/)) return false
+          const z = String(w.zoneId || '')
+          if (fl === '2F東') return z.startsWith('2F-E') || w.floor === '2F東'
+          if (fl === '2F西') return z.startsWith('2F-W') || w.floor === '2F西'
+          return z.startsWith(`${fl}-`) || w.floor === fl
+        })
         .map(w => {
-          const ox = ZONE_X_OFFSET_7F[String(w.zoneId || '7F-B').replace(/-STORAGE$/, '')] ?? 60
+          const g = this.toGlobalCoord(fl, w.zoneId, w.x, w.y)
           const flText = w.type === 'ELEVATOR' && Array.isArray(w.targetFloors) && w.targetFloors.length
             ? ` → ${w.targetFloors.join('/')}`
             : ''
           return {
             id: w.id,
-            x: Number((ox + Number(w.y || 0)).toFixed(2)),
-            y: Number((132 - Number(w.x || 0)).toFixed(2)),
+            x: g.x,
+            y: g.y,
             label: `${iconMap[w.type] || '📍'} ${w.name}${flText}`,
             bg: colorMap[w.type] || '#334155'
           }
@@ -1116,11 +1173,7 @@ export default {
           { key: '7F-C', title: '7F-C 區 (N15~34)', ox: 120 },
           { key: '7F-D', title: '7F-D 區 (N01~14 + S01~05)', ox: 180 }
         ]
-        const sections = []
-        const rooms = []
-        const racks = []
-        const columns = []
-        const dividers = []
+        const sections = [], rooms = [], racks = [], columns = [], dividers = []
 
         zoneKeys.forEach((zk) => {
           const shell = SHELL_7F[zk.key]
@@ -1129,14 +1182,8 @@ export default {
 
           ;(shell.rooms || []).forEach((rm) => {
             rooms.push({
-              x: zk.ox + rm.y,
-              y: 132 - rm.x - rm.w,
-              w: rm.h,
-              h: rm.w,
-              label: rm.label,
-              fill: rm.label.includes('電梯') || rm.label.includes('客梯')
-                ? 'rgba(56, 189, 248, 0.25)'
-                : 'rgba(51, 65, 85, 0.45)',
+              x: zk.ox + rm.y, y: 132 - rm.x - rm.w, w: rm.h, h: rm.w, label: rm.label,
+              fill: rm.label.includes('電梯') || rm.label.includes('客梯') ? 'rgba(56, 189, 248, 0.25)' : 'rgba(51, 65, 85, 0.45)',
               stroke: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#38bdf8' : '#64748b',
               textColor: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#7dd3fc' : '#94a3b8'
             })
@@ -1146,40 +1193,21 @@ export default {
             const isClosed = String(rk.label || '').includes('關閉中')
             const isAgv = rk.xCode && rk.xCode.startsWith('M')
             racks.push({
-              x: zk.ox + rk.y,
-              y: 132 - rk.x - rk.w,
-              w: rk.h,
-              h: rk.w,
-              label: rk.label,
+              x: zk.ox + rk.y, y: 132 - rk.x - rk.w, w: rk.h, h: rk.w, label: rk.label,
               shortLabel: extractShortLabel(rk.label, rk.xCode),
               fill: isClosed ? '#334155' : (isAgv ? '#064e3b' : '#1e3a8a'),
               stroke: isClosed ? '#94a3b8' : (isAgv ? '#34d399' : '#60a5fa')
             })
           })
 
-          ;(shell.columns || []).forEach((c) => {
-            columns.push({ x: zk.ox + c.y, y: 132 - c.x })
-          })
-
+          ;(shell.columns || []).forEach((c) => { columns.push({ x: zk.ox + c.y, y: 132 - c.x }) })
           dividers.push({ x1: zk.ox, y1: 24, x2: zk.ox + 60, y2: 24 })
         })
 
         const overlays = [
-          {
-            x: 12, y: 24, w: 24, h: 12,
-            label: '小線出貨區 (≤30×21×39)',
-            fill: 'rgba(250, 204, 21, 0.22)', stroke: '#facc15', textColor: '#fde047', fontSize: 1.9
-          },
-          {
-            x: 61, y: 36, w: 58, h: 10,
-            label: '大線出貨區 (7F-B)',
-            fill: 'rgba(249, 115, 22, 0.24)', stroke: '#fb923c', textColor: '#fdba74', fontSize: 2.2
-          },
-          {
-            x: 72, y: 48, w: 36, h: 12,
-            label: '出發區 (綠框起點)',
-            fill: 'rgba(34, 197, 94, 0.25)', stroke: '#22c55e', textColor: '#4ade80', dashed: true, fontSize: 2.2
-          }
+          { x: 12, y: 24, w: 24, h: 12, label: '小線出貨區 (≤30×21×39)', fill: 'rgba(250, 204, 21, 0.22)', stroke: '#facc15', textColor: '#fde047', fontSize: 1.9 },
+          { x: 61, y: 36, w: 58, h: 10, label: '大線出貨區 (7F-B)', fill: 'rgba(249, 115, 22, 0.24)', stroke: '#fb923c', textColor: '#fdba74', fontSize: 2.2 },
+          { x: 72, y: 48, w: 36, h: 12, label: '出發區 (綠框起點)', fill: 'rgba(34, 197, 94, 0.25)', stroke: '#22c55e', textColor: '#4ade80', dashed: true, fontSize: 2.2 }
         ]
 
         return { widthM: 240, depthM: 132, sections, rooms, racks, columns, dividers, overlays, crossAisles: [] }
@@ -1187,23 +1215,14 @@ export default {
 
       if (fl === '6F') {
         return this.buildHorizontalEastUpPlan(
-          [
-            { key: '6F-B', title: '6F-B 區', ox: 0 },
-            { key: '6F-C', title: '6F-C 區', ox: 60 },
-            { key: '6F-D', title: '6F-D 區', ox: 120 }
-          ],
+          [{ key: '6F-B', title: '6F-B 區', ox: 0 }, { key: '6F-C', title: '6F-C 區', ox: 60 }, { key: '6F-D', title: '6F-D 區', ox: 120 }],
           SHELL_6F, FLOOR_6F.zoneRacks, 180, 24
         )
       }
 
       if (fl === '8F') {
         return this.buildHorizontalEastUpPlan(
-          [
-            { key: '8F-A', title: '8F-A 區', ox: 0 },
-            { key: '8F-B', title: '8F-B 區', ox: 60 },
-            { key: '8F-C', title: '8F-C 區', ox: 120 },
-            { key: '8F-D', title: '8F-D 區', ox: 180 }
-          ],
+          [{ key: '8F-A', title: '8F-A 區', ox: 0 }, { key: '8F-B', title: '8F-B 區', ox: 60 }, { key: '8F-C', title: '8F-C 區', ox: 120 }, { key: '8F-D', title: '8F-D 區', ox: 180 }],
           SHELL_8F, FLOOR_8F.zoneRacks, 240, 24
         )
       }
@@ -1258,7 +1277,7 @@ export default {
         rooms.push({ x: 108, y: 36, w: 24, h: 12, label: '出貨區 (12m)', fill: 'rgba(250, 204, 21, 0.22)', stroke: '#facc15', textColor: '#fde047', fontSize: 2.2 })
         rooms.push({ x: 108, y: 96, w: 24, h: 12, label: '待上架區 (12m)', fill: 'rgba(56, 189, 248, 0.20)', stroke: '#38bdf8', textColor: '#7dd3fc', fontSize: 2.2 })
 
-        // 重型層架已往下移 12 米（108 -> 120），避開上方黃框出貨區
+        // 重型層架往下移 12 米（108 -> 120），避開上方黃框出貨區
         const racks = (FLOOR_3F.zoneRacks['3F-BC-PICK'] || []).map((rk) => ({
           x: 108 + rk.y, y: 120 - rk.x - rk.w, w: rk.h, h: rk.w, label: rk.label,
           shortLabel: extractShortLabel(rk.label, rk.xCode), fill: '#1e3a8a', stroke: '#60a5fa'
@@ -1274,11 +1293,33 @@ export default {
           stroke: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#c084fc' : '#64748b',
           textColor: rm.label.includes('電梯') || rm.label.includes('客梯') ? '#f3e8ff' : '#94a3b8'
         }))
-        const vx = 39.8, vy = 1.5
-        rooms.push({ x: vx, y: vy, w: 8.2, h: 7.2, label: '', fill: 'rgba(250, 204, 21, 0.22)', stroke: '#facc15' })
-        rooms.push({ x: vx + 6.8, y: vy + 7.2, w: 1.4, h: 1.0, label: '入口', fill: '#f59e0b', stroke: '#fef08a', textColor: '#0f172a', fontSize: 0.8 })
-        const racks4H = (FLOOR_4F.zoneRacks['4F-MAIN'] || []).map((rk) => ({
-          x: Number((vx + 0.5 + rk.x).toFixed(2)), y: Number((vy + 0.4 + rk.y).toFixed(2)), w: rk.w, h: rk.h, label: rk.label, shortLabel: rk.xCode, fill: '#78350f', stroke: '#facc15'
+        // 貴重區黃框位置正確（維持不動），自動把 4F-MAIN 整組層架置中收進黃框內
+        const vx = 39.8, vy = 1.5, vw = 8.2, vh = 7.2
+        rooms.push({ x: vx, y: vy, w: vw, h: vh, label: '', fill: 'rgba(250, 204, 21, 0.22)', stroke: '#facc15' })
+        rooms.push({ x: vx + 6.8, y: vy + vh, w: 1.4, h: 1.0, label: '入口', fill: '#f59e0b', stroke: '#fef08a', textColor: '#0f172a', fontSize: 0.8 })
+
+        const raw4H = FLOOR_4F.zoneRacks['4F-MAIN'] || []
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+        raw4H.forEach(rk => {
+          minX = Math.min(minX, Number(rk.x))
+          maxX = Math.max(maxX, Number(rk.x) + Number(rk.w))
+          minY = Math.min(minY, Number(rk.y))
+          maxY = Math.max(maxY, Number(rk.y) + Number(rk.h))
+        })
+        const spanW = Math.max(1, maxX - minX)
+        const spanH = Math.max(1, maxY - minY)
+        const scaleX = spanW > (vw - 0.8) ? (vw - 0.8) / spanW : 1
+        const scaleY = spanH > (vh - 0.8) ? (vh - 0.8) / spanH : 1
+        const scale = Math.min(scaleX, scaleY)
+        const offsetX = vx + (vw - spanW * scale) / 2
+        const offsetY = vy + (vh - spanH * scale) / 2
+
+        const racks4H = raw4H.map((rk) => ({
+          x: Number((offsetX + (Number(rk.x) - minX) * scale).toFixed(2)),
+          y: Number((offsetY + (Number(rk.y) - minY) * scale).toFixed(2)),
+          w: Number((Number(rk.w) * scale).toFixed(2)),
+          h: Number((Number(rk.h) * scale).toFixed(2)),
+          label: rk.label, shortLabel: rk.xCode, fill: '#78350f', stroke: '#facc15'
         }))
         return {
           widthM: 60, depthM: 24,
@@ -1375,6 +1416,38 @@ export default {
     this.stopTimer()
   },
   methods: {
+    // 支援全樓層的座標轉換（編輯器區域座標 -> 模擬器全層連通座標）
+    toGlobalCoord(floorKey, zoneId, rx, ry) {
+      const z = String(zoneId || '').replace(/-STORAGE$/, '')
+      const x = Number(rx || 0), y = Number(ry || 0)
+      if (floorKey === '7F') {
+        const ox = { '7F-A': 0, '7F-B': 60, '7F-C': 120, '7F-D': 180 }[z] ?? 60
+        return { x: Number((ox + y).toFixed(2)), y: Number((132 - x).toFixed(2)) }
+      }
+      if (floorKey === '6F') {
+        const ox = { '6F-B': 0, '6F-C': 60, '6F-D': 120 }[z] ?? 0
+        return { x: Number((ox + x).toFixed(2)), y: Number(y.toFixed(2)) }
+      }
+      if (floorKey === '8F') {
+        const ox = { '8F-A': 0, '8F-B': 60, '8F-C': 120, '8F-D': 180 }[z] ?? 0
+        return { x: Number((ox + x).toFixed(2)), y: Number(y.toFixed(2)) }
+      }
+      if (floorKey === '2F東') {
+        const ox = { '2F-E-A': 0, '2F-E-B': 60, '2F-E-C': 120 }[z] ?? 0
+        return { x: Number((ox + x).toFixed(2)), y: Number(y.toFixed(2)) }
+      }
+      if (floorKey === '2F西') {
+        const ox = { '2F-W-B': 0, '2F-W-C': 60 }[z] ?? 0
+        return { x: Number((ox + x).toFixed(2)), y: Number(y.toFixed(2)) }
+      }
+      if (floorKey === '3F') {
+        return { x: Number((108 + y).toFixed(2)), y: Number((120 - x).toFixed(2)) }
+      }
+      if (floorKey === '4F') {
+        return { x: Number((39.8 + x).toFixed(2)), y: Number((1.5 + y).toFixed(2)) }
+      }
+      return { x: Number(x.toFixed(2)), y: Number(y.toFixed(2)) }
+    },
     async fetchEditorSettings() {
       try {
         const res = await axios.get('/api/storage-accuracy/mode-settings')
@@ -1390,15 +1463,7 @@ export default {
       ]
       this.filteredPickListRows.forEach((r) => {
         rows.push([
-          r.pickSeq,
-          r.orderNo,
-          r.sku_id,
-          r.sku_name,
-          r.floor,
-          r.bin_code,
-          r.order_qty,
-          r.age,
-          r.monthly_sales
+          r.pickSeq, r.orderNo, r.sku_id, r.sku_name, r.floor, r.bin_code, r.order_qty, r.age, r.monthly_sales
         ])
       })
       const ws = XLSX.utils.aoa_to_sheet(rows)
@@ -1504,9 +1569,11 @@ export default {
       this.resetViewTransform()
       ElMessage.info('已清除當下的模擬撿貨路線')
     },
+    // 修正 #5：等使用者在匯整對話框按下選擇後，才啟動播放動畫
     async askForConsolidation(ordersPayload) {
       if (!ordersPayload || ordersPayload.length < 2) {
         this.isConsolidatedMode = false
+        this.startAnimation()
         return
       }
       try {
@@ -1524,7 +1591,9 @@ export default {
           orders: ordersPayload,
           consolidateBatch: true,
           fifoPriority: true,
-          allowSplitBin: true
+          allowSplitBin: true,
+          allowCrossFloor: this.condForm.allowCrossFloor,
+          floors: [...this.condForm.floors]
         })
         if (res.data?.success) {
           this.isConsolidatedMode = true
@@ -1535,21 +1604,25 @@ export default {
         }
       } catch (e) {
         this.isConsolidatedMode = false
+        this.startAnimation()
       } finally {
         this.simLoading = false
       }
     },
     async runConditionalOrders() {
+      // 修正 #9：先清空舊結果，避免切換樓層後第一次產生殘留資料
+      this.stopTimer()
+      this.orderResult = null
       this.simLoading = true
       this.isConsolidatedMode = false
       this.selectedMarkerSeq = null
-      this.stopTimer()
       try {
+        const targetFloors = [...this.condForm.floors]
         const res = await axios.post('/api/storage-accuracy/simulate-order', {
           mode: 'CONDITIONAL',
           lineType: this.condForm.lineType,
           allowCrossFloor: this.condForm.allowCrossFloor,
-          floors: this.condForm.floors,
+          floors: targetFloors,
           orderCount: this.condForm.orderCount,
           maxItemsPerOrder: this.condForm.maxItemsPerOrder,
           maxPcsPerItem: this.condForm.maxPcsPerItem,
@@ -1573,7 +1646,7 @@ export default {
             }))
           }))
           this.activeDraftIdx = 0
-          this.startAnimation()
+          // 若會跳出彙整單視窗，不提前呼叫 startAnimation()
           await this.askForConsolidation(
             this.orderDrafts.map(o => ({ orderNo: o.orderNo, items: o.items.map(c => ({ sku_id: c.sku_id, qty: c.qty })) }))
           )
@@ -1591,23 +1664,14 @@ export default {
       this.stopTimer()
       try {
         const res = await axios.post('/api/storage-accuracy/simulate-order', {
-          preset,
-          fifoPriority: true,
-          allowSplitBin: true
+          preset, fifoPriority: true, allowSplitBin: true
         })
         if (res.data?.success) {
           this.orderResult = res.data
           this.orderDrafts = (res.data.orders || []).map((ord, idx) => ({
             id: Date.now() + idx, orderNo: ord.orderNo,
             items: (ord.items || []).map(it => ({
-              sku_id: it.sku_id,
-              sku_name: it.sku_name,
-              qty: it.order_qty,
-              floor: it.floor,
-              bin_code: it.bin_code,
-              age: it.age,
-              isSplit: Boolean(it.isSplit),
-              line_cf: it.line_cf
+              sku_id: it.sku_id, sku_name: it.sku_name, qty: it.order_qty, floor: it.floor, bin_code: it.bin_code, age: it.age, isSplit: Boolean(it.isSplit), line_cf: it.line_cf
             }))
           }))
           this.activeDraftIdx = 0
@@ -1628,23 +1692,14 @@ export default {
       this.stopTimer()
       try {
         const res = await axios.post('/api/storage-accuracy/simulate-order', {
-          orders: validOrders,
-          fifoPriority: true,
-          allowSplitBin: true
+          orders: validOrders, fifoPriority: true, allowSplitBin: true
         })
         if (res.data?.success) {
           this.orderResult = res.data
           this.orderDrafts = (res.data.orders || []).map((ord, idx) => ({
             id: Date.now() + idx, orderNo: ord.orderNo,
             items: (ord.items || []).map(it => ({
-              sku_id: it.sku_id,
-              sku_name: it.sku_name,
-              qty: it.order_qty,
-              floor: it.floor,
-              bin_code: it.bin_code,
-              age: it.age,
-              isSplit: Boolean(it.isSplit),
-              line_cf: it.line_cf
+              sku_id: it.sku_id, sku_name: it.sku_name, qty: it.order_qty, floor: it.floor, bin_code: it.bin_code, age: it.age, isSplit: Boolean(it.isSplit), line_cf: it.line_cf
             }))
           }))
           this.startAnimation()
@@ -1718,33 +1773,9 @@ export default {
 .sim-lab-wrap { flex: 1; display: flex; flex-direction: column; gap: 8px; background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 10px; min-height: 600px; position: relative; }
 .route-workspace { flex: 1; display: grid; grid-template-columns: 360px 1fr; gap: 10px; min-height: 540px; position: relative; }
 .route-workspace.builder-collapsed { grid-template-columns: 1fr; }
-.reopen-builder-btn {
-  position: absolute;
-  top: 52px;
-  left: 10px;
-  z-index: 40;
-  background: rgba(15, 23, 42, 0.92);
-  border: 1px solid #38bdf8;
-  color: #38bdf8;
-  font-size: 12px;
-  font-weight: bold;
-  padding: 6px 12px;
-  border-radius: 6px;
-  cursor: pointer;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
-}
+.reopen-builder-btn { position: absolute; top: 52px; left: 10px; z-index: 40; background: rgba(15, 23, 42, 0.92); border: 1px solid #38bdf8; color: #38bdf8; font-size: 12px; font-weight: bold; padding: 6px 12px; border-radius: 6px; cursor: pointer; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5); }
 .reopen-builder-btn:hover { background: #0284c7; color: #ffffff; }
-.clean-hint-box {
-  padding: 12px;
-  margin: 10px;
-  background: rgba(15, 23, 42, 0.7);
-  border: 1px dashed #475569;
-  border-radius: 6px;
-  font-size: 12px;
-  color: #94a3b8;
-  line-height: 1.6;
-  text-align: center;
-}
+.clean-hint-box { padding: 12px; margin: 10px; background: rgba(15, 23, 42, 0.7); border: 1px dashed #475569; border-radius: 6px; font-size: 12px; color: #94a3b8; line-height: 1.6; text-align: center; }
 .order-builder-panel, .route-canvas-panel { background: #1e293b; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
 .panel-head { background: #0f172a; padding: 8px 10px; font-size: 13px; font-weight: bold; border-bottom: 1px solid #334155; }
 .mode-switch-bar { padding: 8px; border-bottom: 1px solid #334155; background: #0f172a; }
@@ -1829,21 +1860,7 @@ export default {
 .tier-B { background: rgba(250, 204, 21, 0.2); color: #facc15; }
 .tier-C { background: rgba(56, 189, 248, 0.2); color: #38bdf8; }
 .tier-D { background: rgba(148, 163, 184, 0.2); color: #94a3b8; }
-.text-blue { color: #38bdf8; }
-.text-yellow { color: #facc15; }
-.text-orange { color: #fb923c; }
-.text-green { color: #4ade80; }
-.text-red { color: #f87171; }
-.text-dim { color: #94a3b8; }
-.font-bold { font-weight: bold; }
-
-/* 讓無遮罩的浮動視窗開啟時，滑鼠依然可以正常縮放、拖曳底下的地圖 */
-:deep(.el-overlay) {
-  pointer-events: none;
-}
-:deep(.el-dialog.pick-list-floating-dialog) {
-  pointer-events: auto;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.75);
-  border: 1px solid #38bdf8;
-}
+.text-blue { color: #38bdf8; } .text-yellow { color: #facc15; } .text-orange { color: #fb923c; } .text-green { color: #4ade80; } .text-red { color: #f87171; } .text-dim { color: #94a3b8; } .font-bold { font-weight: bold; }
+:deep(.el-overlay) { pointer-events: none; }
+:deep(.el-dialog.pick-list-floating-dialog) { pointer-events: auto; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.75); border: 1px solid #38bdf8; }
 </style>

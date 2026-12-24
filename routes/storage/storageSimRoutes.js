@@ -445,9 +445,7 @@ module.exports = function mountSimRoutes(router, db, h) {
               const qty = Number(rec.qty || 0);
               const cf = Number(rec.total_cubic_feet || 0);
 
-              if (rec.zoneRole === 'CLOSED') {
-                closedZoneStockCount++;
-              }
+              if (rec.zoneRole === 'CLOSED') closedZoneStockCount++;
 
               if (rec.zoneRole === 'PICK' || rec.zoneRole === 'BOTH') {
                 currentTotalMeters += rec.pickFreq * rec.roundTripM;
@@ -486,20 +484,10 @@ module.exports = function mountSimRoutes(router, db, h) {
               const cCode = String(rec.cat_code || '').trim() || zId.slice(0, 2) || '未分類';
               const cName = String(rec.cat_name || cCode).trim();
 
-              const catBucket = ensureGroupTierBucket(
-                catTierMap,
-                `${cCode}|${cName}`,
-                { catCode: cCode, catName: cName },
-                tier
-              );
+              const catBucket = ensureGroupTierBucket(catTierMap, `${cCode}|${cName}`, { catCode: cCode, catName: cName }, tier);
               accumulateSkuSlotData(catBucket, rec);
 
-              const zoneBucket = ensureGroupTierBucket(
-                zoneTierMap,
-                `${cCode}|${zId}|${zName}`,
-                { catCode: cCode, catName: cName, zoneId: zId, zoneName: zName },
-                tier
-              );
+              const zoneBucket = ensureGroupTierBucket(zoneTierMap, `${cCode}|${zId}|${zName}`, { catCode: cCode, catName: cName, zoneId: zId, zoneName: zName }, tier);
               accumulateSkuSlotData(zoneBucket, rec);
             });
 
@@ -518,9 +506,7 @@ module.exports = function mountSimRoutes(router, db, h) {
             });
 
             const activePickRecords = enrichedRecords.filter(r => r.zoneRole === 'PICK' || r.zoneRole === 'BOTH');
-            const allSlotMetrics = activePickRecords
-              .map(r => ({ m: r.roundTripM, sec: r.roundTripSec }))
-              .sort((a, b) => a.m - b.m);
+            const allSlotMetrics = activePickRecords.map(r => ({ m: r.roundTripM, sec: r.roundTripSec })).sort((a, b) => a.m - b.m);
             const recordsByFreqDesc = [...activePickRecords].sort((a, b) => b.pickFreq - a.pickFreq);
 
             let pureSalesMeters = 0;
@@ -634,7 +620,7 @@ module.exports = function mountSimRoutes(router, db, h) {
     });
   });
 
-  // 9. 模擬多筆訂單購買（支援 3 大模式、FIFO 庫齡優先、跨儲位自動拆單、手繪主路線排序、彙整總單、虛擬儲位重排 A/B 實戰對比）
+  // 9. 模擬多筆訂單購買
   router.post('/simulate-order', (req, res) => {
     h.ensureTables(() => {
       h.getModeSettings((settings) => {
@@ -691,10 +677,9 @@ module.exports = function mountSimRoutes(router, db, h) {
                 maxItemsPerOrder = 20,
                 maxPcsPerItem = 10,
                 consolidateBatch = false,
-                simMode = 'CURRENT' // 'CURRENT' | 'SALES_TRADE' | 'CAT_SALES_TRADE'
+                simMode = 'CURRENT'
               } = req.body || {};
 
-              // ===== 建立共用暫存庫存表（嚴格執行 FIFO 庫齡優先 + 跨儲位自動扣減）=====
               const getRecBinKey = (r, idx) => `${r.floor || ''}|${r.bin_code || ''}|${r.sku_id || ''}|${Number(r.age || 0)}|${idx}`;
               const allRecordsIndexed = (pickableRecords.length > 0 ? pickableRecords : records).map((r, idx) => ({
                 ...r,
@@ -705,14 +690,20 @@ module.exports = function mountSimRoutes(router, db, h) {
                 remainingQtyMap.set(r._binKey, Math.max(0, Number(r.qty || 0)));
               });
 
-              // 依 SKU 進行 FIFO（庫齡由大到小）分配，不足自動拆到下一儲位
+              // 修正 #9：嚴格單樓層模式，禁止 fallback 到其他樓層
+              const isStrictSingleFloor = !allowCrossFloor;
+              const globalAllowedFloorSet = (Array.isArray(selectedFloors) && selectedFloors.length > 0)
+                ? new Set(selectedFloors.map(f => String(f).trim()))
+                : null;
+
               const allocateSkuWithFifo = (skuId, needQty, allowedFloorSet = null) => {
+                const effSet = allowedFloorSet || (isStrictSingleFloor ? globalAllowedFloorSet : null);
                 let candidates = allRecordsIndexed.filter(r =>
                   r.sku_id === skuId &&
                   (remainingQtyMap.get(r._binKey) || 0) > 0 &&
-                  (!allowedFloorSet || allowedFloorSet.has(String(r.floor || '').trim()))
+                  (!effSet || effSet.has(String(r.floor || '').trim()))
                 );
-                if (candidates.length === 0) {
+                if (candidates.length === 0 && !isStrictSingleFloor) {
                   candidates = allRecordsIndexed.filter(r =>
                     r.sku_id === skuId && (remainingQtyMap.get(r._binKey) || 0) > 0
                   );
@@ -789,7 +780,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                     const lp = pool.filter(r => r.volume_type === '大材積' || r.volume_type === '超大材');
                     if (lp.length > 0) pool = lp;
                   }
-                  if (pool.length === 0) pool = allRecordsIndexed;
+                  if (pool.length === 0 && !isStrictSingleFloor) pool = allRecordsIndexed;
 
                   const itemCnt = Math.min(clampedMaxItems, Math.max(1, Math.ceil(Math.random() * clampedMaxItems)));
                   const skuIds = pickRandomSkus(pool, itemCnt);
@@ -859,16 +850,13 @@ module.exports = function mountSimRoutes(router, db, h) {
                 return res.status(400).json({ success: false, message: '找不到符合條件的可撿貨商品' });
               }
 
-              // ===== 彙整單模式：把全部訂單的同儲位同商品先合併加總，排出「只走一趟從頭撿到尾」的動線 =====
               let orderQueue = [];
               if (consolidateBatch) {
                 const mergedMap = new Map();
                 rawOrderQueue.forEach(rawOrd => {
                   rawOrd.items.forEach(it => {
                     const key = `${it.floor || '7F'}|${it.bin_code || ''}|${it.sku_id}`;
-                    if (!mergedMap.has(key)) {
-                      mergedMap.set(key, { ...it, order_qty: 0 });
-                    }
+                    if (!mergedMap.has(key)) mergedMap.set(key, { ...it, order_qty: 0 });
                     mergedMap.get(key).order_qty += Number(it.order_qty || 0);
                   });
                 });
@@ -1036,101 +1024,62 @@ module.exports = function mountSimRoutes(router, db, h) {
                       segY = 100.6 + ((Math.min(85, Math.max(80, ySlot)) - 80) / 5) * 6.4;
                     }
                     return {
-                      floor: '7F',
-                      zoneType: 'AGV',
-                      area: 'A',
-                      x: aisleInfo.aisleX,
-                      y: Number(segY.toFixed(2)),
-                      aisleName: aisleInfo.aisleName,
-                      aisleIdx: aisleInfo.aisleIdx,
-                      segIdx
+                      floor: '7F', zoneType: 'AGV', area: 'A', x: aisleInfo.aisleX, y: Number(segY.toFixed(2)),
+                      aisleName: aisleInfo.aisleName, aisleIdx: aisleInfo.aisleIdx, segIdx
                     };
                   }
 
                   if (xCode === 'O01') {
-                    return {
-                      floor: '7F',
-                      zoneType: 'AGV',
-                      area: 'A',
-                      x: 58.0,
-                      y: 73.0,
-                      aisleName: 'O01貴重櫃走道',
-                      aisleIdx: 99,
-                      segIdx: 2
-                    };
+                    return { floor: '7F', zoneType: 'AGV', area: 'A', x: 58.0, y: 73.0, aisleName: 'O01貴重櫃走道', aisleIdx: 99, segIdx: 2 };
                   }
 
                   const matchedRow = HEAVY_RACK_ROWS_7F.find(r => r.code === xCode) ||
-                    HEAVY_RACK_ROWS_7F.find(r => r.area === ar) ||
-                    HEAVY_RACK_ROWS_7F[13];
+                    HEAVY_RACK_ROWS_7F.find(r => r.area === ar) || HEAVY_RACK_ROWS_7F[13];
 
                   const rowIdx = HEAVY_RACK_ROWS_7F.indexOf(matchedRow);
                   let aisleSvgX = matchedRow.ox + matchedRow.y + 1.85;
                   const nextRow = HEAVY_RACK_ROWS_7F[rowIdx + 1];
                   if (nextRow && nextRow.ox === matchedRow.ox) {
                     const gap = nextRow.y - (matchedRow.y + 1.05);
-                    if (gap >= 1.8) {
-                      aisleSvgX = matchedRow.ox + matchedRow.y + 1.05 + gap / 2;
-                    } else if (rowIdx > 0 && HEAVY_RACK_ROWS_7F[rowIdx - 1].ox === matchedRow.ox) {
+                    if (gap >= 1.8) aisleSvgX = matchedRow.ox + matchedRow.y + 1.05 + gap / 2;
+                    else if (rowIdx > 0 && HEAVY_RACK_ROWS_7F[rowIdx - 1].ox === matchedRow.ox) {
                       const prevRow = HEAVY_RACK_ROWS_7F[rowIdx - 1];
                       const prevGap = matchedRow.y - (prevRow.y + 1.05);
-                      if (prevGap >= 1.8) {
-                        aisleSvgX = matchedRow.ox + prevRow.y + 1.05 + prevGap / 2;
-                      }
+                      if (prevGap >= 1.8) aisleSvgX = matchedRow.ox + prevRow.y + 1.05 + prevGap / 2;
                     }
                   }
 
                   const clampedY = Math.min(75, Math.max(1, ySlot));
                   const aisleSvgY = Number((37.0 + ((clampedY - 1) / 74) * 89.0).toFixed(2));
-
-                  return {
-                    floor: '7F',
-                    zoneType: 'HEAVY',
-                    area: matchedRow.area,
-                    x: Number(aisleSvgX.toFixed(2)),
-                    y: aisleSvgY,
-                    rowCode: matchedRow.code,
-                    rowOrder: rowIdx
-                  };
+                  return { floor: '7F', zoneType: 'HEAVY', area: matchedRow.area, x: Number(aisleSvgX.toFixed(2)), y: aisleSvgY, rowCode: matchedRow.code, rowOrder: rowIdx };
                 }
 
                 if (fl === '6F') {
                   const zKey = ['B', 'C', 'D'].includes(ar) ? ar : 'B';
                   const idx = { B: 0, C: 1, D: 2 }[zKey];
                   const yVal = parsed ? parsed.y : 30;
-                  return {
-                    floor: '6F',
-                    x: Number((idx * 60 + 14 + (yVal % 36)).toFixed(1)),
-                    y: parsed && parsed.x.startsWith('L') ? 18.0 : 6.5
-                  };
+                  return { floor: '6F', x: Number((idx * 60 + 14 + (yVal % 36)).toFixed(1)), y: parsed && parsed.x.startsWith('L') ? 18.0 : 6.5 };
                 }
 
                 if (fl === '8F') {
                   const zKey = ['A', 'B', 'C', 'D'].includes(ar) ? ar : 'A';
                   const idx = { A: 0, B: 1, C: 2, D: 3 }[zKey];
                   const yVal = parsed ? parsed.y : 30;
-                  return {
-                    floor: '8F',
-                    x: Number((idx * 60 + 14 + (yVal % 36)).toFixed(1)),
-                    y: parsed && parsed.x.startsWith('Q') ? 18.0 : 6.5
-                  };
+                  return { floor: '8F', x: Number((idx * 60 + 14 + (yVal % 36)).toFixed(1)), y: parsed && parsed.x.startsWith('Q') ? 18.0 : 6.5 };
                 }
 
+                // 修正 #11：3F 重型層架已往下移 12 米（48.6 -> 60.6）
                 if (fl === '3F') {
                   const rowNum = parsed ? parseInt(parsed.x.replace(/\D/g, '') || '1', 10) : 4;
                   const yVal = parsed ? parsed.y : 20;
                   const px = Number((109.0 + (8 - Math.min(8, Math.max(1, rowNum))) * 2.8).toFixed(1));
-                  const py = Number((48.6 + (Math.min(39, yVal) / 39) * 46.8).toFixed(1));
+                  const py = Number((60.6 + (Math.min(39, yVal) / 39) * 46.8).toFixed(1));
                   return { floor: '3F', x: px, y: py };
                 }
 
                 if (fl === '4F') {
                   const rowNum = parsed ? parseInt(parsed.x.replace(/\D/g, '') || '1', 10) : 5;
-                  return {
-                    floor: '4F',
-                    x: Number((40.8 + (rowNum % 6) * 0.9).toFixed(1)),
-                    y: Number((2.6 + Math.floor(rowNum / 6) * 1.6).toFixed(1))
-                  };
+                  return { floor: '4F', x: Number((40.8 + (rowNum % 6) * 0.9).toFixed(1)), y: Number((2.6 + Math.floor(rowNum / 6) * 1.6).toFixed(1)) };
                 }
 
                 const isWest = fl.includes('西');
@@ -1143,10 +1092,7 @@ module.exports = function mountSimRoutes(router, db, h) {
               const toGlobal7F = (zoneId, rx, ry) => {
                 const baseZ = String(zoneId || '7F-B').replace(/-STORAGE$/, '');
                 const ox = ZONE_X_OFFSET_7F_MAP[baseZ] ?? 60;
-                return {
-                  x: Number((ox + Number(ry || 0)).toFixed(2)),
-                  y: Number((132 - Number(rx || 0)).toFixed(2))
-                };
+                return { x: Number((ox + Number(ry || 0)).toFixed(2)), y: Number((132 - Number(rx || 0)).toFixed(2)) };
               };
 
               const allWps7F = (Array.isArray(settings.waypoint_nodes) ? settings.waypoint_nodes : [])
@@ -1155,12 +1101,8 @@ module.exports = function mountSimRoutes(router, db, h) {
 
               const allRoutes7F = (Array.isArray(settings.picking_routes) ? settings.picking_routes : [])
                 .filter(r => String(r.zoneId || '').startsWith('7F') && Array.isArray(r.points) && r.points.length >= 2)
-                .map(r => ({
-                  ...r,
-                  gPoints: r.points.map(p => toGlobal7F(r.zoneId, p.x, p.y))
-                }));
+                .map(r => ({ ...r, gPoints: r.points.map(p => toGlobal7F(r.zoneId, p.x, p.y)) }));
 
-              // ===== 依手繪主路線 (#1 -> #2 -> #3...) 的累積里程，幫每個儲位定位順序 =====
               const orderedMainRoutes7F = allRoutes7F
                 .filter(r => r.routeType !== 'SHORTCUT')
                 .sort((a, b) => (Number(a.order) || 999) - (Number(b.order) || 999));
@@ -1169,17 +1111,10 @@ module.exports = function mountSimRoutes(router, db, h) {
               let routeCumDist = 0;
               orderedMainRoutes7F.forEach((rt, rIdx) => {
                 for (let i = 0; i < rt.gPoints.length - 1; i++) {
-                  const a = rt.gPoints[i];
-                  const b = rt.gPoints[i + 1];
+                  const a = rt.gPoints[i], b = rt.gPoints[i + 1];
                   const len = Math.hypot(b.x - a.x, b.y - a.y);
                   if (len > 0.05) {
-                    mainRouteSegs7F.push({
-                      routeOrder: Number(rt.order) || (rIdx + 1),
-                      a,
-                      b,
-                      len,
-                      startDist: routeCumDist
-                    });
+                    mainRouteSegs7F.push({ routeOrder: Number(rt.order) || (rIdx + 1), a, b, len, startDist: routeCumDist });
                     routeCumDist += len;
                   }
                 }
@@ -1187,21 +1122,14 @@ module.exports = function mountSimRoutes(router, db, h) {
 
               const getRouteProgress7F = (p) => {
                 if (mainRouteSegs7F.length === 0) return Infinity;
-                let bestDistToSeg = Infinity;
-                let bestProgress = Infinity;
+                let bestDistToSeg = Infinity, bestProgress = Infinity;
                 mainRouteSegs7F.forEach(seg => {
-                  const dx = seg.b.x - seg.a.x;
-                  const dy = seg.b.y - seg.a.y;
+                  const dx = seg.b.x - seg.a.x, dy = seg.b.y - seg.a.y;
                   const lenSq = dx * dx + dy * dy;
                   let t = lenSq > 0 ? ((p.x - seg.a.x) * dx + (p.y - seg.a.y) * dy) / lenSq : 0;
                   t = Math.max(0, Math.min(1, t));
-                  const projX = seg.a.x + t * dx;
-                  const projY = seg.a.y + t * dy;
-                  const d = Math.hypot(p.x - projX, p.y - projY);
-                  if (d < bestDistToSeg) {
-                    bestDistToSeg = d;
-                    bestProgress = seg.startDist + t * seg.len;
-                  }
+                  const d = Math.hypot(p.x - (seg.a.x + t * dx), p.y - (seg.a.y + t * dy));
+                  if (d < bestDistToSeg) { bestDistToSeg = d; bestProgress = seg.startDist + t * seg.len; }
                 });
                 return bestProgress;
               };
@@ -1213,11 +1141,8 @@ module.exports = function mountSimRoutes(router, db, h) {
               const rawSegments = [];
               allRoutes7F.forEach(rt => {
                 for (let i = 0; i < rt.gPoints.length - 1; i++) {
-                  const a = rt.gPoints[i];
-                  const b = rt.gPoints[i + 1];
-                  if (Math.hypot(b.x - a.x, b.y - a.y) > 0.05) {
-                    rawSegments.push({ a, b });
-                  }
+                  const a = rt.gPoints[i], b = rt.gPoints[i + 1];
+                  if (Math.hypot(b.x - a.x, b.y - a.y) > 0.05) rawSegments.push({ a, b });
                 }
               });
 
@@ -1261,9 +1186,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                   const inter = getSegIntersection(seg, other);
                   if (inter) splitPts.push(inter);
                 });
-                splitPts.sort((p1, p2) =>
-                  Math.hypot(p1.x - seg.a.x, p1.y - seg.a.y) - Math.hypot(p2.x - seg.a.x, p2.y - seg.a.y)
-                );
+                splitPts.sort((p1, p2) => Math.hypot(p1.x - seg.a.x, p1.y - seg.a.y) - Math.hypot(p2.x - seg.a.x, p2.y - seg.a.y));
                 for (let k = 0; k < splitPts.length - 1; k++) {
                   const u = addGraphNode(splitPts[k].x, splitPts[k].y);
                   const v = addGraphNode(splitPts[k + 1].x, splitPts[k + 1].y);
@@ -1274,13 +1197,10 @@ module.exports = function mountSimRoutes(router, db, h) {
               for (let i = 0; i < graphNodes.length; i++) {
                 for (let j = i + 1; j < graphNodes.length; j++) {
                   const d = Math.hypot(graphNodes[j].x - graphNodes[i].x, graphNodes[j].y - graphNodes[i].y);
-                  if (d > 0.05 && d <= 3.5) {
-                    addGraphEdge(i, j);
-                  }
+                  if (d > 0.05 && d <= 3.5) addGraphEdge(i, j);
                 }
               }
 
-              // 進出走道一律先垂直／水平貼齊橫向通道，嚴禁斜線穿越 7A 小層架
               const findCustomPath7F = (p1, p2) => {
                 if (graphNodes.length < 2) return null;
                 let startIdx = 0, endIdx = 0, minD1 = Infinity, minD2 = Infinity;
@@ -1320,17 +1240,9 @@ module.exports = function mountSimRoutes(router, db, h) {
                 const firstNode = nodeChain[0];
                 const lastNode = nodeChain[nodeChain.length - 1];
                 const path = [{ x: p1.x, y: p1.y }];
-
-                if (firstNode && Math.abs(p1.x - firstNode.x) > 0.3 && Math.abs(p1.y - firstNode.y) > 0.3) {
-                  path.push({ x: p1.x, y: firstNode.y });
-                }
-
+                if (firstNode && Math.abs(p1.x - firstNode.x) > 0.3 && Math.abs(p1.y - firstNode.y) > 0.3) path.push({ x: p1.x, y: firstNode.y });
                 nodeChain.forEach(n => path.push({ x: n.x, y: n.y }));
-
-                if (lastNode && Math.abs(p2.x - lastNode.x) > 0.3 && Math.abs(p2.y - lastNode.y) > 0.3) {
-                  path.push({ x: p2.x, y: lastNode.y });
-                }
-
+                if (lastNode && Math.abs(p2.x - lastNode.x) > 0.3 && Math.abs(p2.y - lastNode.y) > 0.3) path.push({ x: p2.x, y: lastNode.y });
                 path.push({ x: p2.x, y: p2.y });
                 return path;
               };
@@ -1342,81 +1254,48 @@ module.exports = function mountSimRoutes(router, db, h) {
                 const pts = [{ x: p1.x, y: p1.y }];
                 const pushPt = (nx, ny) => {
                   const last = pts[pts.length - 1];
-                  if (Math.abs(last.x - nx) > 0.15 || Math.abs(last.y - ny) > 0.15) {
-                    pts.push({ x: Number(nx.toFixed(2)), y: Number(ny.toFixed(2)) });
-                  }
+                  if (Math.abs(last.x - nx) > 0.15 || Math.abs(last.y - ny) > 0.15) pts.push({ x: Number(nx.toFixed(2)), y: Number(ny.toFixed(2)) });
                 };
 
-                if (Math.abs(p1.x - p2.x) < 0.6) {
-                  pushPt(p2.x, p2.y);
-                  return pts;
-                }
+                if (Math.abs(p1.x - p2.x) < 0.6) { pushPt(p2.x, p2.y); return pts; }
 
                 const isP1Agv = p1.x >= 23.0 && p1.x <= 78.5 && p1.y >= 46.5 && p1.y <= 109.0;
                 const isP2Agv = p2.x >= 23.0 && p2.x <= 78.5 && p2.y >= 46.5 && p2.y <= 109.0;
 
                 if (p1.y >= 47 && p1.y <= 60 && p1.x >= 72 && p1.x <= 108 && p2.x >= 60) {
-                  pushPt(70.0, p1.y);
-                  pushPt(70.0, 73.0);
-                  pushPt(p2.x, 73.0);
-                  pushPt(p2.x, p2.y);
-                  return pts;
+                  pushPt(70.0, p1.y); pushPt(70.0, 73.0); pushPt(p2.x, 73.0); pushPt(p2.x, p2.y); return pts;
                 }
 
                 if (isP1Agv && isP2Agv) {
-                  let bestH = AGV_H_AISLES[0];
-                  let minCost = Infinity;
+                  let bestH = AGV_H_AISLES[0], minCost = Infinity;
                   AGV_H_AISLES.forEach(hy => {
                     const cost = Math.abs(p1.y - hy) + Math.abs(p2.y - hy);
-                    if (cost < minCost) {
-                      minCost = cost;
-                      bestH = hy;
-                    }
+                    if (cost < minCost) { minCost = cost; bestH = hy; }
                   });
-                  pushPt(p1.x, bestH);
-                  pushPt(p2.x, bestH);
-                  pushPt(p2.x, p2.y);
-                  return pts;
+                  pushPt(p1.x, bestH); pushPt(p2.x, bestH); pushPt(p2.x, p2.y); return pts;
                 }
 
                 if (!isP1Agv && isP2Agv) {
                   const exitY = p1.y <= 54 ? 35.0 : (p1.y <= 88 ? 73.0 : 102.0);
                   pushPt(p1.x, exitY);
-                  if (exitY !== 35.0) {
-                    pushPt(60.5, exitY);
-                    pushPt(60.5, 36.0);
-                  }
-                  pushPt(p2.x, 36.0);
-                  pushPt(p2.x, p2.y);
-                  return pts;
+                  if (exitY !== 35.0) { pushPt(60.5, exitY); pushPt(60.5, 36.0); }
+                  pushPt(p2.x, 36.0); pushPt(p2.x, p2.y); return pts;
                 }
 
                 if (isP1Agv && !isP2Agv) {
                   pushPt(p1.x, 36.0);
-                  if (p2.x <= 40) {
-                    pushPt(p2.x, 36.0);
-                    pushPt(p2.x, p2.y);
-                  } else {
-                    pushPt(59.5, 36.0);
-                    pushPt(59.5, p2.y);
-                    pushPt(p2.x, p2.y);
-                  }
+                  if (p2.x <= 40) { pushPt(p2.x, 36.0); pushPt(p2.x, p2.y); }
+                  else { pushPt(59.5, 36.0); pushPt(59.5, p2.y); pushPt(p2.x, p2.y); }
                   return pts;
                 }
 
                 const HEAVY_H_AISLES = [35.0, 73.0, 102.0, 128.0];
                 const dirDown = (p1.rowOrder ?? 0) % 2 === 0;
-                let exitY = HEAVY_H_AISLES[0];
-                if (dirDown) {
-                  exitY = HEAVY_H_AISLES.find(hy => hy >= p1.y - 0.5) || 128.0;
-                } else {
-                  const rev = [...HEAVY_H_AISLES].reverse();
-                  exitY = rev.find(hy => hy <= p1.y + 0.5) || 35.0;
-                }
+                const exitY = dirDown
+                  ? (HEAVY_H_AISLES.find(hy => hy >= p1.y - 0.5) || 128.0)
+                  : ([...HEAVY_H_AISLES].reverse().find(hy => hy <= p1.y + 0.5) || 35.0);
 
-                pushPt(p1.x, exitY);
-                pushPt(p2.x, exitY);
-                pushPt(p2.x, p2.y);
+                pushPt(p1.x, exitY); pushPt(p2.x, exitY); pushPt(p2.x, p2.y);
                 return pts;
               };
 
@@ -1457,53 +1336,19 @@ module.exports = function mountSimRoutes(router, db, h) {
                   };
                 }
 
-                if (fl === '4F') {
-                  return {
-                    elevatorName: '中央客梯／貨梯（幹部定時撿4F貴重區）',
-                    waitSec,
-                    x7F: 112.0,
-                    y7F: 128.0,
-                    xTarget: 49.8,
-                    yTarget: 21.0
-                  };
-                }
+                if (fl === '4F') return { elevatorName: '中央客梯／貨梯（幹部定時撿4F貴重區）', waitSec, x7F: 112.0, y7F: 128.0, xTarget: 49.8, yTarget: 21.0 };
                 if (fl === '6F') {
                   const zKey = ['B', 'C', 'D'].includes(ar) ? ar : 'B';
                   const idx6 = { B: 0, C: 1, D: 2 }[zKey];
-                  const x7 = (ZONE_X_OFFSET_7F[zKey] || 60) + (zKey === 'C' ? 2.0 : 57.0);
-                  const x6 = idx6 * 60 + (zKey === 'C' ? 2.2 : (zKey === 'D' ? 51.0 : 58.0));
-                  return {
-                    elevatorName: `東側 ${zKey}區 5T 大貨梯`,
-                    waitSec,
-                    x7F: x7,
-                    y7F: 24.0,
-                    xTarget: x6,
-                    yTarget: zKey === 'D' ? 8.0 : 21.0
-                  };
+                  return { elevatorName: `東側 ${zKey}區 5T 大貨梯`, waitSec, x7F: (ZONE_X_OFFSET_7F[zKey] || 60) + (zKey === 'C' ? 2.0 : 57.0), y7F: 24.0, xTarget: idx6 * 60 + (zKey === 'C' ? 2.2 : (zKey === 'D' ? 51.0 : 58.0)), yTarget: zKey === 'D' ? 8.0 : 21.0 };
                 }
                 if (fl === '8F') {
                   const zKey = ['A', 'B', 'C', 'D'].includes(ar) ? ar : 'A';
                   const idx8 = { A: 0, B: 1, C: 2, D: 3 }[zKey];
-                  const x7 = (ZONE_X_OFFSET_7F[zKey] || 0) + (zKey === 'A' ? 9.0 : (zKey === 'C' ? 2.0 : 57.0));
-                  const x8 = idx8 * 60 + (zKey === 'A' ? 9.0 : (zKey === 'C' ? 2.0 : (zKey === 'D' ? 51.0 : 58.0)));
-                  return {
-                    elevatorName: `東側 ${zKey}區 5T 大貨梯`,
-                    waitSec,
-                    x7F: x7,
-                    y7F: 24.0,
-                    xTarget: x8,
-                    yTarget: zKey === 'A' || zKey === 'D' ? 8.0 : 21.0
-                  };
+                  return { elevatorName: `東側 ${zKey}區 5T 大貨梯`, waitSec, x7F: (ZONE_X_OFFSET_7F[zKey] || 0) + (zKey === 'A' ? 9.0 : (zKey === 'C' ? 2.0 : 57.0)), y7F: 24.0, xTarget: idx8 * 60 + (zKey === 'A' ? 9.0 : (zKey === 'C' ? 2.0 : (zKey === 'D' ? 51.0 : 58.0))), yTarget: zKey === 'A' || zKey === 'D' ? 8.0 : 21.0 };
                 }
                 const zKey = ar === 'C' ? 'C' : 'B';
-                return {
-                  elevatorName: `西側 ${zKey}區 5T 大貨梯`,
-                  waitSec,
-                  x7F: zKey === 'C' ? 124.0 : 116.0,
-                  y7F: 128.0,
-                  xTarget: fl === '3F' ? (zKey === 'C' ? 124.0 : 116.0) : 57.0,
-                  yTarget: fl === '3F' ? 112.0 : 9.0
-                };
+                return { elevatorName: `西側 ${zKey}區 5T 大貨梯`, waitSec, x7F: zKey === 'C' ? 124.0 : 116.0, y7F: 128.0, xTarget: fl === '3F' ? (zKey === 'C' ? 124.0 : 116.0) : 57.0, yTarget: fl === '3F' ? 112.0 : 9.0 };
               };
 
               const allSteps = [];
@@ -1511,19 +1356,13 @@ module.exports = function mountSimRoutes(router, db, h) {
               let cumDistanceM = 0;
               let cumDurationSec = 0;
 
-              const startPt7F = customStartWp
-                ? { floor: '7F', x: customStartWp.g.x, y: customStartWp.g.y }
-                : { floor: '7F', x: 90.0, y: 54.0 };
+              const startPt7F = customStartWp ? { floor: '7F', x: customStartWp.g.x, y: customStartWp.g.y } : { floor: '7F', x: 90.0, y: 54.0 };
               let cur = { ...startPt7F };
 
               const pushWalkStep = (orderIndex, orderNo, toPt, label, itemInfo = null, pickSec = 0) => {
                 const waypoints = toPt.floor === '7F'
                   ? build7FDirectedAisleWaypoints(cur, toPt)
-                  : [
-                      { x: cur.x, y: cur.y },
-                      { x: toPt.x, y: cur.y },
-                      { x: toPt.x, y: toPt.y }
-                    ];
+                  : [{ x: cur.x, y: cur.y }, { x: toPt.x, y: cur.y }, { x: toPt.x, y: toPt.y }];
 
                 let distM = 0;
                 for (let k = 1; k < waypoints.length; k++) {
@@ -1535,19 +1374,9 @@ module.exports = function mountSimRoutes(router, db, h) {
                 cumDurationSec += walkSec + pickSec;
 
                 allSteps.push({
-                  orderIndex,
-                  orderNo,
-                  type: itemInfo ? 'PICK' : 'WALK',
-                  floor: toPt.floor,
-                  from: { x: cur.x, y: cur.y },
-                  to: { x: toPt.x, y: toPt.y },
-                  waypoints,
-                  distanceM: distM,
-                  durationSec: walkSec + pickSec,
-                  cumDistanceM,
-                  cumDurationSec,
-                  label,
-                  item: itemInfo
+                  orderIndex, orderNo, type: itemInfo ? 'PICK' : 'WALK', floor: toPt.floor,
+                  from: { x: cur.x, y: cur.y }, to: { x: toPt.x, y: toPt.y }, waypoints,
+                  distanceM: distM, durationSec: walkSec + pickSec, cumDistanceM, cumDurationSec, label, item: itemInfo
                 });
                 cur = { ...toPt };
               };
@@ -1562,96 +1391,39 @@ module.exports = function mountSimRoutes(router, db, h) {
                   const lineCf = Number((it.unit_cf * it.order_qty).toFixed(4));
                   it.line_cf = lineCf;
                   orderTotalCf += lineCf;
-                  if (it.volume_type === '大材積' || it.volume_type === '超大材' || it.unit_cf > SMALL_LINE_MAX_CF) {
-                    hasOversizeItem = true;
-                  }
+                  if (it.volume_type === '大材積' || it.volume_type === '超大材' || it.unit_cf > SMALL_LINE_MAX_CF) hasOversizeItem = true;
                 });
                 orderTotalCf = Number(orderTotalCf.toFixed(4));
 
                 const isSmallLine = !hasOversizeItem && orderTotalCf <= SMALL_LINE_MAX_CF;
                 const packingLine = isSmallLine
-                  ? {
-                      type: 'SMALL',
-                      name: '7F-A 小線出貨區 (≤30×21×39cm)',
-                      floor: '7F',
-                      x: customSmallPackWp ? customSmallPackWp.g.x : 24.0,
-                      y: customSmallPackWp ? customSmallPackWp.g.y : 30.0
-                    }
-                  : {
-                      type: 'LARGE',
-                      name: '7F-B 大線出貨區 (>30×21×39cm)',
-                      floor: '7F',
-                      x: customLargePackWp ? customLargePackWp.g.x : 90.0,
-                      y: customLargePackWp ? customLargePackWp.g.y : 41.0
-                    };
+                  ? { type: 'SMALL', name: '7F-A 小線出貨區 (≤30×21×39cm)', floor: '7F', x: customSmallPackWp ? customSmallPackWp.g.x : 24.0, y: customSmallPackWp ? customSmallPackWp.g.y : 30.0 }
+                  : { type: 'LARGE', name: '7F-B 大線出貨區 (>30×21×39cm)', floor: '7F', x: customLargePackWp ? customLargePackWp.g.x : 90.0, y: customLargePackWp ? customLargePackWp.g.y : 41.0 };
 
-                if (ordIdx > 0) {
-                  pushWalkStep(
-                    ordIdx,
-                    ord.orderNo,
-                    startPt7F,
-                    `🔄 返回【7F-B 綠框出發區】領取新揀貨單【${ord.orderNo}】`
-                  );
-                }
+                if (ordIdx > 0) pushWalkStep(ordIdx, ord.orderNo, startPt7F, `🔄 返回【7F-B 綠框出發區】領取新揀貨單【${ord.orderNo}】`);
 
                 allSteps.push({
-                  orderIndex: ordIdx,
-                  orderNo: ord.orderNo,
-                  type: 'START',
-                  floor: '7F',
-                  from: startPt7F,
-                  to: startPt7F,
-                  waypoints: [startPt7F],
-                  distanceM: 0,
-                  durationSec: 0,
-                  cumDistanceM,
-                  cumDurationSec,
+                  orderIndex: ordIdx, orderNo: ord.orderNo, type: 'START', floor: '7F',
+                  from: startPt7F, to: startPt7F, waypoints: [startPt7F], distanceM: 0, durationSec: 0,
+                  cumDistanceM, cumDurationSec,
                   label: `🚩 【${ord.orderNo}】從 7F-B 綠框出發（預計送往：${packingLine.name}）`
                 });
 
                 const locatedItems = ord.items.map(it => ({ ...it, loc: locateItemOnMap(it) }));
 
-                // ===== 虛擬儲位重排演算 (A/B 實戰對比，不動資料庫) =====
                 if (simMode === 'SALES_TRADE' || simMode === 'CAT_SALES_TRADE') {
                   locatedItems.forEach((it, vIdx) => {
                     const tier = h.classifySalesTier(it.monthly_sales, settings);
-                    if (tier !== 'A' && tier !== 'B') return; // 只前移 A/B 級爆品
-
+                    if (tier !== 'A' && tier !== 'B') return;
                     const isFar7F = it.loc.floor === '7F' && (it.loc.x > 130 || it.loc.y > 95);
                     const isOtherFloor = it.loc.floor !== '7F';
-                    const shouldMove = simMode === 'SALES_TRADE'
-                      ? (isOtherFloor || it.loc.x > 85 || it.loc.y > 72)
-                      : (isOtherFloor || isFar7F);
-
+                    const shouldMove = simMode === 'SALES_TRADE' ? (isOtherFloor || it.loc.x > 85 || it.loc.y > 72) : (isOtherFloor || isFar7F);
                     if (shouldMove) {
                       const isHeavy = it.volume_type === '大材積' || it.volume_type === '超大材';
                       if (isHeavy) {
-                        // 大材爆品虛擬前移至 7F-B 緊鄰大線出貨區 (N45~N50 前段)
-                        const vx = 72 + (vIdx % 5) * 3.8;
-                        const vy = 49 + ((vIdx * 3) % 16);
-                        it.loc = {
-                          floor: '7F',
-                          zoneType: 'HEAVY',
-                          area: 'B',
-                          x: Number(vx.toFixed(2)),
-                          y: Number(vy.toFixed(2)),
-                          rowCode: '虛擬前移-B區',
-                          rowOrder: 38 + (vIdx % 5)
-                        };
+                        it.loc = { floor: '7F', zoneType: 'HEAVY', area: 'B', x: Number((72 + (vIdx % 5) * 3.8).toFixed(2)), y: Number((49 + ((vIdx * 3) % 16)).toFixed(2)), rowCode: '虛擬前移-B區', rowOrder: 38 + (vIdx % 5) };
                       } else {
-                        // 小材爆品虛擬前移至 7F-A AGV 前段黃金走道 (M10~M20)
-                        const vx = 38 + (vIdx % 6) * 2.8;
-                        const vy = 52 + ((vIdx * 2) % 14);
-                        it.loc = {
-                          floor: '7F',
-                          zoneType: 'AGV',
-                          area: 'A',
-                          x: Number(vx.toFixed(2)),
-                          y: Number(vy.toFixed(2)),
-                          aisleName: '虛擬黃金區-A前段',
-                          aisleIdx: 8 + (vIdx % 6),
-                          segIdx: 1
-                        };
+                        it.loc = { floor: '7F', zoneType: 'AGV', area: 'A', x: Number((38 + (vIdx % 6) * 2.8).toFixed(2)), y: Number((52 + ((vIdx * 2) % 14)).toFixed(2)), aisleName: '虛擬黃金區-A前段', aisleIdx: 8 + (vIdx % 6), segIdx: 1 };
                       }
                       it.isVirtualMoved = true;
                     }
@@ -1662,37 +1434,27 @@ module.exports = function mountSimRoutes(router, db, h) {
                   .filter(it => it.loc.floor === '7F')
                   .map(it => ({ ...it, routeProgress: getRouteProgress7F(it.loc) }))
                   .sort((a, b) => {
-                    // 只要有畫手繪主路線，就 100% 依照你畫的路線順序（累積里程由小到大）去撿
                     if (Number.isFinite(a.routeProgress) && Number.isFinite(b.routeProgress) && Math.abs(a.routeProgress - b.routeProgress) > 0.05) {
                       return a.routeProgress - b.routeProgress;
                     }
-                    // 備援：如果該區沒畫主路線，才用原本的「最右邊 N01 往左撿 → A區 AGV」規則
                     const typeA = a.loc.zoneType === 'AGV' ? 2 : 1;
                     const typeB = b.loc.zoneType === 'AGV' ? 2 : 1;
                     if (typeA !== typeB) return typeA - typeB;
-                    if (typeA === 1) {
-                      return (b.loc.x - a.loc.x) || (a.loc.y - b.loc.y);
-                    }
+                    if (typeA === 1) return (b.loc.x - a.loc.x) || (a.loc.y - b.loc.y);
                     return (a.loc.aisleIdx - b.loc.aisleIdx) || (a.loc.y - b.loc.y);
                   });
 
                 items7F.forEach((it, idx) => {
                   const aisleHint = it.loc.aisleName ? ` [${it.loc.aisleName}]` : (it.loc.rowCode ? ` [${it.loc.area}區-${it.loc.rowCode}]` : '');
                   const vHint = it.isVirtualMoved ? ' [✨虛擬前移]' : '';
-                  pushWalkStep(
-                    ordIdx,
-                    ord.orderNo,
-                    it.loc,
-                    `📦 [${ord.orderNo}] 7F 揀貨 (${idx + 1}/${items7F.length})${aisleHint}：${it.bin_code}｜${it.sku_name} ×${it.order_qty}${it.isSplit ? ' [拆單補撿]' : ''}${vHint}`,
-                    it,
-                    pickSecPerItem
-                  );
+                  pushWalkStep(ordIdx, ord.orderNo, it.loc, `📦 [${ord.orderNo}] 7F 揀貨 (${idx + 1}/${items7F.length})${aisleHint}：${it.bin_code}｜${it.sku_name} ×${it.order_qty}${it.isSplit ? ' [拆單補撿]' : ''}${vHint}`, it, pickSecPerItem);
                 });
 
+                // 修正 #7：只依 floor 分組，同一樓層全部撿完才搭同一座電梯回 7F（杜絕 8F→7F→8F 來回跳）
                 const otherItems = locatedItems.filter(it => it.loc.floor !== '7F');
                 const floorGroupMap = new Map();
                 otherItems.forEach(it => {
-                  const gKey = `${it.loc.floor}|${it.area || 'B'}`;
+                  const gKey = `${it.loc.floor}`;
                   if (!floorGroupMap.has(gKey)) floorGroupMap.set(gKey, []);
                   floorGroupMap.get(gKey).push(it);
                 });
@@ -1701,86 +1463,44 @@ module.exports = function mountSimRoutes(router, db, h) {
                   const sample = groupList[0];
                   const elev = getElevatorConfig(sample.loc.floor, sample.area);
 
-                  pushWalkStep(
-                    ordIdx,
-                    ord.orderNo,
-                    { floor: '7F', x: elev.x7F, y: elev.y7F },
-                    `🚶 [${ord.orderNo}] 前往 7F ${elev.elevatorName} 口`
-                  );
+                  pushWalkStep(ordIdx, ord.orderNo, { floor: '7F', x: elev.x7F, y: elev.y7F }, `🚶 [${ord.orderNo}] 前往 7F ${elev.elevatorName} 口`);
 
                   cumDurationSec += elev.waitSec;
                   allSteps.push({
-                    orderIndex: ordIdx,
-                    orderNo: ord.orderNo,
-                    type: 'ELEVATOR',
-                    floor: sample.loc.floor,
-                    from: { x: elev.x7F, y: elev.y7F },
-                    to: { x: elev.xTarget, y: elev.yTarget },
-                    waypoints: [{ x: elev.xTarget, y: elev.yTarget }],
-                    distanceM: 0,
-                    durationSec: elev.waitSec,
-                    cumDistanceM,
-                    cumDurationSec,
+                    orderIndex: ordIdx, orderNo: ord.orderNo, type: 'ELEVATOR', floor: sample.loc.floor,
+                    from: { x: elev.x7F, y: elev.y7F }, to: { x: elev.xTarget, y: elev.yTarget }, waypoints: [{ x: elev.xTarget, y: elev.yTarget }],
+                    distanceM: 0, durationSec: elev.waitSec, cumDistanceM, cumDurationSec,
                     label: `🛗 [${ord.orderNo}] 搭乘【${elev.elevatorName}】前往 ${sample.loc.floor}（等梯＋升降 ${elev.waitSec}秒）`
                   });
                   cur = { floor: sample.loc.floor, x: elev.xTarget, y: elev.yTarget };
 
                   groupList.sort((a, b) => b.loc.x - a.loc.x || a.loc.y - b.loc.y);
                   groupList.forEach((it, idx) => {
-                    pushWalkStep(
-                      ordIdx,
-                      ord.orderNo,
-                      { floor: it.loc.floor, x: it.loc.x, y: it.loc.y },
-                      `📦 [${ord.orderNo}] ${it.loc.floor} 揀貨 (${idx + 1}/${groupList.length})：${it.bin_code}｜${it.sku_name} ×${it.order_qty}${it.isSplit ? ' [拆單補撿]' : ''}`,
-                      it,
-                      pickSecPerItem
-                    );
+                    pushWalkStep(ordIdx, ord.orderNo, { floor: it.loc.floor, x: it.loc.x, y: it.loc.y }, `📦 [${ord.orderNo}] ${it.loc.floor} 揀貨 (${idx + 1}/${groupList.length})：${it.bin_code}｜${it.sku_name} ×${it.order_qty}${it.isSplit ? ' [拆單補撿]' : ''}`, it, pickSecPerItem);
                   });
 
-                  pushWalkStep(
-                    ordIdx,
-                    ord.orderNo,
-                    { floor: sample.loc.floor, x: elev.xTarget, y: elev.yTarget },
-                    `🚶 [${ord.orderNo}] 返回 ${sample.loc.floor} ${elev.elevatorName} 口`
-                  );
+                  pushWalkStep(ordIdx, ord.orderNo, { floor: sample.loc.floor, x: elev.xTarget, y: elev.yTarget }, `🚶 [${ord.orderNo}] 返回 ${sample.loc.floor} ${elev.elevatorName} 口`);
 
                   cumDurationSec += elev.waitSec;
                   allSteps.push({
-                    orderIndex: ordIdx,
-                    orderNo: ord.orderNo,
-                    type: 'ELEVATOR',
-                    floor: '7F',
-                    from: { x: elev.xTarget, y: elev.yTarget },
-                    to: { x: elev.x7F, y: elev.y7F },
-                    waypoints: [{ x: elev.x7F, y: elev.y7F }],
-                    distanceM: 0,
-                    durationSec: elev.waitSec,
-                    cumDistanceM,
-                    cumDurationSec,
+                    orderIndex: ordIdx, orderNo: ord.orderNo, type: 'ELEVATOR', floor: '7F',
+                    from: { x: elev.xTarget, y: elev.yTarget }, to: { x: elev.x7F, y: elev.y7F }, waypoints: [{ x: elev.x7F, y: elev.y7F }],
+                    distanceM: 0, durationSec: elev.waitSec, cumDistanceM, cumDurationSec,
                     label: `🛗 [${ord.orderNo}] 搭乘【${elev.elevatorName}】返回 7F`
                   });
                   cur = { floor: '7F', x: elev.x7F, y: elev.y7F };
                 });
 
-                pushWalkStep(
-                  ordIdx,
-                  ord.orderNo,
-                  { floor: '7F', x: packingLine.x, y: packingLine.y },
-                  `🏁 【${ord.orderNo}】結單送達：【${packingLine.name}】`,
-                  null,
-                  10
-                );
+                pushWalkStep(ordIdx, ord.orderNo, { floor: '7F', x: packingLine.x, y: packingLine.y }, `🏁 【${ord.orderNo}】結單送達：【${packingLine.name}】`, null, 10);
 
-                const orderDistM = Number((cumDistanceM - startDistBefore).toFixed(1));
-                const orderSec = cumDurationSec - startSecBefore;
                 orderSummaries.push({
                   orderNo: ord.orderNo,
                   itemCount: ord.items.length,
                   totalQty: ord.items.reduce((s, x) => s + x.order_qty, 0),
                   totalCubicFeet: orderTotalCf,
                   packingLine,
-                  distanceM: orderDistM,
-                  durationSec: orderSec
+                  distanceM: Number((cumDistanceM - startDistBefore).toFixed(1)),
+                  durationSec: cumDurationSec - startSecBefore
                 });
               });
 
@@ -1816,9 +1536,7 @@ module.exports = function mountSimRoutes(router, db, h) {
         db.all(`SELECT * FROM storage_placement_rules WHERE enabled = 1`, [], (rErr, ruleRows) => {
           h.loadAuditRecordsWithSales((err, records) => {
             if (err) return res.status(500).json({ success: false, message: err.message });
-            if (!records || records.length === 0) {
-              return res.json({ success: true, hasData: false });
-            }
+            if (!records || records.length === 0) return res.json({ success: true, hasData: false });
 
             const agvSingleSkuOnly = settings.agv_single_sku_per_slot !== false;
             const agvSlotCf = Math.max(0.5, Number(settings.agv_slot_cf ?? 7.1));
@@ -1851,15 +1569,11 @@ module.exports = function mountSimRoutes(router, db, h) {
               const sku = String(rec.sku_id || '').trim();
               if (sku) {
                 g.skuSet.add(sku);
-                if (!g.skuDetailMap.has(sku)) {
-                  g.skuDetailMap.set(sku, { totalCf: 0, ageSet: new Set(), isDrawerOrGrid: false });
-                }
+                if (!g.skuDetailMap.has(sku)) g.skuDetailMap.set(sku, { totalCf: 0, ageSet: new Set(), isDrawerOrGrid: false });
                 const sd = g.skuDetailMap.get(sku);
                 sd.totalCf += cf;
                 sd.ageSet.add(Number(rec.age || 0));
-                if (rawType.includes('紙抽') || rawType.includes('中型層架(格)') || rawType.includes('小藍格')) {
-                  sd.isDrawerOrGrid = true;
-                }
+                if (rawType.includes('紙抽') || rawType.includes('中型層架(格)') || rawType.includes('小藍格')) sd.isDrawerOrGrid = true;
               }
               g.binCount++;
               g.totalCf += cf;
@@ -1891,14 +1605,13 @@ module.exports = function mountSimRoutes(router, db, h) {
               }
 
               const safeCf = Math.max(1, effectiveOccupiedCf);
-              const heatDensity = Number((g.monthlySales / safeCf).toFixed(2));
               return {
                 catCode: g.catCode, catName: g.catName, zoneId: g.zoneId, zoneName: g.zoneName, volType: g.volType,
                 skuCount: g.skuSet.size, binCount: g.binCount, requiredSlots,
                 totalCf: Number(g.totalCf.toFixed(1)),
                 effectiveOccupiedCf: Number(effectiveOccupiedCf.toFixed(1)),
                 monthlySales: Math.round(g.monthlySales),
-                heatDensity,
+                heatDensity: Number((g.monthlySales / safeCf).toFixed(2)),
                 dominantTrade: g.borrowCf >= g.buyCf ? '借' : '採',
                 currentMainFloor: Object.entries(g.currentFloors).sort((a, b) => b[1] - a[1])[0]?.[0] || '-'
               };
@@ -1926,7 +1639,6 @@ module.exports = function mountSimRoutes(router, db, h) {
               let remainingCf = dg.effectiveOccupiedCf;
               const pickTargetCf = remainingCf * 0.45;
               const storageCf = remainingCf - pickTargetCf;
-
               let needPick = pickTargetCf;
               for (const slot of zoneSlots) {
                 if (needPick <= 0.5) break;
@@ -1938,7 +1650,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                 slot.assignedGroups.push({ ...dg, allocatedCf: Number(alloc.toFixed(1)), roleTag: '撿貨區(A~B層)' });
                 needPick -= alloc;
               }
-
               const totalStorageNeed = storageCf + Math.max(0, needPick);
               if (totalStorageNeed > 0.5) {
                 storageOverflowList.push({ ...dg, allocatedCf: Number(totalStorageNeed.toFixed(1)), roleTag: dg.volType === '超大材' ? '1F/3F 大材庫區' : '同區高層庫區(C~E層)' });
@@ -1955,11 +1666,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                 catSummaryMap[cLabel].slots += ag.requiredSlots || 0;
                 if (ag.zoneName) catSummaryMap[cLabel].zones.add(ag.zoneId ? `${ag.zoneId}-${ag.zoneName}` : ag.zoneName);
               });
-
-              const topCategories = Object.values(catSummaryMap)
-                .sort((a, b) => b.sales - a.sales)
-                .map(c => ({ label: c.label, cf: Number(c.cf.toFixed(1)), sales: c.sales, slots: c.slots, subZones: Array.from(c.zones).slice(0, 4) }));
-
+              const topCategories = Object.values(catSummaryMap).sort((a, b) => b.sales - a.sales).map(c => ({ label: c.label, cf: Number(c.cf.toFixed(1)), sales: c.sales, slots: c.slots, subZones: Array.from(c.zones).slice(0, 4) }));
               return {
                 id: z.id, floor: z.floor, area: z.area, title: z.title, priority: z.priority,
                 elevatorNote: z.elevatorNote, capacityCf: z.capacityCf, usedCf: z.usedCf,
@@ -2003,9 +1710,7 @@ module.exports = function mountSimRoutes(router, db, h) {
             db.all(`SELECT floor, zone, loc_type, cubic_feet, grid_count FROM locations_master`, [], (mErr, masterRows) => {
               h.loadAuditRecordsWithSales(async (err, records) => {
                 if (err) return res.status(500).json({ success: false, message: err.message });
-                if (!records || records.length === 0) {
-                  return res.json({ success: true, hasData: false, message: '尚無 80 庫庫存資料，請先匯入庫存！' });
-                }
+                if (!records || records.length === 0) return res.json({ success: true, hasData: false, message: '尚無 80 庫庫存資料，請先匯入庫存！' });
 
                 const VOL_ORDER = ['小材積', '大材積', '超大材'];
                 const normalizeVol = (v) => {
@@ -2016,9 +1721,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                 };
 
                 const catNameByCode = new Map();
-                h.DEFAULT_CATEGORIES_CATALOG.forEach(c => {
-                  if (c.cat_code && c.cat_name) catNameByCode.set(c.cat_code, c.cat_name);
-                });
+                h.DEFAULT_CATEGORIES_CATALOG.forEach(c => { if (c.cat_code && c.cat_name) catNameByCode.set(c.cat_code, c.cat_name); });
                 records.forEach(rec => {
                   const zId = String(rec.zone_id || '').trim();
                   const cCode = String(rec.cat_code || '').trim() || zId.slice(0, 2);
@@ -2038,7 +1741,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                   const cCode = String(d.cat_code || zId.slice(0, 2)).trim();
                   const rawCName = String(d.cat_name || '').trim();
                   const cName = (rawCName && rawCName !== cCode) ? rawCName : (catNameByCode.get(cCode) || cCode);
-
                   if (cCode && cName && cName !== cCode && !catNameByCode.has(cCode)) catNameByCode.set(cCode, cName);
                   if (zId && !zoneMetaById.has(zId)) zoneMetaById.set(zId, { zoneName: zName, catCode: cCode, catName: cName });
                   if (zId && vol && fl) defFloorByZoneVol.set(`${zId}|${vol}`, fl);
@@ -2071,7 +1773,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                   const fl = String(d.floor || '').trim();
                   const cCode = String(d.cat_code || zId.slice(0, 2)).trim();
                   const cName = catNameByCode.get(cCode) || String(d.cat_name || '').trim() || cCode;
-
                   if (cCode) {
                     const bKey = `${cCode}|${vol}`;
                     if (!bigZoneVolMap[bKey]) bigZoneVolMap[bKey] = { key: bKey, catCode: cCode, catName: cName, volType: vol, definedFloorsSet: new Set(), skuSet: new Set(), pcs: 0, totalCf: 0, mismatchedCf: 0, actualFloors: {} };
@@ -2111,9 +1812,8 @@ module.exports = function mountSimRoutes(router, db, h) {
                   const expectedSmallFloor = defFloorByZoneVol.get(`${zId}|${vol}`) || '';
                   const expectedBigSet = defFloorsByCatVol.get(`${cCode}|${vol}`) || null;
                   let isFloorMismatch = false;
-                  if (expectedSmallFloor && expectedSmallFloor !== '自動化' && expectedSmallFloor !== '超商') {
-                    isFloorMismatch = fl !== expectedSmallFloor;
-                  } else if (expectedBigSet && expectedBigSet.size > 0) {
+                  if (expectedSmallFloor && expectedSmallFloor !== '自動化' && expectedSmallFloor !== '超商') isFloorMismatch = fl !== expectedSmallFloor;
+                  else if (expectedBigSet && expectedBigSet.size > 0) {
                     const validFloors = Array.from(expectedBigSet).filter(x => x !== '自動化' && x !== '超商');
                     if (validFloors.length > 0 && !validFloors.includes(fl)) isFloorMismatch = true;
                   }
