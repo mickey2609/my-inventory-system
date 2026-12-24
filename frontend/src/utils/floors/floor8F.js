@@ -9,6 +9,27 @@ function buildPairedVerticalQRows(startNum, endNum, startX, endX, y, h, suffix, 
   }
   if (nums.length === 0) return [];
 
+  const totalSpan = Math.max(0.5, endX - startX);
+
+  // 若僅有 2 排且為背靠背組合（例如 Q72/Q71、Q50/Q49），固定貼緊置中，不被總寬度拉開
+  if (nums.length === 2 && Math.min(nums[0], nums[1]) % 2 !== 0) {
+    const tightGap = 0.12;
+    const pairW = rackW * 2 + tightGap;
+    const offsetX = startX + Math.max(0, (totalSpan - pairW) / 2);
+    return nums.map((n, i) => {
+      const code = `Q${String(n).padStart(2, '0')}`;
+      const isOff = disabledNums.includes(n);
+      return {
+        x: Number((offsetX + i * (rackW + tightGap)).toFixed(2)),
+        y,
+        w: Number(rackW.toFixed(2)),
+        h,
+        label: `${isOff ? '不使用 ' : ''}80${code}${suffix}`,
+        xCode: code
+      };
+    });
+  }
+
   const gaps = [];
   let totalWeight = 0;
   for (let i = 0; i < nums.length - 1; i++) {
@@ -21,7 +42,6 @@ function buildPairedVerticalQRows(startNum, endNum, startX, endX, y, h, suffix, 
     totalWeight += weight;
   }
 
-  const totalSpan = Math.max(0.5, endX - startX);
   const availGapSpan = Math.max(0.2, totalSpan - nums.length * rackW);
   const unitGap = totalWeight > 0 ? availGapSpan / totalWeight : 0;
 

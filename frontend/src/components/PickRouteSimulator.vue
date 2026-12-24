@@ -1258,8 +1258,9 @@ export default {
         rooms.push({ x: 108, y: 36, w: 24, h: 12, label: '出貨區 (12m)', fill: 'rgba(250, 204, 21, 0.22)', stroke: '#facc15', textColor: '#fde047', fontSize: 2.2 })
         rooms.push({ x: 108, y: 96, w: 24, h: 12, label: '待上架區 (12m)', fill: 'rgba(56, 189, 248, 0.20)', stroke: '#38bdf8', textColor: '#7dd3fc', fontSize: 2.2 })
 
+        // 重型層架已往下移 12 米（108 -> 120），避開上方黃框出貨區
         const racks = (FLOOR_3F.zoneRacks['3F-BC-PICK'] || []).map((rk) => ({
-          x: 108 + rk.y, y: 108 - rk.x - rk.w, w: rk.h, h: rk.w, label: rk.label,
+          x: 108 + rk.y, y: 120 - rk.x - rk.w, w: rk.h, h: rk.w, label: rk.label,
           shortLabel: extractShortLabel(rk.label, rk.xCode), fill: '#1e3a8a', stroke: '#60a5fa'
         }))
         return { widthM: 240, depthM: 132, sections, rooms, racks, columns, dividers, overlays: [], crossAisles: [] }

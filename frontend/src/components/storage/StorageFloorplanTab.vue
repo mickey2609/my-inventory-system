@@ -450,8 +450,8 @@
                     </circle>
                   </g>
 
-                  <!-- 角度標籤（自動避開路線名稱與藍色中點） -->
-                  <g v-if="editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id)">
+                  <!-- 角度標籤（編輯中、串連高亮，或拖曳傳送門連動時即時顯示） -->
+                  <g v-if="editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id) || (draggingWaypoint && (draggingWaypoint.linkedRoutes || []).some(lr => lr.id === rt.id))">
                     <text
                       v-for="ang in getRouteSegmentAngles(rt)"
                       :key="`${rt.id}-ang-${ang.idx}`"
