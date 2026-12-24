@@ -291,3 +291,57 @@ export function snapToNearbyRouteSegment(x, y, routes = [], threshold = 0.85, ro
   }
   return best ? { x: Number(best.x.toFixed(2)), y: Number(best.y.toFixed(2)) } : null
 }
+/**
+ * 依 Y 座號線性插值出單格儲位在貨架上的精準 (x, y) 公尺座標，
+ * 並投影至最近的主路線，回傳 { routeId, routeOrder, alongDist, dist }
+ */
+export function calcBinPickingPosition(binCode, rackGeom, zoneRoutes = []) {
+  const m = String(binCode || '').trim().toUpperCase().match(/^80([A-Z0-9]{2,5}?)(\d{2,3})([A-Z]?)$/)
+  const yCode = m ? parseInt(m[2], 10) : 0
+
+  // 解析貨架 label 裡的 Y 座號起迄（例如 80L01001A~020C -> 1 ~ 20）
+  let yStart = 1, yEnd = 20
+  const rm = String(rackGeom?.label || '').toUpperCase().match(/(\d{2,3})[A-Z]?~(\d{2,3})/)
+  if (rm) {
+    yStart = Math.min(parseInt(rm[1], 10), parseInt(rm[2], 10))
+    yEnd = Math.max(parseInt(rm[1], 10), parseInt(rm[2], 10))
+  }
+
+  const ratio = (yEnd > yStart && yCode >= yStart && yCode <= yEnd)
+    ? (yCode - yStart) / (yEnd - yStart)
+    : 0.5
+
+  const rx = Number(rackGeom?.x ?? 0)
+  const ry = Number(rackGeom?.y ?? 0)
+  const rw = Number(rackGeom?.w ?? 1)
+  const rh = Number(rackGeom?.h ?? 1)
+
+  // 直向貨架 (h > w) 沿 Y 軸插值；橫向貨架沿 X 軸插值
+  const px = rh > rw ? rx + rw / 2 : rx + rw * ratio
+  const py = rh > rw ? ry + rh * ratio : ry + rh / 2
+
+  const mainRoutes = zoneRoutes.filter(r => r.routeType !== 'SHORTCUT')
+  let best = { routeId: null, routeOrder: 999, alongDist: 0, dist: Infinity }
+
+  for (const rt of mainRoutes) {
+    const pts = rt.points || []
+    let accLen = 0
+    for (let i = 0; i < pts.length - 1; i++) {
+      const x1 = Number(pts[i].x), y1 = Number(pts[i].y)
+      const x2 = Number(pts[i + 1].x), y2 = Number(pts[i + 1].y)
+      const segLen = Math.hypot(x2 - x1, y2 - y1)
+      const res = closestPointOnSegment(px, py, x1, y1, x2, y2)
+      if (res.dist < best.dist) {
+        const along = accLen + Math.hypot(res.x - x1, res.y - y1)
+        best = {
+          routeId: rt.id,
+          routeOrder: Number(rt.order || 999),
+          alongDist: Number(along.toFixed(2)),
+          dist: Number(res.dist.toFixed(2))
+        }
+      }
+      accLen += segLen
+    }
+  }
+  return best
+}

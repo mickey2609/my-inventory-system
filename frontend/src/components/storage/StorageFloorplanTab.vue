@@ -685,6 +685,7 @@
                 v-if="isSysAdmin && !row.isLocked"
                 :model-value="row.rawName"
                 size="small"
+                @update:model-value="(val) => onTypingRouteName(row.id, val)"
                 @change="(val) => onChangeRouteNameInSummary(row.id, val)"
               />
               <span v-else>{{ row.rawName || row.label }}</span>
@@ -696,8 +697,18 @@
             </template>
           </el-table-column>
           <el-table-column prop="lengthM" label="長度(m)" width="84" align="right" />
+          <el-table-column prop="rackCount" label="儲位數" width="72" align="center" />
+          <el-table-column label="經過儲位" min-width="280">
+            <template #default="{ row }">
+              <span v-if="!row.isShortcut && row.racks.length > 0" style="font-size: 12px; line-height: 1.5;">
+                {{ row.racksText }}
+              </span>
+              <span v-else-if="row.isShortcut" class="text-dim">（虛路線不歸屬儲位）</span>
+              <span v-else class="text-dim">（此路線旁無貨架）</span>
+            </template>
+          </el-table-column>
           <el-table-column prop="id" label="路線ID" width="155" show-overflow-tooltip />
-          <el-table-column label="操作" width="90" align="center" fixed="right">
+          <el-table-column label="操作" width="105" align="center" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" size="small" @click="focusRouteFromSummary(row)">定位到圖</el-button>
             </template>
@@ -1024,11 +1035,8 @@ export default {
         : routes.filter(r => r.floor === this.routeSummaryFilterFloor)
       return Array.from(new Set(filtered.map(r => r.zoneId).filter(Boolean))).sort()
     },
+    // 全樓層、全區域路線統整表資料（直接讀取 FLOOR_MODULES，獨立視窗也能算出每條主路線經過的儲位）
     routeSummaryRows() {
-      const px = this.currentZoneObj?.pxPerM || 20
-      const curBaseZId = (this.currentZoneObj?.id || '').replace(/-STORAGE$/, '')
-      const racks = (this.currentFloorCanvas?.nodes || []).filter(n => n.isRack)
-
       const distPtToSeg = (px0, py0, x1, y1, x2, y2) => {
         const dx = x2 - x1, dy = y2 - y1
         const lenSq = dx * dx + dy * dy
@@ -1037,18 +1045,77 @@ export default {
         return Math.hypot(px0 - (x1 + t * dx), py0 - (y1 + t * dy))
       }
 
-      const distRackToRoute = (rk, pts) => {
-        const cx = ((rk.left + rk.width / 2) - 36) / px
-        const cy = ((rk.top + rk.height / 2) - 36) / px
-        let minD = Infinity
-        for (let i = 0; i < pts.length - 1; i++) {
-          const d = distPtToSeg(cx, cy, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y)
-          if (d < minD) minD = d
+      const getZoneRackCenters = (floorKey, zoneId) => {
+        const baseFl = String(floorKey || '').startsWith('2F') ? '2F' : String(floorKey || '')
+        const floorMod = FLOOR_MODULES[baseFl] || Object.values(FLOOR_MODULES).find(m => (m.zones || []).some(z => z.id === zoneId))
+        if (!floorMod) return []
+        const zoneObj = (floorMod.zones || []).find(z => z.id === zoneId) || null
+        if (!zoneObj) return []
+
+        if (zoneObj.meterMode && zoneObj.shell) {
+          const racks = floorMod.zoneRacks?.[zoneObj.id] || []
+          return racks.map(rk => ({
+            cx: Number(rk.x) + Number(rk.w) / 2,
+            cy: Number(rk.y) + Number(rk.h) / 2,
+            label: rk.label || rk.xCode
+          }))
         }
-        return minD
+
+        if (Array.isArray(zoneObj.crop) && Array.isArray(floorMod.i)) {
+          const [rMin, rMax, cMin, cMax] = zoneObj.crop
+          const isEastRight = floorMod.orientation === 'east-right'
+          const cellW = zoneObj.cellW || (isEastRight ? 9 : 14)
+          const cellH = zoneObj.cellH || (isEastRight ? 11 : 14)
+          const px = zoneObj.pxPerM || 20
+          return floorMod.i
+            .filter(([r, c, sr, sc, , xCode]) => xCode && (r + sr) >= rMin && r <= rMax && (c + sc) >= cMin && c <= cMax)
+            .map(([r, c, sr, sc, label, xCode]) => {
+              const left = isEastRight ? (rMax - (r + sr)) * cellW : (c - cMin) * cellW
+              const top = isEastRight ? (c - cMin) * cellH : (r - rMin) * cellH
+              const w = Math.max(isEastRight ? 14 : 16, (isEastRight ? sr : sc) * cellW - 1)
+              const h = Math.max(isEastRight ? 14 : 18, (isEastRight ? sc : sr) * cellH - 1)
+              return { cx: (left + w / 2) / px, cy: (top + h / 2) / px, label: label || xCode }
+            })
+        }
+        return []
       }
 
       const allRoutes = [...(this.modeSettings.picking_routes || [])]
+
+      const zoneMainRoutesMap = new Map()
+      allRoutes.forEach(rt => {
+        if (rt.routeType === 'SHORTCUT') return
+        const key = `${rt.floor || ''}|${rt.zoneId || ''}`
+        if (!zoneMainRoutesMap.has(key)) zoneMainRoutesMap.set(key, [])
+        zoneMainRoutesMap.get(key).push(rt)
+      })
+
+      const routeRacksMap = new Map()
+      zoneMainRoutesMap.forEach((mainRoutes, key) => {
+        const [fl, zId] = key.split('|')
+        const racks = getZoneRackCenters(fl, zId)
+        mainRoutes.forEach(rt => routeRacksMap.set(rt.id, []))
+        if (racks.length === 0) return
+
+        racks.forEach(rk => {
+          let bestId = null, bestDist = Infinity
+          mainRoutes.forEach(rt => {
+            const pts = (rt.points || []).map(p => ({ x: Number(p.x), y: Number(p.y) }))
+            if (pts.length < 2) return
+            for (let i = 0; i < pts.length - 1; i++) {
+              const d = distPtToSeg(rk.cx, rk.cy, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y)
+              if (d < bestDist) {
+                bestDist = d
+                bestId = rt.id
+              }
+            }
+          })
+          if (bestId && bestDist <= 12) {
+            routeRacksMap.get(bestId).push(rk.label)
+          }
+        })
+      })
+
       const filtered = allRoutes.filter(rt => {
         if (this.routeSummaryFilterFloor !== 'ALL' && rt.floor !== this.routeSummaryFilterFloor) return false
         if (this.routeSummaryFilterZone !== 'ALL' && rt.zoneId !== this.routeSummaryFilterZone) return false
@@ -1066,35 +1133,15 @@ export default {
         return Number(a.order || 999) - Number(b.order || 999)
       })
 
-      const curZoneMainRoutes = allRoutes.filter(rt => rt.zoneId === curBaseZId && rt.routeType !== 'SHORTCUT')
-      const curZoneRacksMap = new Map()
-      curZoneMainRoutes.forEach(rt => curZoneRacksMap.set(rt.id, []))
-
-      if (!this.isStandaloneSummary && curZoneMainRoutes.length > 0) {
-        racks.forEach(rk => {
-          let bestId = null, bestDist = Infinity
-          curZoneMainRoutes.forEach(rt => {
-            const pts = (rt.points || []).map(p => ({ x: Number(p.x), y: Number(p.y) }))
-            if (pts.length < 2) return
-            const d = distRackToRoute(rk, pts)
-            if (d < bestDist) { bestDist = d; bestId = rt.id }
-          })
-          if (bestId && bestDist <= 12) {
-            curZoneRacksMap.get(bestId).push(rk.shortLabel || rk.label || rk.xCode)
-          }
-        })
-      }
-
       return filtered.map(rt => {
         const pts = (rt.points || []).map(p => ({ x: Number(p.x), y: Number(p.y) }))
         let lengthM = 0
         for (let i = 0; i < pts.length - 1; i++) {
           lengthM += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y)
         }
-        const isCurrentZone = !this.isStandaloneSummary && rt.zoneId === curBaseZId
         const isLocked = Boolean(this.zoneLocks?.[rt.zoneId])
-        const uniqRacks = isCurrentZone && rt.routeType !== 'SHORTCUT'
-          ? Array.from(new Set(curZoneRacksMap.get(rt.id) || []))
+        const uniqRacks = rt.routeType !== 'SHORTCUT'
+          ? Array.from(new Set(routeRacksMap.get(rt.id) || []))
           : []
 
         return {
@@ -1107,7 +1154,6 @@ export default {
           isShortcut: rt.routeType === 'SHORTCUT',
           typeLabel: rt.routeType === 'SHORTCUT' ? '虛路線' : '主路線',
           lengthM: Number(lengthM.toFixed(1)),
-          isCurrentZone,
           isLocked,
           rackCount: uniqRacks.length,
           racks: uniqRacks,
@@ -1399,6 +1445,10 @@ export default {
       url.searchParams.set('routeSummary', '1')
       window.open(url.toString(), 'RouteSummaryWindow', 'width=1280,height=760,menubar=no,toolbar=no,location=no')
     },
+    onTypingRouteName(routeId, val) {
+      const rt = (this.modeSettings.picking_routes || []).find(r => r.id === routeId)
+      if (rt) rt.name = val
+    },
     focusRouteOnCanvas(row) {
       if (!row) return
       if (row.floor && row.floor !== this.selectedMapFloor) {
@@ -1480,7 +1530,7 @@ export default {
         `"${String(r.rawName || r.label).replace(/"/g, '""')}"`,
         r.typeLabel,
         r.lengthM,
-        r.isCurrentZone ? r.rackCount : '',
+        r.isShortcut ? '' : r.rackCount,
         `"${String(r.racksText || '').replace(/"/g, '""')}"`
       ].join(','))
       const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n')
