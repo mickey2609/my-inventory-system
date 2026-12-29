@@ -450,3 +450,126 @@ export function calcBinPickingPosition(binCode, rackGeom, zoneRoutes = []) {
   }
   return best
 }
+/**
+ * 計算跨區／跨樓層的完整分段路線預覽（供「分段膠囊條」與「完整路線彈窗」共用）
+ * 回傳 { isCrossZone, totalOneWayM, totalRoundTripM, segments: [ { zoneId, floor, label, distanceM, start, end, points } ] }
+ */
+export function buildCrossZonePreviewRoute({
+  targetZoneId,
+  targetFloor,
+  targetPt,
+  targetLabel = '目標儲位',
+  modeSettings = {}
+}) {
+  const cleanTargetZone = String(targetZoneId || '').replace(/-STORAGE$/, '')
+  const allWps = modeSettings.waypoint_nodes || []
+  const allRoutes = modeSettings.picking_routes || []
+
+  const getZoneRoutes = (zId) => allRoutes.filter(r => r.zoneId === zId || r.zoneId === `${zId}-STORAGE`)
+  const getZoneWps = (zId) => allWps.filter(w => w.zoneId === zId || w.zoneId === `${zId}-STORAGE`)
+
+  // 1. 若目標就在有 START 的區（例如 7F-B），直接回傳單段
+  const targetWps = getZoneWps(cleanTargetZone)
+  const localStart = targetWps.find(w => w.type === 'START')
+  if (localStart) {
+    const startPt = { x: Number(localStart.x), y: Number(localStart.y) }
+    const segPath = findRoutePathOnZone(startPt, targetPt, getZoneRoutes(cleanTargetZone))
+    if (!segPath) return null
+    return {
+      isCrossZone: false,
+      totalOneWayM: segPath.distanceM,
+      totalRoundTripM: Number((segPath.distanceM * 2).toFixed(1)),
+      segments: [{
+        floor: targetFloor,
+        zoneId: cleanTargetZone,
+        fromLabel: localStart.name || '出發地',
+        toLabel: targetLabel,
+        distanceM: segPath.distanceM,
+        start: segPath.start,
+        end: segPath.end,
+        points: segPath.points
+      }]
+    }
+  }
+
+  // 2. 跨區：找出 7F-B 出發地，以及兩區的對應傳送門
+  const originWp = allWps.find(w => w.type === 'START') || { zoneId: '7F-B', floor: '7F', name: '7F-B 出發地', x: 52, y: 30 }
+  const originZoneId = String(originWp.zoneId || '7F-B').replace(/-STORAGE$/, '')
+  const originFloor = originWp.floor || '7F'
+
+  // 找目標區內「往B區」的傳送門，挑離 targetPt 最近的一個
+  const targetPortalsToB = targetWps.filter(w => /往\s*B\s*區|B\s*區/.test(String(w.name || '')))
+  const targetEntryPortal = targetPortalsToB.sort((a, b) =>
+    Math.hypot(Number(a.x) - targetPt.x, Number(a.y) - targetPt.y) -
+    Math.hypot(Number(b.x) - targetPt.x, Number(b.y) - targetPt.y)
+  )[0] || targetWps.find(w => w.type === 'ELEVATOR') || targetWps.find(w => w.type === 'PACK_SMALL' || w.type === 'PACK_LARGE')
+
+  if (!targetEntryPortal) return null
+
+  const segments = []
+  let totalOneWayM = 0
+
+  // 嘗試抓取「編號相同」的起點區對應出口門（例如 往B區4 <-> 往A區4）
+  const chMatch = String(targetEntryPortal.name || '').match(/(\d+)\s*$/)
+  const channelNo = chMatch ? chMatch[1] : ''
+  const targetArea = cleanTargetZone.split('-').find(p => ['A', 'B', 'C', 'D'].includes(p)) || ''
+  const originWps = getZoneWps(originZoneId)
+
+  const originExitPortal = originWps.find(w => {
+    const nm = String(w.name || '')
+    const matchArea = targetArea && new RegExp(`往\\s*${targetArea}\\s*區`).test(nm)
+    const matchCh = !channelNo || nm.endsWith(channelNo)
+    return matchArea && matchCh
+  }) || originWps.find(w => w.type === 'ELEVATOR')
+
+  // 第一段：7F-B 出發地 -> 7F-B 出口門／電梯
+  if (originExitPortal) {
+    const s1 = findRoutePathOnZone(
+      { x: Number(originWp.x), y: Number(originWp.y) },
+      { x: Number(originExitPortal.x), y: Number(originExitPortal.y) },
+      getZoneRoutes(originZoneId)
+    )
+    if (s1) {
+      totalOneWayM += s1.distanceM
+      segments.push({
+        floor: originFloor,
+        zoneId: originZoneId,
+        fromLabel: originWp.name || '7F-B 出發地',
+        toLabel: originExitPortal.name || '跨區出口',
+        distanceM: s1.distanceM,
+        start: s1.start,
+        end: s1.end,
+        points: s1.points
+      })
+    }
+  }
+
+  // 第二段：目標區入口門 -> 目標儲位
+  const s2 = findRoutePathOnZone(
+    { x: Number(targetEntryPortal.x), y: Number(targetEntryPortal.y) },
+    targetPt,
+    getZoneRoutes(cleanTargetZone)
+  )
+  if (s2) {
+    totalOneWayM += s2.distanceM
+    segments.push({
+      floor: targetFloor,
+      zoneId: cleanTargetZone,
+      fromLabel: targetEntryPortal.name || '跨區入口',
+      toLabel: targetLabel,
+      distanceM: s2.distanceM,
+      start: s2.start,
+      end: s2.end,
+      points: s2.points
+    })
+  }
+
+  if (segments.length === 0) return null
+  totalOneWayM = Number(totalOneWayM.toFixed(1))
+  return {
+    isCrossZone: segments.length > 1,
+    totalOneWayM,
+    totalRoundTripM: Number((totalOneWayM * 2).toFixed(1)),
+    segments
+  }
+}

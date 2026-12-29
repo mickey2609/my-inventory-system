@@ -307,6 +307,31 @@
 
     <div v-if="!isStandaloneSummary" class="fp-workspace" :class="{ 'inspector-hidden': !showInspector, 'sandbox-wide': mapColorMode === 'PLANNING_SANDBOX' && showInspector }">
       <div class="fp-canvas-wrapper">
+        <!-- 🧭 方案一：跨區／跨樓層分段路線膠囊條 -->
+        <div
+          v-if="crossZonePreviewRoute && crossZonePreviewRoute.segments.length > 0"
+          class="cross-zone-route-bar"
+        >
+          <span class="text-yellow font-bold">
+            🚶 單趟 {{ crossZonePreviewRoute.totalOneWayM }}m / 往返 {{ crossZonePreviewRoute.totalRoundTripM }}m：
+          </span>
+          <template v-for="(seg, sIdx) in crossZonePreviewRoute.segments" :key="`seg-${sIdx}`">
+            <span v-if="sIdx > 0" class="text-dim">➔</span>
+            <el-button
+              size="mini"
+              :type="currentZoneObj?.id?.startsWith(seg.zoneId) ? 'warning' : 'default'"
+              :plain="!currentZoneObj?.id?.startsWith(seg.zoneId)"
+              style="padding: 3px 8px;"
+              @click="jumpToPreviewSegment(seg)"
+            >
+              {{ seg.zoneId }}：{{ seg.fromLabel }} → {{ seg.toLabel }}（{{ seg.distanceM }}m）
+            </el-button>
+          </template>
+          <el-button size="mini" type="primary" plain style="padding: 3px 8px;" @click="showFullRouteModal = true">
+            🗺️ 完整步驟
+          </el-button>
+        </div>
+
         <button v-if="!showInspector" type="button" class="reopen-inspector-btn" @click="showInspector = true">
           ◀ 展開右側面板
         </button>
@@ -393,7 +418,7 @@
 
               <!-- 本區手繪撿貨路線折線層 -->
               <svg
-                v-if="(visibleLayers.includes('MAIN_ROUTE') || visibleLayers.includes('SHORTCUT') || mapToolMode === 'DRAW_ROUTE' || editingRouteId) && (currentZoneRoutes.length > 0 || drawingRouteDraft.points.length > 0)"
+                v-if="(visibleLayers.includes('MAIN_ROUTE') || visibleLayers.includes('SHORTCUT') || visibleLayers.includes('PREVIEW_ROUTE') || mapToolMode === 'DRAW_ROUTE' || editingRouteId) && (currentZoneRoutes.length > 0 || drawingRouteDraft.points.length > 0)"
                 class="fp-route-svg-layer"
                 :style="{ width: `${currentFloorCanvas.width}px`, height: `${currentFloorCanvas.height}px` }"
                 :viewBox="`0 0 ${currentFloorCanvas.width} ${currentFloorCanvas.height}`"
@@ -504,8 +529,8 @@
                   </text>
                 </g>
 
-                <!-- 🖱️ 點選單段儲位時，高亮顯示走到該儲位的黃色動態預覽路徑 -->
-                <g v-if="selectedRackPreviewPath && selectedRackPreviewPath.pointsStr" style="pointer-events: none;">
+                <!-- 🖱️ 點選單段儲位時，高亮顯示走到該儲位的黃色動態預覽路徑（獨立圖層控制） -->
+                <g v-if="visibleLayers.includes('PREVIEW_ROUTE') && selectedRackPreviewPath && selectedRackPreviewPath.pointsStr" style="pointer-events: none;">
                   <polyline
                     :points="selectedRackPreviewPath.pointsStr"
                     fill="none"
@@ -920,6 +945,28 @@
       </template>
     </el-dialog>
 
+    <!-- 🗺️ 方案三：跨區／跨樓層完整路線步驟總覽彈窗 -->
+    <el-dialog v-model="showFullRouteModal" title="🗺️ 完整行走路線與分段距離總覽" width="560px" append-to-body>
+      <div v-if="crossZonePreviewRoute" style="display: flex; flex-direction: column; gap: 10px; font-size: 13px;">
+        <div style="display: flex; justify-content: space-between; background: rgba(15,23,42,0.7); padding: 8px 12px; border-radius: 6px; border: 1px solid #334155;">
+          <span>總單趟距離：<strong class="text-yellow">{{ crossZonePreviewRoute.totalOneWayM }} m</strong></span>
+          <span>總往返距離：<strong class="text-blue">{{ crossZonePreviewRoute.totalRoundTripM }} m</strong></span>
+          <span>共經過：<strong class="text-green">{{ crossZonePreviewRoute.segments.length }} 個區域</strong></span>
+        </div>
+        <el-steps direction="vertical" :active="crossZonePreviewRoute.segments.length" finish-status="success">
+          <el-step
+            v-for="(seg, idx) in crossZonePreviewRoute.segments"
+            :key="`mseg-${idx}`"
+            :title="`第 ${idx + 1} 段｜${seg.zoneId}（${seg.distanceM} m）`"
+            :description="`${seg.fromLabel} ➔ ${seg.toLabel}`"
+          />
+        </el-steps>
+      </div>
+      <template #footer>
+        <el-button size="small" type="primary" @click="showFullRouteModal = false">關閉</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 拆出來的兩個大彈窗元件 -->
     <FloorplanModals
       :segment-items-modal="segmentItemsModal"
@@ -947,7 +994,8 @@ import {
   snapOrthoPoint,
   resolvePortalTarget,
   calcNodeMotionMetrics,
-  findRoutePathOnZone
+  findRoutePathOnZone,
+  buildCrossZonePreviewRoute
 } from '../../utils/floorplanRouteHelper.js'
 import FloorplanInspector from './FloorplanInspector.vue'
 import FloorplanModals from './FloorplanModals.vue'
@@ -983,6 +1031,7 @@ export default {
       mapZoom: 1.15,
       autoWideAisle: true,
       _cachedCanvasNodes: null,
+      showFullRouteModal: false,
       showRouteSummaryModal: false,
       summaryActiveTab: 'ROUTES',
       waypointSummaryFilterType: 'ALL',
@@ -1002,11 +1051,12 @@ export default {
       layerOptions: [
         { value: 'MAIN_ROUTE', label: '🔵 主撿貨路線' },
         { value: 'SHORTCUT', label: '🟣 虛路線' },
+        { value: 'PREVIEW_ROUTE', label: '🟡 預覽黃色路線' },
         { value: 'PORTAL', label: '🌀 跨區傳送門' },
         { value: 'WAYPOINT', label: '🚩 出發／出貨／集貨點' },
         { value: 'ELEVATOR', label: '🛗 電梯點位' }
       ],
-      visibleLayers: ['MAIN_ROUTE', 'SHORTCUT', 'PORTAL', 'WAYPOINT', 'ELEVATOR'],
+      visibleLayers: ['MAIN_ROUTE', 'SHORTCUT', 'PREVIEW_ROUTE', 'PORTAL', 'WAYPOINT', 'ELEVATOR'],
       showShortcutHelp: false,
       shortcutPos: null,
       draggingShortcut: null,
@@ -1093,6 +1143,23 @@ export default {
       if (this.mapToolMode === 'DRAW_ROUTE') return 0.62
       if (this.mapZoom > 1.0) return Math.max(0.6, Number((1 - (this.mapZoom - 1.0) * 0.35).toFixed(2)))
       return 1
+    },
+    crossZonePreviewRoute() {
+      if (this.mapToolMode !== 'SELECT' || this.editingRouteId || this.selectedMapRacks.length !== 1) return null
+      const rk = this.selectedMapRacks[0]
+      if (!rk || !rk.isRack) return null
+      const px = this.currentZoneObj?.pxPerM || 20
+      const targetPt = {
+        x: (rk.left + rk.width / 2 - 36) / px,
+        y: (rk.top + rk.height / 2 - 36) / px
+      }
+      return buildCrossZonePreviewRoute({
+        targetZoneId: this.currentZoneObj?.id || '',
+        targetFloor: this.currentRuleFloorKey || this.selectedMapFloor,
+        targetPt,
+        targetLabel: rk.label || rk.xCode,
+        modeSettings: this.modeSettings
+      })
     },
     selectedRackPreviewPath() {
       if (this.mapToolMode !== 'SELECT' || this.editingRouteId || this.selectedMapRacks.length !== 1) return null
@@ -1694,6 +1761,17 @@ export default {
     window.removeEventListener('keydown', this.onGlobalKeyDown)
   },
   methods: {
+    jumpToPreviewSegment(seg) {
+      if (!seg) return
+      const baseFl = String(seg.floor || '').startsWith('2F') ? '2F' : String(seg.floor || '')
+      if (baseFl && baseFl !== this.selectedMapFloor) {
+        this.selectMapFloor(baseFl)
+      }
+      if (seg.zoneId && seg.zoneId !== (this.currentZoneObj?.id || '').replace(/-STORAGE$/, '')) {
+        this.selectMapZone(seg.zoneId)
+      }
+      ElMessage.info(`已切換至【${seg.zoneId}】檢視該段路線（${seg.distanceM} m）`)
+    },
     openStandaloneRouteSummary() {
       const url = new URL(window.location.href)
       url.searchParams.set('routeSummary', '1')
@@ -2732,6 +2810,22 @@ export default {
 .compact-fp-toolbar { padding: 6px 10px !important; gap: 6px !important; flex-shrink: 0; }
 .fp-single-bar, .fp-bar-group { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .fp-route-tool-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; background: rgba(15, 23, 42, 0.92); padding: 5px 10px; border-radius: 6px; border: 1px dashed #38bdf8; }
+.cross-zone-route-bar {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  z-index: 42;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid #facc15;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
 .fp-route-svg-layer { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 15; }
 .fp-route-hit-area { pointer-events: stroke; cursor: pointer; }
 text.fp-route-hit-area { pointer-events: auto; }
