@@ -136,6 +136,135 @@ export function resolvePortalTarget(wp, curFloor, rawCurZoneId, curArea) {
 }
 
 /**
+ * 計算點 (px, py) 到線段 (ax, ay)-(bx, by) 的最近投影點與距離
+ */
+function closestPointOnSegment(px, py, ax, ay, bx, by) {
+  const abx = bx - ax
+  const aby = by - ay
+  const lenSq = abx * abx + aby * aby
+  if (lenSq < 1e-9) {
+    return { x: ax, y: ay, dist: Math.hypot(px - ax, py - ay) }
+  }
+  const t = Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq))
+  const cx = ax + t * abx
+  const cy = ay + t * aby
+  return { x: cx, y: cy, dist: Math.hypot(px - cx, py - cy) }
+}
+
+/**
+ * 沿著本區手繪路線（主路線＋粉紅虛線）計算從起點到目標點的最短路徑與真實距離
+ * 回傳 { start, end, points, distanceM }，若無法連通則回傳 null
+ */
+export function findRoutePathOnZone(startPt, targetPt, zoneRoutes = []) {
+  const routes = (zoneRoutes || []).filter(r => Array.isArray(r.points) && r.points.length >= 2)
+  if (!startPt || !targetPt || routes.length === 0) return null
+
+  const nodes = []
+  const edges = new Map()
+  const addNode = (x, y) => {
+    const i = nodes.findIndex(n => Math.hypot(n.x - x, n.y - y) < 0.8)
+    if (i !== -1) return i
+    const idx = nodes.length
+    nodes.push({ x: Number(x.toFixed(2)), y: Number(y.toFixed(2)) })
+    edges.set(idx, [])
+    return idx
+  }
+  const addEdge = (a, b) => {
+    if (a === b) return
+    if (edges.get(a).some(e => e.to === b)) return
+    const w = Math.hypot(nodes[b].x - nodes[a].x, nodes[b].y - nodes[a].y)
+    edges.get(a).push({ to: b, w })
+    edges.get(b).push({ to: a, w })
+  }
+
+  const segs = []
+  routes.forEach(rt => {
+    for (let i = 0; i < rt.points.length - 1; i++) {
+      const a = { x: Number(rt.points[i].x), y: Number(rt.points[i].y) }
+      const b = { x: Number(rt.points[i + 1].x), y: Number(rt.points[i + 1].y) }
+      if (Math.hypot(b.x - a.x, b.y - a.y) > 0.05) segs.push({ a, b })
+    }
+  })
+
+  const getInter = (s1, s2) => {
+    const x1 = s1.a.x, y1 = s1.a.y, x2 = s1.b.x, y2 = s1.b.y
+    const x3 = s2.a.x, y3 = s2.a.y, x4 = s2.b.x, y4 = s2.b.y
+    const d = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4)
+    if (Math.abs(d) < 1e-6) return null
+    const t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / d
+    const u = -((x1 - x2) * (y1 - y3) - (y1 - y2) * (x1 - x3)) / d
+    return (t >= -0.02 && t <= 1.02 && u >= -0.02 && u <= 1.02)
+      ? { x: x1 + t * (x2 - x1), y: y1 + t * (y2 - y1) }
+      : null
+  }
+
+  segs.forEach((s, i) => {
+    const pts = [s.a, s.b]
+    segs.forEach((o, j) => {
+      if (i !== j) {
+        const p = getInter(s, o)
+        if (p) pts.push(p)
+      }
+    })
+    pts.sort((p1, p2) => Math.hypot(p1.x - s.a.x, p1.y - s.a.y) - Math.hypot(p2.x - s.a.x, p2.y - s.a.y))
+    for (let k = 0; k < pts.length - 1; k++) {
+      addEdge(addNode(pts[k].x, pts[k].y), addNode(pts[k + 1].x, pts[k + 1].y))
+    }
+  })
+
+  for (let i = 0; i < nodes.length; i++) {
+    for (let j = i + 1; j < nodes.length; j++) {
+      if (Math.hypot(nodes[j].x - nodes[i].x, nodes[j].y - nodes[i].y) <= 1.5) addEdge(i, j)
+    }
+  }
+
+  const findNearest = (pt) => {
+    let best = 0, minD = Infinity
+    nodes.forEach((n, idx) => {
+      const d = Math.hypot(n.x - pt.x, n.y - pt.y)
+      if (d < minD) { minD = d; best = idx }
+    })
+    return best
+  }
+
+  const sIdx = findNearest(startPt)
+  const eIdx = findNearest(targetPt)
+  const dist = new Array(nodes.length).fill(Infinity)
+  const prev = new Array(nodes.length).fill(-1)
+  const vis = new Array(nodes.length).fill(false)
+  dist[sIdx] = 0
+
+  for (let step = 0; step < nodes.length; step++) {
+    let u = -1, best = Infinity
+    for (let i = 0; i < nodes.length; i++) {
+      if (!vis[i] && dist[i] < best) { best = dist[i]; u = i }
+    }
+    if (u === -1 || u === eIdx) break
+    vis[u] = true
+    for (const e of (edges.get(u) || [])) {
+      if (dist[u] + e.w < dist[e.to]) { dist[e.to] = dist[u] + e.w; prev[e.to] = u }
+    }
+  }
+  if (dist[eIdx] === Infinity) return null
+
+  const chain = []
+  for (let at = eIdx; at !== -1; at = prev[at]) chain.push(nodes[at])
+  chain.reverse()
+
+  const points = [{ x: startPt.x, y: startPt.y }, ...chain, { x: targetPt.x, y: targetPt.y }]
+  let distanceM = 0
+  for (let i = 1; i < points.length; i++) {
+    distanceM += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
+  }
+  return {
+    start: { x: startPt.x, y: startPt.y },
+    end: { x: targetPt.x, y: targetPt.y },
+    points,
+    distanceM: Number(distanceM.toFixed(1))
+  }
+}
+
+/**
  * 計算單一貨架的動線距離、預估往返秒數與黃金區分級
  */
 export function calcNodeMotionMetrics({
@@ -194,47 +323,20 @@ export function calcNodeMotionMetrics({
     const mainRoutes = zoneRoutes
       .filter(r => r.routeType !== 'SHORTCUT')
       .sort((a, b) => (Number(a.order) || 999) - (Number(b.order) || 999))
-    const shortcutRoutes = zoneRoutes.filter(r => r.routeType === 'SHORTCUT')
     let totalWalkM = 0
 
     if (mainRoutes.length > 0) {
-      const rt = mainRoutes[0]
-      let bestIdx = 0
-      let minSnapDist = Infinity
-      rt.points.forEach((p, idx) => {
-        const d = Math.abs(p.x - targetX) + Math.abs(p.y - targetY)
-        if (d < minSnapDist) {
-          minSnapDist = d
-          bestIdx = idx
-        }
-      })
-      let pathBefore = 0
-      for (let i = 1; i <= bestIdx; i++) {
-        pathBefore += Math.abs(rt.points[i].x - rt.points[i - 1].x) + Math.abs(rt.points[i].y - rt.points[i - 1].y)
-      }
-      let pathAfter = 0
-      for (let i = bestIdx + 1; i < rt.points.length; i++) {
-        pathAfter += Math.abs(rt.points[i].x - rt.points[i - 1].x) + Math.abs(rt.points[i].y - rt.points[i - 1].y)
-      }
-      totalWalkM = pathBefore + minSnapDist * 2 + pathAfter
-
-      shortcutRoutes.forEach(sc => {
-        if (sc.points.length >= 2) {
-          const sA = sc.points[0]
-          const sB = sc.points[sc.points.length - 1]
-          const scLen = Math.abs(sB.x - sA.x) + Math.abs(sB.y - sA.y)
-          const startPt = rt.points[0]
-          const endPt = rt.points[rt.points.length - 1]
-          const viaAtoB = Math.abs(startPt.x - sA.x) + Math.abs(startPt.y - sA.y) + scLen + Math.abs(sB.x - targetX) + Math.abs(sB.y - targetY) + Math.abs(endPt.x - targetX) + Math.abs(endPt.y - targetY)
-          const viaBtoA = Math.abs(startPt.x - sB.x) + Math.abs(startPt.y - sB.y) + scLen + Math.abs(sA.x - targetX) + Math.abs(sA.y - targetY) + Math.abs(endPt.x - targetX) + Math.abs(endPt.y - targetY)
-          totalWalkM = Math.min(totalWalkM, viaAtoB, viaBtoA)
-        }
-      })
-
-      if (isLoopMode && rt.points.length >= 2) {
-        const firstPt = rt.points[0]
-        const lastPt = rt.points[rt.points.length - 1]
-        totalWalkM += Math.abs(lastPt.x - firstPt.x) + Math.abs(lastPt.y - firstPt.y)
+      const localStartWp = allWps.find(w => w.type === 'START' && w.zoneId === zId)
+        || allWps.find(w => (w.type === 'PACK_SMALL' || w.type === 'PACK_LARGE') && w.zoneId === zId)
+        || allWps.find(w => w.type === 'ELEVATOR' && w.zoneId === zId)
+      const sPt = localStartWp
+        ? { x: Number(localStartWp.x), y: Number(localStartWp.y) }
+        : { x: Number(mainRoutes[0].points[0].x), y: Number(mainRoutes[0].points[0].y) }
+      const shortest = findRoutePathOnZone(sPt, { x: targetX, y: targetY }, zoneRoutes)
+      if (shortest) {
+        totalWalkM = shortest.distanceM * 2
+      } else {
+        totalWalkM = (Math.abs(targetX - sPt.x) + Math.abs(targetY - sPt.y)) * 2
       }
     } else {
       const zonePenalty = (z) => (z.includes('-B') ? 35 : (z.includes('-C') ? 70 : (z.includes('-D') ? 105 : 0)))
@@ -256,22 +358,6 @@ export function calcNodeMotionMetrics({
     ? '🥇 T1頂級黃金'
     : (roundTripSec < 120 ? '🥈 T2次級黃金' : (roundTripSec < 180 ? '🥉 T3一般區' : '📦 T4遠端區'))
   return { roundTripM, roundTripSec, tier }
-}
-
-/**
- * 計算點 (px, py) 到線段 (ax, ay)-(bx, by) 的最近投影點與距離
- */
-function closestPointOnSegment(px, py, ax, ay, bx, by) {
-  const abx = bx - ax
-  const aby = by - ay
-  const lenSq = abx * abx + aby * aby
-  if (lenSq < 1e-9) {
-    return { x: ax, y: ay, dist: Math.hypot(px - ax, py - ay) }
-  }
-  const t = Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq))
-  const cx = ax + t * abx
-  const cy = ay + t * aby
-  return { x: cx, y: cy, dist: Math.hypot(px - cx, py - cy) }
 }
 
 /**
@@ -301,7 +387,6 @@ export function calcBinPickingPosition(binCode, rackGeom, zoneRoutes = []) {
   const m = String(binCode || '').trim().toUpperCase().match(/^80([A-Z0-9]{2,5}?)(\d{2,3})([A-Z]?)$/)
   const yCode = m ? parseInt(m[2], 10) : 0
 
-  // 解析貨架 label 裡的 Y 座號起迄（例如 80L01001A~020C -> 1 ~ 20）
   let yStart = 1, yEnd = 20
   const rm = String(rackGeom?.label || '').toUpperCase().match(/(\d{2,3})[A-Z]?~(\d{2,3})/)
   if (rm) {
@@ -318,7 +403,6 @@ export function calcBinPickingPosition(binCode, rackGeom, zoneRoutes = []) {
   const rw = Number(rackGeom?.w ?? 1)
   const rh = Number(rackGeom?.h ?? 1)
 
-  // 直向貨架 (h > w) 沿 Y 軸插值；橫向貨架沿 X 軸插值
   const px = rh > rw ? rx + rw / 2 : rx + rw * ratio
   const py = rh > rw ? ry + rh * ratio : ry + rh / 2
 

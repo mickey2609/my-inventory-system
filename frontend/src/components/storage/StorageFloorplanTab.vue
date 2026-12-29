@@ -504,6 +504,42 @@
                   </text>
                 </g>
 
+                <!-- 🖱️ 點選單段儲位時，高亮顯示走到該儲位的黃色動態預覽路徑 -->
+                <g v-if="selectedRackPreviewPath && selectedRackPreviewPath.pointsStr" style="pointer-events: none;">
+                  <polyline
+                    :points="selectedRackPreviewPath.pointsStr"
+                    fill="none"
+                    stroke="rgba(250, 204, 21, 0.35)"
+                    stroke-width="9"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <polyline
+                    :points="selectedRackPreviewPath.pointsStr"
+                    fill="none"
+                    stroke="#facc15"
+                    stroke-width="4.2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <circle
+                    :cx="36 + selectedRackPreviewPath.start.x * (currentZoneObj?.pxPerM || 20)"
+                    :cy="36 + selectedRackPreviewPath.start.y * (currentZoneObj?.pxPerM || 20)"
+                    r="5.5"
+                    fill="#22c55e"
+                    stroke="#ffffff"
+                    stroke-width="1.8"
+                  />
+                  <circle
+                    :cx="36 + selectedRackPreviewPath.end.x * (currentZoneObj?.pxPerM || 20)"
+                    :cy="36 + selectedRackPreviewPath.end.y * (currentZoneObj?.pxPerM || 20)"
+                    r="6"
+                    fill="#facc15"
+                    stroke="#0f172a"
+                    stroke-width="2"
+                  />
+                </g>
+
                 <g v-if="drawingRouteDraft.points.length > 0">
                   <polyline :points="formatRouteSvgPoints(drawingPreviewPoints)" fill="none" :stroke="drawingRouteDraft.routeType === 'SHORTCUT' ? '#e879f9' : '#4ade80'" stroke-width="3" stroke-dasharray="6,4" :marker-end="drawingRouteDraft.routeType === 'SHORTCUT' ? undefined : 'url(#fpRouteArrow)'" />
                   <circle v-for="(pt, pIdx) in drawingRouteDraft.points" :key="`draft-p-${pIdx}`" :cx="36 + pt.x * (currentZoneObj?.pxPerM || 20)" :cy="36 + pt.y * (currentZoneObj?.pxPerM || 20)" r="4.5" :fill="drawingRouteDraft.routeType === 'SHORTCUT' ? '#e879f9' : '#4ade80'" stroke="#0f172a" stroke-width="1.5" />
@@ -521,7 +557,7 @@
                 </g>
               </svg>
 
-              <!-- 本區動線節點標記（自動將舊資料中符合傳送門規則的點位強制渲染為紫底＋🔀） -->
+              <!-- 本區動線節點標記 -->
               <div
                 v-for="wp in currentZoneWaypoints"
                 v-show="isWaypointVisible(wp) || mapToolMode !== 'SELECT'"
@@ -910,7 +946,8 @@ import {
   snapToNearbyRouteSegment,
   snapOrthoPoint,
   resolvePortalTarget,
-  calcNodeMotionMetrics
+  calcNodeMotionMetrics,
+  findRoutePathOnZone
 } from '../../utils/floorplanRouteHelper.js'
 import FloorplanInspector from './FloorplanInspector.vue'
 import FloorplanModals from './FloorplanModals.vue'
@@ -1056,6 +1093,33 @@ export default {
       if (this.mapToolMode === 'DRAW_ROUTE') return 0.62
       if (this.mapZoom > 1.0) return Math.max(0.6, Number((1 - (this.mapZoom - 1.0) * 0.35).toFixed(2)))
       return 1
+    },
+    selectedRackPreviewPath() {
+      if (this.mapToolMode !== 'SELECT' || this.editingRouteId || this.selectedMapRacks.length !== 1) return null
+      const rk = this.selectedMapRacks[0]
+      if (!rk || !rk.isRack) return null
+      const px = this.currentZoneObj?.pxPerM || 20
+      const targetPt = {
+        x: (rk.left + rk.width / 2 - 36) / px,
+        y: (rk.top + rk.height / 2 - 36) / px
+      }
+      const routes = this.currentZoneRoutes || []
+      if (routes.length === 0) return null
+      const wps = this.currentZoneWaypoints || []
+      const startWp = wps.find(w => w.type === 'START')
+        || wps.find(w => w.type === 'PACK_SMALL' || w.type === 'PACK_LARGE')
+        || wps.find(w => w.type === 'ELEVATOR')
+      const mainRt = routes.find(r => r.routeType !== 'SHORTCUT') || routes[0]
+      const startPt = startWp
+        ? { x: Number(startWp.x), y: Number(startWp.y) }
+        : { x: Number(mainRt.points[0].x), y: Number(mainRt.points[0].y) }
+
+      const pathRes = findRoutePathOnZone(startPt, targetPt, routes)
+      if (!pathRes) return null
+      return {
+        ...pathRes,
+        pointsStr: pathRes.points.map(p => `${36 + p.x * px},${36 + p.y * px}`).join(' ')
+      }
     },
     drawingPreviewPoints() {
       const pts = this.drawingRouteDraft.points || []
