@@ -309,13 +309,13 @@
       <div class="fp-canvas-wrapper">
         <!-- 🧭 方案一：跨區／跨樓層分段路線膠囊條 -->
         <div
-          v-if="crossZonePreviewRoute && crossZonePreviewRoute.segments.length > 0"
+          v-if="activeCrossZoneRoute && activeCrossZoneRoute.segments.length > 0"
           class="cross-zone-route-bar"
         >
           <span class="text-yellow font-bold">
-            🚶 單趟 {{ crossZonePreviewRoute.totalOneWayM }}m / 往返 {{ crossZonePreviewRoute.totalRoundTripM }}m：
+            🚶 單趟 {{ activeCrossZoneRoute.totalOneWayM }}m / 往返 {{ activeCrossZoneRoute.totalRoundTripM }}m：
           </span>
-          <template v-for="(seg, sIdx) in crossZonePreviewRoute.segments" :key="`seg-${sIdx}`">
+          <template v-for="(seg, sIdx) in activeCrossZoneRoute.segments" :key="`seg-${sIdx}`">
             <span v-if="sIdx > 0" class="text-dim">➔</span>
             <el-button
               size="mini"
@@ -418,7 +418,7 @@
 
               <!-- 本區手繪撿貨路線折線層 -->
               <svg
-                v-if="(visibleLayers.includes('MAIN_ROUTE') || visibleLayers.includes('SHORTCUT') || visibleLayers.includes('PREVIEW_ROUTE') || mapToolMode === 'DRAW_ROUTE' || editingRouteId) && (currentZoneRoutes.length > 0 || drawingRouteDraft.points.length > 0)"
+                v-if="(visibleLayers.includes('MAIN_ROUTE') || visibleLayers.includes('SHORTCUT') || visibleLayers.includes('PREVIEW_ROUTE') || mapToolMode === 'DRAW_ROUTE' || editingRouteId) && (currentZoneRoutes.length > 0 || drawingRouteDraft.points.length > 0 || selectedRackPreviewPath)"
                 class="fp-route-svg-layer"
                 :style="{ width: `${currentFloorCanvas.width}px`, height: `${currentFloorCanvas.height}px` }"
                 :viewBox="`0 0 ${currentFloorCanvas.width} ${currentFloorCanvas.height}`"
@@ -947,15 +947,15 @@
 
     <!-- 🗺️ 方案三：跨區／跨樓層完整路線步驟總覽彈窗 -->
     <el-dialog v-model="showFullRouteModal" title="🗺️ 完整行走路線與分段距離總覽" width="560px" append-to-body>
-      <div v-if="crossZonePreviewRoute" style="display: flex; flex-direction: column; gap: 10px; font-size: 13px;">
+      <div v-if="activeCrossZoneRoute" style="display: flex; flex-direction: column; gap: 10px; font-size: 13px;">
         <div style="display: flex; justify-content: space-between; background: rgba(15,23,42,0.7); padding: 8px 12px; border-radius: 6px; border: 1px solid #334155;">
-          <span>總單趟距離：<strong class="text-yellow">{{ crossZonePreviewRoute.totalOneWayM }} m</strong></span>
-          <span>總往返距離：<strong class="text-blue">{{ crossZonePreviewRoute.totalRoundTripM }} m</strong></span>
-          <span>共經過：<strong class="text-green">{{ crossZonePreviewRoute.segments.length }} 個區域</strong></span>
+          <span>總單趟距離：<strong class="text-yellow">{{ activeCrossZoneRoute.totalOneWayM }} m</strong></span>
+          <span>總往返距離：<strong class="text-blue">{{ activeCrossZoneRoute.totalRoundTripM }} m</strong></span>
+          <span>共經過：<strong class="text-green">{{ activeCrossZoneRoute.segments.length }} 個區域</strong></span>
         </div>
-        <el-steps direction="vertical" :active="crossZonePreviewRoute.segments.length" finish-status="success">
+        <el-steps direction="vertical" :active="activeCrossZoneRoute.segments.length" finish-status="success">
           <el-step
-            v-for="(seg, idx) in crossZonePreviewRoute.segments"
+            v-for="(seg, idx) in activeCrossZoneRoute.segments"
             :key="`mseg-${idx}`"
             :title="`第 ${idx + 1} 段｜${seg.zoneId}（${seg.distanceM} m）`"
             :description="`${seg.fromLabel} ➔ ${seg.toLabel}`"
@@ -1032,6 +1032,7 @@ export default {
       autoWideAisle: true,
       _cachedCanvasNodes: null,
       showFullRouteModal: false,
+      lockedPreviewRoute: null,
       showRouteSummaryModal: false,
       summaryActiveTab: 'ROUTES',
       waypointSummaryFilterType: 'ALL',
@@ -1161,7 +1162,27 @@ export default {
         modeSettings: this.modeSettings
       })
     },
+    activeCrossZoneRoute() {
+      return this.lockedPreviewRoute || this.crossZonePreviewRoute
+    },
     selectedRackPreviewPath() {
+      // 1. 若正在跨區／跨樓層檢視，直接取出對應當前區域 (zoneId) 的那一段黃色路線來畫！
+      const curZoneClean = (this.currentZoneObj?.id || '').replace(/-STORAGE$/, '')
+      const activeRoute = this.lockedPreviewRoute || this.crossZonePreviewRoute
+      if (activeRoute && Array.isArray(activeRoute.segments)) {
+        const seg = activeRoute.segments.find(s => s.zoneId === curZoneClean)
+        if (seg && Array.isArray(seg.points) && seg.points.length >= 2) {
+          const px = this.currentZoneObj?.pxPerM || 20
+          return {
+            start: seg.start,
+            end: seg.end,
+            points: seg.points,
+            distanceM: seg.distanceM,
+            pointsStr: seg.points.map(p => `${36 + p.x * px},${36 + p.y * px}`).join(' ')
+          }
+        }
+      }
+
       if (this.mapToolMode !== 'SELECT' || this.editingRouteId || this.selectedMapRacks.length !== 1) return null
       const rk = this.selectedMapRacks[0]
       if (!rk || !rk.isRack) return null
@@ -1173,7 +1194,6 @@ export default {
       const routes = this.currentZoneRoutes || []
       if (routes.length === 0) return null
       const wps = this.currentZoneWaypoints || []
-      // 1. 本區有出發地就用出發地；2. 沒有的話，優先找「往B區」傳送門（取離目標最近的門）
       const bPortals = wps.filter(w => {
         const pt = this.resolvePortalTarget(w)
         return pt && String(pt.zoneId || '').includes('-B')
@@ -1763,12 +1783,17 @@ export default {
   methods: {
     jumpToPreviewSegment(seg) {
       if (!seg) return
+      // 先鎖定目前的跨區／跨樓層預覽路線，避免切換區域時被清空
+      if (this.crossZonePreviewRoute) {
+        this.lockedPreviewRoute = this.crossZonePreviewRoute
+      }
       const baseFl = String(seg.floor || '').startsWith('2F') ? '2F' : String(seg.floor || '')
       if (baseFl && baseFl !== this.selectedMapFloor) {
-        this.selectMapFloor(baseFl)
+        this.selectedMapFloor = baseFl
+        this.selectedZoneId = FLOOR_MODULES[baseFl]?.zones?.[0]?.id || ''
       }
       if (seg.zoneId && seg.zoneId !== (this.currentZoneObj?.id || '').replace(/-STORAGE$/, '')) {
-        this.selectMapZone(seg.zoneId)
+        this.selectedZoneId = seg.zoneId
       }
       ElMessage.info(`已切換至【${seg.zoneId}】檢視該段路線（${seg.distanceM} m）`)
     },
@@ -2743,13 +2768,14 @@ export default {
     getSubOptionsByType(t) { return t === 'GROUP' ? (this.modeSettings.sku_groups || []).filter(g => g?.name).map(g => ({ value: `GROUP:${g.name}`, label: `${g.name} (${(g.skus || []).length}品)` })) : (t === 'ZONE' ? (this.lookupOptions.zones || []).map(z => ({ value: z.token, label: z.label })) : (t === 'CAT' ? (this.lookupOptions.categories || []).map(c => ({ value: c.token, label: c.label })) : [])) },
     detectTargetType(targets) { const f = String((Array.isArray(targets) && targets[0]) || ''); return f.startsWith('GROUP:') ? 'GROUP' : (f.startsWith('ZONE:') ? 'ZONE' : (f.startsWith('CAT:') ? 'CAT' : 'NONE')) },
     formatTargetToken(tok) { const s = String(tok || ''); if (s.startsWith('GROUP:')) return `🏷️ ${s.slice(6)}`; if (s.startsWith('ZONE:')) { const [c, n] = s.slice(5).split('|'); return c && n ? `區:${c}-${n}` : `區:${c || n}` } if (s.startsWith('CAT:')) { const [c, n] = s.slice(4).split('|'); return c && n ? `大區:${c}-${n}` : `大區:${c || n}` } return s },
-    selectMapFloor(fl) { this.selectedMapFloor = fl; this.selectedMapRacks = []; this.selectedZoneId = FLOOR_MODULES[fl]?.zones?.[0]?.id || ''; this.mapZoom = 1.15; this.mapToolMode = 'SELECT'; this.drawingHoverPoint = null; this.editingRouteId = null; this.selectedVertexIdx = -1; this.selectedWaypointId = null },
-    selectMapZone(zId) { this.selectedZoneId = zId; this.selectedMapRacks = []; this.mapToolMode = 'SELECT'; this.drawingHoverPoint = null; this.editingRouteId = null; this.selectedVertexIdx = -1; this.selectedWaypointId = null },
-    clearMapSelection() { this.selectedMapRacks = [] },
+    selectMapFloor(fl) { this.lockedPreviewRoute = null; this.selectedMapFloor = fl; this.selectedMapRacks = []; this.selectedZoneId = FLOOR_MODULES[fl]?.zones?.[0]?.id || ''; this.mapZoom = 1.15; this.mapToolMode = 'SELECT'; this.drawingHoverPoint = null; this.editingRouteId = null; this.selectedVertexIdx = -1; this.selectedWaypointId = null },
+    selectMapZone(zId) { this.lockedPreviewRoute = null; this.selectedZoneId = zId; this.selectedMapRacks = []; this.mapToolMode = 'SELECT'; this.drawingHoverPoint = null; this.editingRouteId = null; this.selectedVertexIdx = -1; this.selectedWaypointId = null },
+    clearMapSelection() { this.lockedPreviewRoute = null; this.selectedMapRacks = [] },
     selectAllRacksInZone() { if (!this.isSysAdmin) return; this.selectedMapRacks = Array.from(new Map((this.currentFloorCanvas.nodes || []).filter(n => n.isRack).map(r => [r.uid || `${r.xCode}|${r.label}`, r])).values()); if (this.selectedMapRacks.length > 0) this.showInspector = true; if (this.mapColorMode !== 'PLANNING_SANDBOX') this.selectedMapRacks.length === 1 ? this.loadSingleRackRule(this.selectedMapRacks[0]) : this.resetMapBatchForm() },
     openRackExceptionDialog(target) { const rk = typeof target === 'object' ? target : { xCode: target, label: target }; this.rackExceptionTitle = `${this.currentRuleFloorKey} - ${rk.label || rk.xCode}`; this.rackExceptionList = this.filterRackExceptions(rk, this.mapColorMode); this.showRackExceptionModal = true },
     handleRackClick(node, event) {
       if (this._justDraggedBox) return
+      this.lockedPreviewRoute = null
       this.showInspector = true
       if (this.isSysAdmin && (this.mapMultiSelectMode || event.ctrlKey || event.metaKey || event.shiftKey)) { const idx = this.selectedMapRacks.findIndex(r => r.uid === node.uid); idx !== -1 ? this.selectedMapRacks.splice(idx, 1) : this.selectedMapRacks.push(node) }
       else this.selectedMapRacks = [node]
