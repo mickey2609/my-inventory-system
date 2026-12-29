@@ -1,6 +1,18 @@
 // frontend/src/utils/floorplanRouteHelper.js
 import { FLOOR_MODULES } from './floorLayoutData.js'
 
+// 動線計算快取（當路線/點位有變更時會自動失效重算）
+let _motionCacheSig = ''
+const _motionRouteCache = new Map()
+
+function getMotionCacheSignature(modeSettings = {}) {
+  const routesLen = (modeSettings.picking_routes || []).length
+  const wpsLen = (modeSettings.waypoint_nodes || []).length
+  const firstRt = modeSettings.picking_routes?.[0]?.points?.[0]
+  const firstWp = modeSettings.waypoint_nodes?.[0]
+  return `${routesLen}|${wpsLen}|${firstRt?.x || 0},${firstRt?.y || 0}|${firstWp?.x || 0},${firstWp?.y || 0}`
+}
+
 /**
  * 依點位類型回傳不缺字的標準 Unicode 圖示
  */
@@ -601,6 +613,7 @@ export function buildCrossZonePreviewRoute({
 
 /**
  * 計算單一貨架的動線距離、預估往返秒數與黃金區分級
+ * 統一從 7F-B 撿貨出發地起算（含跨區與跨樓層完整距離＋往返電梯秒數），並內建輕量快取避免卡頓
  */
 export function calcNodeMotionMetrics({
   rawGeom,
@@ -661,34 +674,51 @@ export function calcNodeMotionMetrics({
     let totalWalkM = 0
 
     if (mainRoutes.length > 0) {
-      const localWps = allWps.filter(w => w.zoneId === zId)
-      const pickClosest = (list) => list.sort((a, b) =>
-        Math.hypot(Number(a.x) - targetX, Number(a.y) - targetY) -
-        Math.hypot(Number(b.x) - targetX, Number(b.y) - targetY)
-      )[0]
+      const sig = getMotionCacheSignature(modeSettings)
+      if (sig !== _motionCacheSig) {
+        _motionCacheSig = sig
+        _motionRouteCache.clear()
+      }
 
-      const bPortals = localWps.filter(w => /往\s*B\s*區|B\s*區/.test(String(w.name || '')))
-      const cPortals = localWps.filter(w => /往\s*C\s*區|C\s*區/.test(String(w.name || '')))
+      // 以「樓層|區域|四捨五入到0.5m的座標」當快取 Key，大幅減少重複計算
+      const cacheKey = `${fl}|${zId}|${Math.round(targetX * 2) / 2},${Math.round(targetY * 2) / 2}`
+      let fullRoute = _motionRouteCache.get(cacheKey)
+      if (fullRoute === undefined) {
+        fullRoute = buildCrossZonePreviewRoute({
+          targetZoneId: zId,
+          targetFloor: fl,
+          targetPt: { x: targetX, y: targetY },
+          targetLabel: rule?.zone_name || zId,
+          modeSettings
+        })
+        _motionRouteCache.set(cacheKey, fullRoute || null)
+      }
 
-      let localStartWp = localWps.find(w => w.type === 'START')
-      if (!localStartWp && bPortals.length > 0) {
-        localStartWp = pickClosest(bPortals)
-      }
-      if (!localStartWp && cPortals.length > 0) {
-        localStartWp = pickClosest(cPortals)
-      }
-      if (!localStartWp) {
-        localStartWp = localWps.find(w => w.type === 'ELEVATOR')
-          || localWps.find(w => w.type === 'PACK_SMALL' || w.type === 'PACK_LARGE')
-      }
-      const sPt = localStartWp
-        ? { x: Number(localStartWp.x), y: Number(localStartWp.y) }
-        : { x: Number(mainRoutes[0].points[0].x), y: Number(mainRoutes[0].points[0].y) }
-      const shortest = findRoutePathOnZone(sPt, { x: targetX, y: targetY }, zoneRoutes)
-      if (shortest) {
-        totalWalkM = shortest.distanceM * 2
+      if (fullRoute && Number(fullRoute.totalRoundTripM) > 0) {
+        totalWalkM = fullRoute.totalRoundTripM
       } else {
-        totalWalkM = (Math.abs(targetX - sPt.x) + Math.abs(targetY - sPt.y)) * 2
+        // 若該區尚未連通到 7F-B 出發地，退回本區內部路徑估算
+        const localWps = allWps.filter(w => w.zoneId === zId)
+        const pickClosest = (list) => list.sort((a, b) =>
+          Math.hypot(Number(a.x) - targetX, Number(a.y) - targetY) -
+          Math.hypot(Number(b.x) - targetX, Number(b.y) - targetY)
+        )[0]
+        const bPortals = localWps.filter(w => /往\s*B\s*區|B\s*區/.test(String(w.name || '')))
+        const cPortals = localWps.filter(w => /往\s*C\s*區|C\s*區/.test(String(w.name || '')))
+        let localStartWp = localWps.find(w => w.type === 'START')
+        if (!localStartWp && bPortals.length > 0) localStartWp = pickClosest(bPortals)
+        if (!localStartWp && cPortals.length > 0) localStartWp = pickClosest(cPortals)
+        if (!localStartWp) {
+          localStartWp = localWps.find(w => w.type === 'ELEVATOR')
+            || localWps.find(w => w.type === 'PACK_SMALL' || w.type === 'PACK_LARGE')
+        }
+        const sPt = localStartWp
+          ? { x: Number(localStartWp.x), y: Number(localStartWp.y) }
+          : { x: Number(mainRoutes[0].points[0].x), y: Number(mainRoutes[0].points[0].y) }
+        const shortest = findRoutePathOnZone(sPt, { x: targetX, y: targetY }, zoneRoutes)
+        totalWalkM = shortest
+          ? shortest.distanceM * 2
+          : (Math.abs(targetX - sPt.x) + Math.abs(targetY - sPt.y)) * 2
       }
     } else {
       const zonePenalty = (z) => (z.includes('-B') ? 35 : (z.includes('-C') ? 70 : (z.includes('-D') ? 105 : 0)))
