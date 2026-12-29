@@ -130,16 +130,20 @@ module.exports = function createStorageHelpers(db) {
     health_low_max: 40,
     health_tight_min: 85,
     health_overload_min: 100,
-    // 動線與電梯時間自由參數
+    // 黃金區分級 T1~T4 往返總秒數門檻
+    tier_t1_max: 60,
+    tier_t2_max: 120,
+    tier_t3_max: 180,
+    // 動線與電梯時間自由參數（50%等待機率期望值）
     walk_speed_mps: 1.1,
     pick_sec_per_item: 12,
     elev_sec_7F: 0,
-    elev_sec_6F: 45,
-    elev_sec_8F: 45,
-    elev_sec_4F: 90,
-    elev_sec_3F: 90,
-    elev_sec_2F: 110,
-    elev_sec_1F: 130,
+    elev_sec_6F: 135,
+    elev_sec_8F: 135,
+    elev_sec_4F: 225,
+    elev_sec_3F: 270,
+    elev_sec_2F: 315,
+    elev_sec_1F: 360,
     // 動線計算口徑：'TRIP' = 出發地 ➔ 儲位 ➔ 出貨地；'LOOP' = 含返回出發地完整一圈
     route_calc_mode: 'TRIP',
     // 📍 動線節點（出發地 / 小線出貨區 / 大線出貨區 / 集貨場地 / 電梯接駁點）
@@ -555,15 +559,18 @@ module.exports = function createStorageHelpers(db) {
             health_low_max: Number(parsed.health_low_max ?? 40),
             health_tight_min: Number(parsed.health_tight_min ?? 85),
             health_overload_min: Number(parsed.health_overload_min ?? 100),
+            tier_t1_max: Math.max(10, Number(parsed.tier_t1_max ?? 60)),
+            tier_t2_max: Math.max(20, Number(parsed.tier_t2_max ?? 120)),
+            tier_t3_max: Math.max(30, Number(parsed.tier_t3_max ?? 180)),
             walk_speed_mps: Math.max(0.2, Number(parsed.walk_speed_mps ?? 1.1)),
             pick_sec_per_item: Math.max(0, Number(parsed.pick_sec_per_item ?? 12)),
             elev_sec_7F: Math.max(0, Number(parsed.elev_sec_7F ?? 0)),
-            elev_sec_6F: Math.max(0, Number(parsed.elev_sec_6F ?? 45)),
-            elev_sec_8F: Math.max(0, Number(parsed.elev_sec_8F ?? 45)),
-            elev_sec_4F: Math.max(0, Number(parsed.elev_sec_4F ?? 90)),
-            elev_sec_3F: Math.max(0, Number(parsed.elev_sec_3F ?? 90)),
-            elev_sec_2F: Math.max(0, Number(parsed.elev_sec_2F ?? 110)),
-            elev_sec_1F: Math.max(0, Number(parsed.elev_sec_1F ?? 130)),
+            elev_sec_6F: Math.max(0, Number(parsed.elev_sec_6F ?? 135)),
+            elev_sec_8F: Math.max(0, Number(parsed.elev_sec_8F ?? 135)),
+            elev_sec_4F: Math.max(0, Number(parsed.elev_sec_4F ?? 225)),
+            elev_sec_3F: Math.max(0, Number(parsed.elev_sec_3F ?? 270)),
+            elev_sec_2F: Math.max(0, Number(parsed.elev_sec_2F ?? 315)),
+            elev_sec_1F: Math.max(0, Number(parsed.elev_sec_1F ?? 360)),
             route_calc_mode: parsed.route_calc_mode === 'LOOP' ? 'LOOP' : 'TRIP',
             waypoint_nodes: Array.isArray(parsed.waypoint_nodes) && parsed.waypoint_nodes.length > 0
               ? parsed.waypoint_nodes
@@ -592,13 +599,13 @@ module.exports = function createStorageHelpers(db) {
   function getFloorElevatorSec(floor, settings) {
     const f = String(floor || '').toUpperCase().trim();
     if (f.startsWith('7F')) return Number(settings.elev_sec_7F ?? 0);
-    if (f.startsWith('6F')) return Number(settings.elev_sec_6F ?? 45);
-    if (f.startsWith('8F')) return Number(settings.elev_sec_8F ?? 45);
-    if (f.startsWith('4F')) return Number(settings.elev_sec_4F ?? 90);
-    if (f.startsWith('3F')) return Number(settings.elev_sec_3F ?? 90);
-    if (f.startsWith('2F')) return Number(settings.elev_sec_2F ?? 110);
-    if (f.startsWith('1F')) return Number(settings.elev_sec_1F ?? 130);
-    return Number(settings.elev_sec_6F ?? 45);
+    if (f.startsWith('6F')) return Number(settings.elev_sec_6F ?? 135);
+    if (f.startsWith('8F')) return Number(settings.elev_sec_8F ?? 135);
+    if (f.startsWith('4F')) return Number(settings.elev_sec_4F ?? 225);
+    if (f.startsWith('3F')) return Number(settings.elev_sec_3F ?? 270);
+    if (f.startsWith('2F')) return Number(settings.elev_sec_2F ?? 315);
+    if (f.startsWith('1F')) return Number(settings.elev_sec_1F ?? 360);
+    return Number(settings.elev_sec_6F ?? 135);
   }
 
   function getCategoryDefinitions(cb) {

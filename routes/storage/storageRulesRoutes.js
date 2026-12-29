@@ -63,6 +63,10 @@ module.exports = function mountRulesRoutes(router, db, h) {
     const tightMin = Math.max(lowMax + 1, Math.min(100, Number(incoming.health_tight_min ?? 85)));
     const overloadMin = Math.max(tightMin, Number(incoming.health_overload_min ?? 100));
 
+    const t1Max = Math.max(10, Number(incoming.tier_t1_max ?? 60));
+    const t2Max = Math.max(t1Max + 1, Number(incoming.tier_t2_max ?? 120));
+    const t3Max = Math.max(t2Max + 1, Number(incoming.tier_t3_max ?? 180));
+
     const clean = {
       mode: ['CAT_TRADE', 'SALES_TRADE', 'CAT_SALES_TRADE'].includes(incoming.mode) ? incoming.mode : 'CAT_TRADE',
       tierA_min: Math.max(1, Number(incoming.tierA_min || 50)),
@@ -71,15 +75,18 @@ module.exports = function mountRulesRoutes(router, db, h) {
       health_low_max: lowMax,
       health_tight_min: tightMin,
       health_overload_min: overloadMin,
+      tier_t1_max: t1Max,
+      tier_t2_max: t2Max,
+      tier_t3_max: t3Max,
       walk_speed_mps: Math.max(0.2, Math.min(5, Number(incoming.walk_speed_mps ?? 1.1))),
       pick_sec_per_item: Math.max(0, Math.min(300, Number(incoming.pick_sec_per_item ?? 12))),
       elev_sec_7F: Math.max(0, Number(incoming.elev_sec_7F ?? 0)),
-      elev_sec_6F: Math.max(0, Number(incoming.elev_sec_6F ?? 45)),
-      elev_sec_8F: Math.max(0, Number(incoming.elev_sec_8F ?? 45)),
-      elev_sec_4F: Math.max(0, Number(incoming.elev_sec_4F ?? 90)),
-      elev_sec_3F: Math.max(0, Number(incoming.elev_sec_3F ?? 90)),
-      elev_sec_2F: Math.max(0, Number(incoming.elev_sec_2F ?? 110)),
-      elev_sec_1F: Math.max(0, Number(incoming.elev_sec_1F ?? 130)),
+      elev_sec_6F: Math.max(0, Number(incoming.elev_sec_6F ?? 135)),
+      elev_sec_8F: Math.max(0, Number(incoming.elev_sec_8F ?? 135)),
+      elev_sec_4F: Math.max(0, Number(incoming.elev_sec_4F ?? 225)),
+      elev_sec_3F: Math.max(0, Number(incoming.elev_sec_3F ?? 270)),
+      elev_sec_2F: Math.max(0, Number(incoming.elev_sec_2F ?? 315)),
+      elev_sec_1F: Math.max(0, Number(incoming.elev_sec_1F ?? 360)),
       route_calc_mode: incoming.route_calc_mode === 'LOOP' ? 'LOOP' : 'TRIP',
       waypoint_nodes: cleanWaypoints,
       picking_routes: cleanRoutes,
@@ -97,7 +104,7 @@ module.exports = function mountRulesRoutes(router, db, h) {
       (err) => {
         if (err) return res.status(500).json({ success: false, message: err.message });
         h.invalidateCache('REPORT');
-        res.json({ success: true, settings: clean, message: '🎉 參數設定（動線點位/路線、電梯時間、儲位格數規則與專區）已儲存！' });
+        res.json({ success: true, settings: clean, message: '🎉 參數設定（動線點位/路線、電梯時間、T1~T4分級門檻、儲位格數規則與專區）已儲存！' });
       }
     );
   });
