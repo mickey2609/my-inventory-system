@@ -139,10 +139,10 @@
                 </el-button>
               </div>
               <div class="fp-legend" style="flex-direction: column; align-items: flex-start; gap: 6px;">
-                <span class="leg-item"><i class="leg-dot dot-cat"></i> 撿貨區 / 健康 / T1黃金(&lt;60s)</span>
-                <span class="leg-item"><i class="leg-dot dot-buy"></i> 僅限「採」/ 庫區 / T2黃金(60~119s)</span>
-                <span class="leg-item"><i class="leg-dot dot-borrow"></i> 僅限「借」/ 緊繃 / T3一般(120~179s)</span>
-                <span class="leg-item"><i class="leg-dot dot-err"></i> 異常 / 超載 / T4遠端(≥180s)</span>
+                <span class="leg-item"><i class="leg-dot dot-cat"></i> 撿貨區 / 健康 / T1黃金(&lt;{{ modeSettings.tier_t1_max ?? 60 }}s)</span>
+                <span class="leg-item"><i class="leg-dot dot-buy"></i> 僅限「採」/ 庫區 / T2黃金({{ modeSettings.tier_t1_max ?? 60 }}~{{ (modeSettings.tier_t2_max ?? 120) - 1 }}s)</span>
+                <span class="leg-item"><i class="leg-dot dot-borrow"></i> 僅限「借」/ 緊繃 / T3一般({{ modeSettings.tier_t2_max ?? 120 }}~{{ (modeSettings.tier_t3_max ?? 180) - 1 }}s)</span>
+                <span class="leg-item"><i class="leg-dot dot-err"></i> 異常 / 超載 / T4遠端(≥{{ modeSettings.tier_t3_max ?? 180 }}s)</span>
                 <span class="leg-item"><i class="leg-dot dot-closed"></i> 🚫 關閉中</span>
                 <span class="leg-item"><i class="leg-dot dot-stair"></i> 🪜 樓梯（階梯線條）</span>
                 <span class="leg-item"><i class="leg-dot dot-elev"></i> 🛗 電梯（交叉符號／門扇）</span>
@@ -431,7 +431,6 @@
                     :marker-end="shouldShowRouteEndArrow(rt) ? (rt.routeType === 'SMALL' ? 'url(#fpRouteArrowSmall)' : (rt.routeType === 'LARGE' ? 'url(#fpRouteArrowLarge)' : 'url(#fpRouteArrow)')) : undefined"
                   />
 
-                  <!-- 編輯中或串連高亮的路線，都顯示「中間加點」藍色小圓點 -->
                   <g v-if="editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id)">
                     <circle
                       v-for="mid in getRouteMidpoints(rt)"
@@ -450,7 +449,6 @@
                     </circle>
                   </g>
 
-                  <!-- 角度標籤（編輯中、串連高亮，或拖曳傳送門連動時即時顯示） -->
                   <g v-if="editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id) || (draggingWaypoint && (draggingWaypoint.linkedRoutes || []).some(lr => lr.id === rt.id))">
                     <text
                       v-for="ang in getRouteSegmentAngles(rt)"
@@ -467,7 +465,6 @@
                     </text>
                   </g>
 
-                  <!-- 轉角節點：只要是串連變黃的線，每一點都直接變成可點、可拖的黃色大圓點 -->
                   <circle
                     v-for="(pt, pIdx) in rt.points"
                     :key="`${rt.id}-p-${pIdx}`"
@@ -504,7 +501,7 @@
                   </text>
                 </g>
 
-                <!-- 🖱️ 黃色動態預覽路徑（支援同區多段同時顯示 ＋ 共線合併距離標籤） -->
+                <!-- 黃色動態預覽路徑 -->
                 <g v-if="visibleLayers.includes('PREVIEW_ROUTE') && selectedZonePreviewPaths.length > 0" style="pointer-events: none;">
                   <g v-for="p in selectedZonePreviewPaths" :key="`pp-${p.segIdx}`">
                     <polyline
@@ -540,7 +537,6 @@
                       stroke-width="2"
                     />
                   </g>
-                  <!-- 📏 每條合併直線的單一置中距離標示 -->
                   <text
                     v-for="lbl in previewZoneSegmentLabels"
                     :key="lbl.key"
@@ -608,7 +604,7 @@
           </div>
         </div>
 
-        <!-- ⌨️ 快捷鍵提示小卡片（可拖曳移動） -->
+        <!-- 快捷鍵提示小卡片（可拖曳移動） -->
         <div
           v-if="isSysAdmin && showShortcutHelp"
           class="fp-shortcut-card"
@@ -687,7 +683,7 @@
       />
     </div>
 
-    <!-- 📋 獨立視窗模式：全樓層全區路線與點位統整表（方案 A：雙分頁） -->
+    <!-- 📋 獨立視窗模式：全樓層全區路線與點位統整表 -->
     <div v-if="isStandaloneSummary" class="standalone-summary-page">
       <div class="standalone-summary-header">
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
@@ -742,7 +738,7 @@
             <input ref="routeCsvInput" type="file" accept=".csv" style="display: none;" @change="handleImportRouteCsv" />
             <el-button v-if="isSysAdmin" size="small" type="primary" plain @click="triggerImportRouteCsv">📤 匯入 CSV</el-button>
             <el-button size="small" type="success" plain @click="exportRouteSummaryCsv">📥 匯出 CSV</el-button>
-            <el-button size="small" type="warning" plain @click="exportAllRackDistancesCsv">📏 匯出所有儲位距離 CSV</el-button>
+            <el-button size="small" type="warning" plain :loading="batchSaving" @click="exportAllRackDistancesCsv">📏 匯出所有儲位距離 CSV</el-button>
           </template>
           <template v-else>
             <el-button v-if="isSysAdmin" size="small" type="warning" plain @click="alignAllPortalCoordinates">
@@ -813,7 +809,7 @@
         </el-table>
       </div>
 
-      <!-- 分頁 2：點位與電梯清單（方案 A） -->
+      <!-- 分頁 2：點位與電梯清單 -->
       <div v-else style="flex: 1; min-height: 0; padding: 10px;">
         <el-table :data="waypointSummaryRows" size="small" border stripe height="100%" style="width: 100%;">
           <el-table-column prop="floor" label="樓層" width="76" align="center" fixed />
@@ -942,7 +938,7 @@
       </template>
     </el-dialog>
 
-    <!-- 🗺️ 方案三：跨區／跨樓層完整路線步驟總覽彈窗 -->
+    <!-- 跨區／跨樓層完整路線步驟總覽彈窗 -->
     <el-dialog v-model="showFullRouteModal" title="🗺️ 完整行走路線與分段距離總覽" width="560px" append-to-body>
       <div v-if="activeCrossZoneRoute" style="display: flex; flex-direction: column; gap: 10px; font-size: 13px;">
         <div style="display: flex; justify-content: space-between; background: rgba(15,23,42,0.7); padding: 8px 12px; border-radius: 6px; border: 1px solid #334155;">
@@ -1032,7 +1028,7 @@ export default {
       lockedPreviewRoute: null,
       activePreviewSegmentIdx: -1,
       previewedWaypoint: null,
-      inspectorTab: 'MOTION', // 'STATS' | 'MOTION' | 'RULES'
+      inspectorTab: 'MOTION',
       showRouteSummaryModal: false,
       summaryActiveTab: 'ROUTES',
       waypointSummaryFilterType: 'ALL',
@@ -1159,7 +1155,7 @@ export default {
       const rk = this.selectedMapRacks[0]
       if (!rk || !rk.isRack) return null
 
-      // 🌟 關閉區（如 7F-D S01~S05、8F-D 關閉段）不計算距離、不畫黃線
+      // 關閉區（如 7F-D S01~S05、8F-D 關閉段）不計算距離、不畫黃線
       const rule = this.findMatchedRuleForRack({ xCode: rk.xCode, label: rk.rawLabel || rk.label })
       if ((rule?.zone_role || this.currentZoneObj?.defaultRole) === 'CLOSED') {
         return null
@@ -1181,7 +1177,6 @@ export default {
     activeCrossZoneRoute() {
       return this.lockedPreviewRoute || this.crossZonePreviewRoute
     },
-    // 🌟 同時回傳當前區域的「所有」黃色路段（徹底解決 7F-B 只畫第 1 段漏掉第 3 段往電梯的問題）
     selectedZonePreviewPaths() {
       const curZoneClean = (this.currentZoneObj?.id || '').replace(/-STORAGE$/, '')
       const px = this.currentZoneObj?.pxPerM || 20
@@ -1198,7 +1193,6 @@ export default {
       }
       return []
     },
-    // 🌟 合併連續同方向共線線段，每一條直線只顯示 1 個加總後的距離標籤
     previewZoneSegmentLabels() {
       const px = this.currentZoneObj?.pxPerM || 20
       const labels = []
@@ -1620,6 +1614,9 @@ export default {
       const floorData = this.currentFloorModule, zoneObj = this.currentZoneObj
       if (!floorData || !zoneObj) return { width: 900, height: 550, nodes: [], outerFrame: null, dividers: [], columns: [] }
       const isEastRight = floorData.orientation === 'east-right', hasSlot = this.hasSlotReport, slimFactor = this.rackThicknessFactor
+      const t1Max = Number(this.modeSettings.tier_t1_max ?? 60)
+      const t2Max = Number(this.modeSettings.tier_t2_max ?? 120)
+      const t3Max = Number(this.modeSettings.tier_t3_max ?? 180)
       const detectRoomType = (rm) => {
         if (rm.roomType) return rm.roomType
         const lbl = String(rm.label || '')
@@ -1652,7 +1649,9 @@ export default {
         const health = this.evaluateCubicHealth(usedCf, maxCf)
         let statusClass = 'fp-status-unset', customBg = '', capPct = maxCf > 0 ? Number(((usedCf / maxCf) * 100).toFixed(1)) : null
         if (this.mapColorMode === 'WALK_DISTANCE') {
-          statusClass = zRole === 'CLOSED' ? 'fp-status-closed' : (motion.roundTripSec < 60 ? 'fp-status-cat' : (motion.roundTripSec < 120 ? 'fp-status-buy' : (motion.roundTripSec < 180 ? 'fp-status-borrow' : 'fp-status-err')))
+          statusClass = zRole === 'CLOSED'
+            ? 'fp-status-closed'
+            : (motion.roundTripSec < t1Max ? 'fp-status-cat' : (motion.roundTripSec < t2Max ? 'fp-status-buy' : (motion.roundTripSec < t3Max ? 'fp-status-borrow' : 'fp-status-err')))
         } else if (this.mapColorMode === 'PLANNING_SANDBOX') {
           if (zRole === 'CLOSED') statusClass = 'fp-status-closed'
           else if (targets.length > 0) {
@@ -1796,7 +1795,6 @@ export default {
   methods: {
     jumpToPreviewSegment(seg, segIdx = -1) {
       if (!seg) return
-      // 🌟 只有在「尚未鎖定」時才鎖定，避免切換到 7F-B 後再點回 7F-A 時被 7F-B 單段路線覆蓋
       if (!this.lockedPreviewRoute && this.crossZonePreviewRoute) {
         this.lockedPreviewRoute = this.crossZonePreviewRoute
       }
@@ -1811,7 +1809,7 @@ export default {
       }
       ElMessage.info(`已切換至【${seg.zoneId}】檢視該段路線（${seg.distanceM} m）`)
     },
-    exportAllRackDistancesCsv() {
+    async exportAllRackDistancesCsv() {
       const headers = ['樓層', '區域', '排號', '儲位標示', '區域用途', '出發地', '單趟距離(m)', '往返距離(m)', '預估時間(秒)', '黃金區分級', '完整經過路徑']
       const rows = []
       const speed = Math.max(0.2, Number(this.modeSettings.walk_speed_mps ?? 1.1))
@@ -1824,14 +1822,18 @@ export default {
         if (f.startsWith('2F')) return Number(this.modeSettings.elev_sec_2F ?? 315)
         return Number(this.modeSettings.elev_sec_1F ?? 360)
       }
+      const t1Max = Number(this.modeSettings.tier_t1_max ?? 60)
+      const t2Max = Number(this.modeSettings.tier_t2_max ?? 120)
+      const t3Max = Number(this.modeSettings.tier_t3_max ?? 180)
 
+      const tasks = []
       Object.entries(FLOOR_MODULES).forEach(([flKey, flMod]) => {
         ;(flMod.zones || []).forEach(zObj => {
           const ruleFl = zObj.ruleFloor || flKey
-          const racks = []
           if (zObj.meterMode && zObj.shell) {
             ;(flMod.zoneRacks?.[zObj.id] || []).forEach(rk => {
-              racks.push({
+              tasks.push({
+                flKey, ruleFl, zObj,
                 xCode: rk.xCode,
                 label: rk.label || rk.xCode,
                 cx: Number(rk.x) + Number(rk.w) / 2,
@@ -1851,7 +1853,8 @@ export default {
                 const top = isEastRight ? (c - cMin) * cellH : (r - rMin) * cellH
                 const w = Math.max(isEastRight ? 14 : 16, (isEastRight ? sr : sc) * cellW - 1)
                 const h = Math.max(isEastRight ? 14 : 18, (isEastRight ? sc : sr) * cellH - 1)
-                racks.push({
+                tasks.push({
+                  flKey, ruleFl, zObj,
                   xCode,
                   label: label || xCode,
                   cx: (left + w / 2) / px,
@@ -1859,65 +1862,71 @@ export default {
                 })
               })
           }
-
-          racks.forEach(rk => {
-            const matchedRule = (this.rules || []).find(r =>
-              r.enabled && (r.floor === ruleFl || r.floor === flKey) && r.x_start === rk.xCode && r.x_end === rk.xCode
-            )
-            const role = matchedRule?.zone_role || zObj.defaultRole || 'PICK'
-            if (role === 'CLOSED') {
-              rows.push([ruleFl, zObj.id, rk.xCode, `"${String(rk.label).replace(/"/g, '""')}"`, '關閉中', '-', 0, 0, 0, '關閉區', ''].join(','))
-              return
-            }
-
-            const res = buildCrossZonePreviewRoute({
-              targetZoneId: zObj.id,
-              targetFloor: ruleFl,
-              targetPt: { x: rk.cx, y: rk.cy },
-              targetLabel: rk.label,
-              modeSettings: this.modeSettings
-            })
-            if (!res || !Array.isArray(res.segments) || res.segments.length === 0) {
-              rows.push([ruleFl, zObj.id, rk.xCode, `"${String(rk.label).replace(/"/g, '""')}"`, role, '無路線', '', '', '', '', ''].join(','))
-              return
-            }
-
-            const oneWay = res.totalOneWayM
-            const roundTrip = res.totalRoundTripM
-            const elevSec = ruleFl.startsWith('7F') ? 0 : getElevSec(ruleFl) * 2
-            const roundTripSec = Math.round(roundTrip / speed + elevSec)
-            const tier = roundTripSec < 60
-              ? 'T1頂級黃金'
-              : (roundTripSec < 120 ? 'T2次級黃金' : (roundTripSec < 180 ? 'T3一般區' : 'T4遠端區'))
-            const origin = res.segments[0]?.fromLabel || ''
-            const chain = res.segments.map(s => `${s.zoneId}:${s.fromLabel}->${s.toLabel}(${s.distanceM}m)`).join(' > ')
-
-            rows.push([
-              ruleFl,
-              zObj.id,
-              rk.xCode,
-              `"${String(rk.label).replace(/"/g, '""')}"`,
-              role,
-              `"${String(origin).replace(/"/g, '""')}"`,
-              oneWay,
-              roundTrip,
-              roundTripSec,
-              tier,
-              `"${String(chain).replace(/"/g, '""')}"`
-            ].join(','))
-          })
         })
       })
 
-      const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n')
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `全樓層儲位動線距離總表_${new Date().toISOString().slice(0, 10)}.csv`
-      a.click()
-      URL.revokeObjectURL(url)
-      ElMessage.success(`📏 已成功匯出 ${rows.length} 段儲位的動線距離 CSV！`)
+      this.batchSaving = true
+      const toast = ElMessage.info({ message: `📏 正在計算 ${tasks.length} 段儲位動線距離，請稍候...`, duration: 0 })
+
+      try {
+        for (let i = 0; i < tasks.length; i++) {
+          const t = tasks[i]
+          const matchedRule = (this.rules || []).find(r =>
+            r.enabled && (r.floor === t.ruleFl || r.floor === t.flKey) && r.x_start === t.xCode && r.x_end === t.xCode
+          )
+          const role = matchedRule?.zone_role || t.zObj.defaultRole || 'PICK'
+          if (role === 'CLOSED') {
+            rows.push([t.ruleFl, t.zObj.id, t.xCode, `"${String(t.label).replace(/"/g, '""')}"`, '關閉中', '-', 0, 0, 0, '關閉區', ''].join(','))
+          } else {
+            const res = buildCrossZonePreviewRoute({
+              targetZoneId: t.zObj.id,
+              targetFloor: t.ruleFl,
+              targetPt: { x: t.cx, y: t.cy },
+              targetLabel: t.label,
+              modeSettings: this.modeSettings
+            })
+            if (!res || !Array.isArray(res.segments) || res.segments.length === 0) {
+              rows.push([t.ruleFl, t.zObj.id, t.xCode, `"${String(t.label).replace(/"/g, '""')}"`, role, '無路線', '', '', '', '', ''].join(','))
+            } else {
+              const oneWay = res.totalOneWayM
+              const roundTrip = res.totalRoundTripM
+              const elevSec = t.ruleFl.startsWith('7F') ? 0 : getElevSec(t.ruleFl) * 2
+              const roundTripSec = Math.round(roundTrip / speed + elevSec)
+              const tier = roundTripSec < t1Max
+                ? 'T1頂級黃金'
+                : (roundTripSec < t2Max ? 'T2次級黃金' : (roundTripSec < t3Max ? 'T3一般區' : 'T4遠端區'))
+              const origin = res.segments[0]?.fromLabel || ''
+              const chain = res.segments.map(s => `${s.zoneId}:${s.fromLabel}->${s.toLabel}(${s.distanceM}m)`).join(' > ')
+
+              rows.push([
+                t.ruleFl, t.zObj.id, t.xCode,
+                `"${String(t.label).replace(/"/g, '""')}"`,
+                role,
+                `"${String(origin).replace(/"/g, '""')}"`,
+                oneWay, roundTrip, roundTripSec, tier,
+                `"${String(chain).replace(/"/g, '""')}"`
+              ].join(','))
+            }
+          }
+
+          if (i > 0 && i % 15 === 0) {
+            await new Promise(resolve => setTimeout(resolve, 0))
+          }
+        }
+
+        const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n')
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = `全樓層儲位動線距離總表_${new Date().toISOString().slice(0, 10)}.csv`
+        a.click()
+        URL.revokeObjectURL(url)
+        ElMessage.success(`📏 已成功匯出 ${rows.length} 段儲位的動線距離 CSV！`)
+      } finally {
+        toast.close()
+        this.batchSaving = false
+      }
     },
     openStandaloneRouteSummary() {
       const url = new URL(window.location.href)
@@ -2445,7 +2454,6 @@ export default {
     async onClickWaypointPin(wp, event) {
       if (this._justDraggedWp) return
       this.selectedWaypointId = wp.id
-      // 單擊電梯或傳送門先顯示黃色預覽路線與距離（再點一次才跳轉或開編輯窗）
       if ((wp.type === 'ELEVATOR' || wp.type === 'CROSS_ZONE' || this.resolvePortalTarget(wp)) && this.previewedWaypoint?.id !== wp.id) {
         this.previewedWaypoint = wp
         this.lockedPreviewRoute = null

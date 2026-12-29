@@ -10,7 +10,7 @@
     />
 
     <div class="settings-split-grid">
-      <!-- 左側：動線電梯參數 ＋ 出發/出貨/集貨節點 ＋ 儲位格數規則 ＋ 月銷與健康度門檻 -->
+      <!-- 左側：動線電梯參數 ＋ T1~T4黃金區門檻 ＋ 出發/出貨/集貨節點 ＋ 儲位格數規則 ＋ 月銷與健康度門檻 -->
       <div class="panel-card" style="overflow-y: auto;">
         <div class="panel-head row-between">
           <span>⚙️ 稽核、動線時間與儲位格數參數</span>
@@ -88,32 +88,64 @@
               </div>
               <div class="motion-field">
                 <span class="mf-lbl">7F 本層電梯 (秒)：</span>
-                <el-input-number v-model="modeSettings.elev_sec_7F" :min="0" :max="300" :step="5" size="mini" style="width: 105px;" />
+                <el-input-number v-model="modeSettings.elev_sec_7F" :min="0" :max="600" :step="5" size="mini" style="width: 105px;" />
               </div>
               <div class="motion-field">
                 <span class="mf-lbl">6F 單趟電梯 (秒)：</span>
-                <el-input-number v-model="modeSettings.elev_sec_6F" :min="0" :max="300" :step="5" size="mini" style="width: 105px;" />
+                <el-input-number v-model="modeSettings.elev_sec_6F" :min="0" :max="600" :step="5" size="mini" style="width: 105px;" />
               </div>
               <div class="motion-field">
                 <span class="mf-lbl">8F 單趟電梯 (秒)：</span>
-                <el-input-number v-model="modeSettings.elev_sec_8F" :min="0" :max="300" :step="5" size="mini" style="width: 105px;" />
+                <el-input-number v-model="modeSettings.elev_sec_8F" :min="0" :max="600" :step="5" size="mini" style="width: 105px;" />
               </div>
               <div class="motion-field">
                 <span class="mf-lbl">4F 單趟電梯 (秒)：</span>
-                <el-input-number v-model="modeSettings.elev_sec_4F" :min="0" :max="300" :step="5" size="mini" style="width: 105px;" />
+                <el-input-number v-model="modeSettings.elev_sec_4F" :min="0" :max="600" :step="5" size="mini" style="width: 105px;" />
               </div>
               <div class="motion-field">
                 <span class="mf-lbl">3F 單趟電梯 (秒)：</span>
-                <el-input-number v-model="modeSettings.elev_sec_3F" :min="0" :max="300" :step="5" size="mini" style="width: 105px;" />
+                <el-input-number v-model="modeSettings.elev_sec_3F" :min="0" :max="600" :step="5" size="mini" style="width: 105px;" />
               </div>
               <div class="motion-field">
                 <span class="mf-lbl">2F 單趟電梯 (秒)：</span>
-                <el-input-number v-model="modeSettings.elev_sec_2F" :min="0" :max="300" :step="5" size="mini" style="width: 105px;" />
+                <el-input-number v-model="modeSettings.elev_sec_2F" :min="0" :max="600" :step="5" size="mini" style="width: 105px;" />
               </div>
               <div class="motion-field">
                 <span class="mf-lbl">1F 單趟電梯 (秒)：</span>
-                <el-input-number v-model="modeSettings.elev_sec_1F" :min="0" :max="300" :step="5" size="mini" style="width: 105px;" />
+                <el-input-number v-model="modeSettings.elev_sec_1F" :min="0" :max="600" :step="5" size="mini" style="width: 105px;" />
               </div>
+            </div>
+          </div>
+
+          <!-- 🏆 黃金區分級（T1~T4 往返總秒數門檻） -->
+          <div class="section-box" style="border-color: #facc15;">
+            <div class="row-between" style="margin-bottom: 8px;">
+              <span class="text-yellow font-bold" style="font-size: 13px;">
+                🏆 黃金區分級（T1~T4 往返總秒數門檻）
+              </span>
+              <el-button size="mini" plain @click="resetMotionTierDefaults">↩️ 還原預設</el-button>
+            </div>
+            <div class="tier-cfg-item" style="margin-bottom: 6px;">
+              <span class="tier-pill tier-A" style="width: 96px; text-align: center;">T1 頂級黃金</span>
+              <span>往返時間 &lt;</span>
+              <el-input-number v-model="modeSettings.tier_t1_max" :min="10" :max="600" :step="5" size="mini" style="width: 105px;" />
+              <span class="text-dim">秒</span>
+            </div>
+            <div class="tier-cfg-item" style="margin-bottom: 6px;">
+              <span class="tier-pill tier-B" style="width: 96px; text-align: center;">T2 次級黃金</span>
+              <span><strong>{{ modeSettings.tier_t1_max ?? 60 }}</strong> ~</span>
+              <el-input-number v-model="modeSettings.tier_t2_max" :min="20" :max="900" :step="5" size="mini" style="width: 105px;" />
+              <span class="text-dim">秒</span>
+            </div>
+            <div class="tier-cfg-item" style="margin-bottom: 6px;">
+              <span class="tier-pill tier-C" style="width: 96px; text-align: center;">T3 一般區</span>
+              <span><strong>{{ modeSettings.tier_t2_max ?? 120 }}</strong> ~</span>
+              <el-input-number v-model="modeSettings.tier_t3_max" :min="30" :max="1200" :step="5" size="mini" style="width: 105px;" />
+              <span class="text-dim">秒</span>
+            </div>
+            <div class="tier-cfg-item">
+              <span class="tier-pill tier-D" style="width: 96px; text-align: center;">T4 遠端區</span>
+              <span class="text-dim">≥ <strong>{{ modeSettings.tier_t3_max ?? 180 }}</strong> 秒（系統自動歸類）</span>
             </div>
           </div>
 
@@ -425,13 +457,19 @@ export default {
       this.modeSettings.walk_speed_mps = 1.1
       this.modeSettings.pick_sec_per_item = 12
       this.modeSettings.elev_sec_7F = 0
-      this.modeSettings.elev_sec_6F = 45
-      this.modeSettings.elev_sec_8F = 45
-      this.modeSettings.elev_sec_4F = 90
-      this.modeSettings.elev_sec_3F = 90
-      this.modeSettings.elev_sec_2F = 110
-      this.modeSettings.elev_sec_1F = 130
-      ElMessage.info('已還原為預設步行速度與電梯秒數，請記得點擊「儲存所有參數並重算」')
+      this.modeSettings.elev_sec_6F = 135
+      this.modeSettings.elev_sec_8F = 135
+      this.modeSettings.elev_sec_4F = 225
+      this.modeSettings.elev_sec_3F = 270
+      this.modeSettings.elev_sec_2F = 315
+      this.modeSettings.elev_sec_1F = 360
+      ElMessage.info('已還原為預設步行速度與電梯秒數（50%等待機率），請記得點擊「儲存所有參數並重算」')
+    },
+    resetMotionTierDefaults() {
+      this.modeSettings.tier_t1_max = 60
+      this.modeSettings.tier_t2_max = 120
+      this.modeSettings.tier_t3_max = 180
+      ElMessage.info('已還原為預設 T1~T4 黃金區分級秒數（60 / 120 / 180），請記得點擊「儲存所有參數並重算」')
     },
     selectGroup(idx) {
       this.activeSkuGroupIdx = idx
@@ -689,6 +727,7 @@ export default {
 
 .text-blue { color: #38bdf8; }
 .text-green { color: #4ade80; }
+.text-yellow { color: #facc15; }
 .text-red { color: #f87171; }
 .text-dim { color: #94a3b8; }
 .font-bold { font-weight: bold; }
