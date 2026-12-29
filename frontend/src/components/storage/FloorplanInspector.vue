@@ -109,14 +109,79 @@
 
     <!-- ==================== B. 一般模式右側面板 ==================== -->
     <template v-else>
-      <div v-if="selectedMapRacks.length === 0" class="fp-inspector-empty">
+      <!-- 🌟 3 個分頁切換按鈕 -->
+      <div class="inspector-tab-bar">
+        <button
+          type="button"
+          class="insp-tab-btn"
+          :class="{ active: inspectorTab === 'STATS' }"
+          @click="$emit('update:inspectorTab', 'STATS')"
+        >
+          📦 庫存/才數
+        </button>
+        <button
+          type="button"
+          class="insp-tab-btn"
+          :class="{ active: inspectorTab === 'MOTION' }"
+          @click="$emit('update:inspectorTab', 'MOTION')"
+        >
+          🚶 動線距離
+        </button>
+        <button
+          type="button"
+          class="insp-tab-btn"
+          :class="{ active: inspectorTab === 'RULES' }"
+          @click="$emit('update:inspectorTab', 'RULES')"
+        >
+          🔒 儲位規則
+        </button>
+      </div>
+
+      <!-- 若未選取貨架，但有跨區／電梯／傳送門預覽路線且在動線分頁 -->
+      <div v-if="selectedMapRacks.length === 0 && inspectorTab === 'MOTION' && activeCrossZoneRoute && activeCrossZoneRoute.segments?.length" class="fp-inspector-body">
+        <div class="insp-stat-card" style="border-color: #facc15;">
+          <div class="row-between" style="margin-bottom: 8px;">
+            <span class="insp-sub-title" style="margin: 0; color: #fde047;">🚶 跨區／點位預覽路線</span>
+            <el-button size="mini" type="primary" plain @click="$emit('open-full-route')">
+              🗺️ 完整步驟
+            </el-button>
+          </div>
+          <div style="font-size: 12px; color: #e2e8f0; margin-bottom: 10px;">
+            總單趟：<strong class="text-yellow">{{ activeCrossZoneRoute.totalOneWayM }} m</strong>
+            <span style="margin: 0 6px; color: #475569;">｜</span>
+            總往返：<strong class="text-blue">{{ activeCrossZoneRoute.totalRoundTripM }} m</strong>
+          </div>
+          <div class="route-seg-list">
+            <el-button
+              v-for="(seg, sIdx) in activeCrossZoneRoute.segments"
+              :key="`insp-empty-seg-${sIdx}`"
+              size="small"
+              class="route-seg-btn"
+              :type="activePreviewSegmentIdx === sIdx ? 'warning' : 'default'"
+              :plain="activePreviewSegmentIdx !== sIdx"
+              @click="$emit('jump-segment', seg, sIdx)"
+            >
+              <div class="seg-btn-inner">
+                <span class="seg-idx-badge">{{ sIdx + 1 }}</span>
+                <span class="seg-text">
+                  <strong>{{ seg.zoneId }}</strong>：{{ seg.fromLabel }} → {{ seg.toLabel }}
+                  <span class="text-yellow">（{{ seg.distanceM }}m）</span>
+                </span>
+              </div>
+            </el-button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 未選取任何貨架，也沒有預覽路線 -->
+      <div v-else-if="selectedMapRacks.length === 0" class="fp-inspector-empty">
         <div style="font-size: 28px; margin-bottom: 8px;">👆</div>
         <div>目前檢視：<strong>{{ selectedMapFloor }} {{ currentZoneObj?.label }}</strong></div>
         <div v-if="isCurrentZoneLocked" class="locked-banner-tip" style="margin-top: 10px; text-align: left;">
           🔒 本區已開啟「防異動鎖定」，平面圖與規則總表皆鎖定保護中；若需修改請先於上方工具列關閉鎖定。
         </div>
         <div class="text-dim" style="font-size: 12px; margin-top: 8px; line-height: 1.6;">
-          • <strong>單段設定 / 存放健康度 / 動線時間</strong>：點擊任一貨架，於右側檢視或微調<br />
+          • <strong>單段設定 / 存放健康度 / 動線時間</strong>：點擊任一貨架、電梯或傳送門，於右側檢視或微調<br />
           <template v-if="canEditCurrentZone">
             • <strong>拖曳框選多排</strong>：直接在平面圖上<strong>按住滑鼠左鍵圈選</strong>多段貨架，即可一次批次設定格數、行走距離與規則！
           </template>
@@ -135,7 +200,8 @@
           </div>
         </div>
 
-        <div class="insp-stat-card">
+        <!-- 分頁 1：📦 庫存 / 才數 -->
+        <div v-if="inspectorTab === 'STATS'" class="insp-stat-card">
           <div class="row-between" style="margin-bottom: 6px; gap: 4px;">
             <div class="insp-sub-title" style="margin: 0;">📦 目前該段庫存與才數</div>
             <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
@@ -185,182 +251,233 @@
           </div>
         </div>
 
-        <div v-if="canEditCurrentZone" class="insp-rule-form">
-          <div class="insp-sub-title">⚙️ 設定【{{ selectedMapRacks[0].label }}】屬性與規則</div>
-
-          <div style="margin-bottom: 8px;">
-            <label class="m-lbl">🏷️ 儲位標示（同步顯示於平面圖）：</label>
-            <el-input v-model="mapEditRule.zone_name" size="mini" placeholder="例如：80E08排-B區" />
+        <!-- 分頁 2：🚶 動線距離（垂直分段膠囊按鈕） -->
+        <div v-else-if="inspectorTab === 'MOTION'" class="insp-stat-card" style="border-color: #facc15;">
+          <div class="row-between" style="margin-bottom: 8px;">
+            <span class="insp-sub-title" style="margin: 0; color: #fde047;">🚶 路線分段與距離明細</span>
+            <el-button
+              v-if="activeCrossZoneRoute && activeCrossZoneRoute.segments?.length"
+              size="mini"
+              type="primary"
+              plain
+              @click="$emit('open-full-route')"
+            >
+              🗺️ 完整步驟
+            </el-button>
           </div>
 
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
-            <div>
-              <label class="m-lbl">Y軸起點 (座)：</label>
-              <el-input v-model="mapEditRule.y_start" size="mini" placeholder="001" />
+          <div v-if="activeCrossZoneRoute && activeCrossZoneRoute.segments?.length">
+            <div style="font-size: 12px; color: #e2e8f0; margin-bottom: 10px; background: #1e293b; padding: 6px 8px; border-radius: 5px; border: 1px solid #334155;">
+              <div>總單趟距離：<strong class="text-yellow">{{ activeCrossZoneRoute.totalOneWayM }} m</strong></div>
+              <div>總往返距離：<strong class="text-blue">{{ activeCrossZoneRoute.totalRoundTripM }} m</strong></div>
+              <div>預估時間與分級：<strong class="text-green">{{ selectedRackMotion.roundTripSec }} 秒（{{ selectedRackMotion.tier }}）</strong></div>
             </div>
-            <div>
-              <label class="m-lbl">Y軸終點 (座)：</label>
-              <el-input v-model="mapEditRule.y_end" size="mini" placeholder="999" />
+
+            <div class="route-seg-list">
+              <el-button
+                v-for="(seg, sIdx) in activeCrossZoneRoute.segments"
+                :key="`insp-seg-${sIdx}`"
+                size="small"
+                class="route-seg-btn"
+                :type="activePreviewSegmentIdx === sIdx ? 'warning' : 'default'"
+                :plain="activePreviewSegmentIdx !== sIdx"
+                @click="$emit('jump-segment', seg, sIdx)"
+              >
+                <div class="seg-btn-inner">
+                  <span class="seg-idx-badge">{{ sIdx + 1 }}</span>
+                  <span class="seg-text">
+                    <strong>{{ seg.zoneId }}</strong>：{{ seg.fromLabel }} → {{ seg.toLabel }}
+                    <span class="text-yellow">（{{ seg.distanceM }}m）</span>
+                  </span>
+                </div>
+              </el-button>
             </div>
           </div>
 
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
-            <div>
-              <label class="m-lbl">層別起點：</label>
-              <el-input v-model="mapEditRule.layer_start" size="mini" placeholder="A" />
-            </div>
-            <div>
-              <label class="m-lbl">層別終點：</label>
-              <el-input v-model="mapEditRule.layer_end" size="mini" placeholder="Z" />
-            </div>
+          <div v-else class="text-dim" style="font-size: 12px; line-height: 1.6;">
+            本區目前尚無計算出的動態預覽路線。請確認本區已繪製路線並連接出發地／傳送門／電梯。
           </div>
+        </div>
 
-          <div class="rack-calc-box" style="margin-bottom: 8px;">
-            <div class="row-between" style="margin-bottom: 6px;">
-              <span style="font-size: 11.5px; font-weight: bold; color: #38bdf8;">🗄️ 層架規格與格數換算</span>
-              <el-checkbox v-model="mapEditRule.hasSubRack" size="mini" @change="$emit('toggle-sub-rack', $event)">
-                ＋混合層架
-              </el-checkbox>
+        <!-- 分頁 3：🔒 儲位規則 -->
+        <template v-else>
+          <div v-if="canEditCurrentZone" class="insp-rule-form">
+            <div class="insp-sub-title">⚙️ 設定【{{ selectedMapRacks[0].label }}】屬性與規則</div>
+
+            <div style="margin-bottom: 8px;">
+              <label class="m-lbl">🏷️ 儲位標示（同步顯示於平面圖）：</label>
+              <el-input v-model="mapEditRule.zone_name" size="mini" placeholder="例如：80E08排-B區" />
             </div>
 
-            <label class="m-lbl">主儲位類型：</label>
-            <el-select v-model="mapEditRule.storage_type" filterable allow-create clearable size="mini" placeholder="選擇儲位類型..." style="width: 100%; margin-bottom: 6px;" @change="$emit('recalc-cf')">
-              <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
-            </el-select>
-
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: center;">
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
               <div>
-                <label class="m-lbl">主格數 (板)：</label>
-                <el-input-number v-model="mapEditRule.rack_grid_count" :min="0" :max="9999" size="mini" style="width: 100%;" @change="$emit('recalc-cf')" />
+                <label class="m-lbl">Y軸起點 (座)：</label>
+                <el-input v-model="mapEditRule.y_start" size="mini" placeholder="001" />
               </div>
-              <div class="unit-cf-hint">
-                單格：<strong>{{ mapEditMainUnitCf > 0 ? `${mapEditMainUnitCf}才` : '未定義' }}</strong>
+              <div>
+                <label class="m-lbl">Y軸終點 (座)：</label>
+                <el-input v-model="mapEditRule.y_end" size="mini" placeholder="999" />
               </div>
             </div>
 
-            <div v-if="mapEditRule.hasSubRack" style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed #334155;">
-              <label class="m-lbl">混合副儲位類型（如紙抽）：</label>
-              <el-select v-model="mapEditRule.sub_storage_type" filterable allow-create clearable size="mini" placeholder="選擇副儲位類型..." style="width: 100%; margin-bottom: 6px;" @change="$emit('recalc-cf')">
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
+              <div>
+                <label class="m-lbl">層別起點：</label>
+                <el-input v-model="mapEditRule.layer_start" size="mini" placeholder="A" />
+              </div>
+              <div>
+                <label class="m-lbl">層別終點：</label>
+                <el-input v-model="mapEditRule.layer_end" size="mini" placeholder="Z" />
+              </div>
+            </div>
+
+            <div class="rack-calc-box" style="margin-bottom: 8px;">
+              <div class="row-between" style="margin-bottom: 6px;">
+                <span style="font-size: 11.5px; font-weight: bold; color: #38bdf8;">🗄️ 層架規格與格數換算</span>
+                <el-checkbox v-model="mapEditRule.hasSubRack" size="mini" @change="$emit('toggle-sub-rack', $event)">
+                  ＋混合層架
+                </el-checkbox>
+              </div>
+
+              <label class="m-lbl">主儲位類型：</label>
+              <el-select v-model="mapEditRule.storage_type" filterable allow-create clearable size="mini" placeholder="選擇儲位類型..." style="width: 100%; margin-bottom: 6px;" @change="$emit('recalc-cf')">
                 <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
               </el-select>
 
               <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: center;">
                 <div>
-                  <label class="m-lbl">副格數 (板)：</label>
-                  <el-input-number v-model="mapEditRule.sub_rack_grid_count" :min="0" :max="9999" size="mini" style="width: 100%;" @change="$emit('recalc-cf')" />
+                  <label class="m-lbl">主格數 (板)：</label>
+                  <el-input-number v-model="mapEditRule.rack_grid_count" :min="0" :max="9999" size="mini" style="width: 100%;" @change="$emit('recalc-cf')" />
                 </div>
                 <div class="unit-cf-hint">
-                  單格：<strong>{{ mapEditSubUnitCf > 0 ? `${mapEditSubUnitCf}才` : '未定義' }}</strong>
+                  單格：<strong>{{ mapEditMainUnitCf > 0 ? `${mapEditMainUnitCf}才` : '未定義' }}</strong>
+                </div>
+              </div>
+
+              <div v-if="mapEditRule.hasSubRack" style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed #334155;">
+                <label class="m-lbl">混合副儲位類型（如紙抽）：</label>
+                <el-select v-model="mapEditRule.sub_storage_type" filterable allow-create clearable size="mini" placeholder="選擇副儲位類型..." style="width: 100%; margin-bottom: 6px;" @change="$emit('recalc-cf')">
+                  <el-option v-for="st in storageTypeOptions" :key="st" :label="st" :value="st" />
+                </el-select>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: center;">
+                  <div>
+                    <label class="m-lbl">副格數 (板)：</label>
+                    <el-input-number v-model="mapEditRule.sub_rack_grid_count" :min="0" :max="9999" size="mini" style="width: 100%;" @change="$emit('recalc-cf')" />
+                  </div>
+                  <div class="unit-cf-hint">
+                    單格：<strong>{{ mapEditSubUnitCf > 0 ? `${mapEditSubUnitCf}才` : '未定義' }}</strong>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
 
-          <label class="m-lbl">🏷️ 區域用途屬性：</label>
-          <el-select v-model="mapEditRule.zone_role" size="mini" style="width: 100%; margin-bottom: 8px;">
-            <el-option label="🛒 撿貨區" value="PICK" />
-            <el-option label="📦 庫區" value="STORAGE" />
-            <el-option label="🔄 庫區+撿貨區" value="BOTH" />
-            <el-option label="🚫 關閉中" value="CLOSED" />
-          </el-select>
-
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
-            <div>
-              <label class="m-lbl">📐 才數上限 (才)：</label>
-              <el-input-number v-model="mapEditRule.max_cubic_feet" :min="0" :max="99999" :step="5" :precision="1" size="mini" style="width: 100%;" />
-            </div>
-            <div>
-              <label class="m-lbl">📏 層架長度 (公尺)：</label>
-              <el-input-number v-model="mapEditRule.rack_length_m" :min="0.5" :max="200" :step="0.5" size="mini" style="width: 100%;" />
-            </div>
-          </div>
-
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
-            <div>
-              <label class="m-lbl" title="填 0 代表依出發地/出貨區/手繪路線自動計算">🚶 動線距離 (m｜0=自動)：</label>
-              <el-input-number v-model="mapEditRule.walk_distance_m" :min="0" :max="2000" :step="5" :precision="1" size="mini" style="width: 100%;" />
-            </div>
-            <div>
-              <label class="m-lbl" title="填 0 代表依距離÷步速＋電梯秒數自動計算">⏱️ 預估時間 (秒｜0=自動)：</label>
-              <el-input-number v-model="mapEditRule.round_trip_sec" :min="0" :max="3600" :step="5" size="mini" style="width: 100%;" />
-            </div>
-          </div>
-
-          <label class="m-lbl">① 第一順位｜允許借 / 採：</label>
-          <el-select v-model="mapEditRule.allowed_trade" size="mini" style="width: 100%; margin-bottom: 8px;">
-            <el-option label="借採皆可" value="ALL" />
-            <el-option label="僅限「借」" value="借" />
-            <el-option label="僅限「採」" value="採" />
-          </el-select>
-
-          <label class="m-lbl">② 第二順位｜主條件類別：</label>
-          <el-select v-model="mapEditRule.target_type" size="mini" style="width: 100%; margin-bottom: 6px;" @change="mapEditRule.allowed_targets = []">
-            <el-option label="不限（跳過第二順位）" value="NONE" />
-            <el-option label="① 商品ID**區（專區優先）" value="GROUP" />
-            <el-option label="② 區名（帶區編）" value="ZONE" />
-            <el-option label="③ 大區名（帶大區編）" value="CAT" />
-          </el-select>
-
-          <template v-if="mapEditRule.target_type !== 'NONE'">
-            <label class="m-lbl">② 第二順位｜子條件明細（可多選）：</label>
-            <el-select
-              v-model="mapEditRule.allowed_targets"
-              multiple
-              collapse-tags
-              filterable
-              size="mini"
-              :placeholder="`請搜尋並多選${targetTypeLabelMap[mapEditRule.target_type]}...`"
-              style="width: 100%; margin-bottom: 8px;"
-            >
-              <el-option v-for="opt in getSubOptionsByType(mapEditRule.target_type)" :key="opt.value" :label="opt.label" :value="opt.value" />
+            <label class="m-lbl">🏷️ 區域用途屬性：</label>
+            <el-select v-model="mapEditRule.zone_role" size="mini" style="width: 100%; margin-bottom: 8px;">
+              <el-option label="🛒 撿貨區" value="PICK" />
+              <el-option label="📦 庫區" value="STORAGE" />
+              <el-option label="🔄 庫區+撿貨區" value="BOTH" />
+              <el-option label="🚫 關閉中" value="CLOSED" />
             </el-select>
-          </template>
 
-          <label class="m-lbl">③ 第三順位｜允許材積判斷（可多選）：</label>
-          <el-select v-model="mapEditRule.allowed_volumes" multiple collapse-tags size="mini" placeholder="暫不設定（不限材積）" style="width: 100%; margin-bottom: 8px;">
-            <el-option v-for="v in volumeTypeOptions" :key="v" :label="v" :value="v" />
-          </el-select>
-
-          <label class="m-lbl">④ 第四順位｜允許月銷量級距（可多選）：</label>
-          <el-select v-model="mapEditRule.allowed_sales_tiers" multiple collapse-tags size="mini" placeholder="暫不設定（不限月銷級距）" style="width: 100%; margin-bottom: 10px;">
-            <el-option :label="`A級爆品 (≥${modeSettings.tierA_min})`" value="A" />
-            <el-option :label="`B級常銷 (${modeSettings.tierB_min}~${modeSettings.tierA_min - 1})`" value="B" />
-            <el-option :label="`C級慢銷 (${modeSettings.tierC_min}~${modeSettings.tierB_min - 1})`" value="C" />
-            <el-option label="D級滯銷 (0)" value="D" />
-          </el-select>
-
-          <el-button type="primary" size="mini" style="width: 100%;" :loading="batchSaving" @click="$emit('save-single-rule')">
-            💾 儲存【{{ selectedMapRacks[0].shortLabel || selectedMapRacks[0].xCode }}】設定並重算
-          </el-button>
-        </div>
-
-        <div v-else class="insp-rule-form">
-          <div class="insp-sub-title">
-            {{ isCurrentZoneLocked ? '🔒 目前排號規則（已防異動鎖定）' : '🔒 目前排號規則（唯讀檢視）' }}
-          </div>
-          <div style="font-size: 12px; color: #cbd5e1; line-height: 1.8;">
-            <div>
-              • 儲位類型：
-              <strong>
-                {{ mapEditRule.storage_type || '未設定' }}
-                <template v-if="mapEditRule.rack_grid_count > 0"> ×{{ mapEditRule.rack_grid_count }}格</template>
-                <template v-if="mapEditRule.hasSubRack && mapEditRule.sub_rack_grid_count > 0"> ＋ {{ mapEditRule.sub_storage_type }} ×{{ mapEditRule.sub_rack_grid_count }}格</template>
-              </strong>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
+              <div>
+                <label class="m-lbl">📐 才數上限 (才)：</label>
+                <el-input-number v-model="mapEditRule.max_cubic_feet" :min="0" :max="99999" :step="5" :precision="1" size="mini" style="width: 100%;" />
+              </div>
+              <div>
+                <label class="m-lbl">📏 層架長度 (公尺)：</label>
+                <el-input-number v-model="mapEditRule.rack_length_m" :min="0.5" :max="200" :step="0.5" size="mini" style="width: 100%;" />
+              </div>
             </div>
-            <div>• 設定存放才數：<strong>{{ Number(mapEditRule.max_cubic_feet || 0) > 0 ? `${mapEditRule.max_cubic_feet} 才` : '未設定' }}</strong></div>
-            <div>• 動線距離預估：<strong>{{ selectedRackMotion.roundTripM }}m / {{ selectedRackMotion.roundTripSec }}秒（{{ selectedRackMotion.tier }}）</strong></div>
-            <div>• 格號範圍：<strong>{{ mapEditRule.y_start }} ~ {{ mapEditRule.y_end }}</strong></div>
-            <div>• 層別範圍：<strong>{{ mapEditRule.layer_start }} ~ {{ mapEditRule.layer_end }}</strong></div>
-            <div>• 區域用途：<strong>{{ zoneRoleLabelMap[mapEditRule.zone_role] || '撿貨區' }}</strong></div>
-            <div>• ① 允許借/採：<strong>{{ mapEditRule.allowed_trade === 'ALL' ? '借採皆可' : '僅限「' + mapEditRule.allowed_trade + '」' }}</strong></div>
-            <div>• ② 專區/區名/大區：<strong>{{ mapEditRule.allowed_targets?.length ? mapEditRule.allowed_targets.map(formatTargetToken).join('、') : '不限' }}</strong></div>
-            <div>• ③ 材積判斷：<strong>{{ mapEditRule.allowed_volumes?.length ? mapEditRule.allowed_volumes.join('、') : '不限' }}</strong></div>
-            <div>• ④ 月銷級距：<strong>{{ mapEditRule.allowed_sales_tiers?.length ? mapEditRule.allowed_sales_tiers.join('、') + '級' : '不限' }}</strong></div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
+              <div>
+                <label class="m-lbl" title="填 0 代表依出發地/出貨區/手繪路線自動計算">🚶 動線距離 (m｜0=自動)：</label>
+                <el-input-number v-model="mapEditRule.walk_distance_m" :min="0" :max="2000" :step="5" :precision="1" size="mini" style="width: 100%;" />
+              </div>
+              <div>
+                <label class="m-lbl" title="填 0 代表依距離÷步速＋電梯秒數自動計算">⏱️ 預估時間 (秒｜0=自動)：</label>
+                <el-input-number v-model="mapEditRule.round_trip_sec" :min="0" :max="3600" :step="5" size="mini" style="width: 100%;" />
+              </div>
+            </div>
+
+            <label class="m-lbl">① 第一順位｜允許借 / 採：</label>
+            <el-select v-model="mapEditRule.allowed_trade" size="mini" style="width: 100%; margin-bottom: 8px;">
+              <el-option label="借採皆可" value="ALL" />
+              <el-option label="僅限「借」" value="借" />
+              <el-option label="僅限「採」" value="採" />
+            </el-select>
+
+            <label class="m-lbl">② 第二順位｜主條件類別：</label>
+            <el-select v-model="mapEditRule.target_type" size="mini" style="width: 100%; margin-bottom: 6px;" @change="mapEditRule.allowed_targets = []">
+              <el-option label="不限（跳過第二順位）" value="NONE" />
+              <el-option label="① 商品ID**區（專區優先）" value="GROUP" />
+              <el-option label="② 區名（帶區編）" value="ZONE" />
+              <el-option label="③ 大區名（帶大區編）" value="CAT" />
+            </el-select>
+
+            <template v-if="mapEditRule.target_type !== 'NONE'">
+              <label class="m-lbl">② 第二順位｜子條件明細（可多選）：</label>
+              <el-select
+                v-model="mapEditRule.allowed_targets"
+                multiple
+                collapse-tags
+                filterable
+                size="mini"
+                :placeholder="`請搜尋並多選${targetTypeLabelMap[mapEditRule.target_type]}...`"
+                style="width: 100%; margin-bottom: 8px;"
+              >
+                <el-option v-for="opt in getSubOptionsByType(mapEditRule.target_type)" :key="opt.value" :label="opt.label" :value="opt.value" />
+              </el-select>
+            </template>
+
+            <label class="m-lbl">③ 第三順位｜允許材積判斷（可多選）：</label>
+            <el-select v-model="mapEditRule.allowed_volumes" multiple collapse-tags size="mini" placeholder="暫不設定（不限材積）" style="width: 100%; margin-bottom: 8px;">
+              <el-option v-for="v in volumeTypeOptions" :key="v" :label="v" :value="v" />
+            </el-select>
+
+            <label class="m-lbl">④ 第四順位｜允許月銷量級距（可多選）：</label>
+            <el-select v-model="mapEditRule.allowed_sales_tiers" multiple collapse-tags size="mini" placeholder="暫不設定（不限月銷級距）" style="width: 100%; margin-bottom: 10px;">
+              <el-option :label="`A級爆品 (≥${modeSettings.tierA_min})`" value="A" />
+              <el-option :label="`B級常銷 (${modeSettings.tierB_min}~${modeSettings.tierA_min - 1})`" value="B" />
+              <el-option :label="`C級慢銷 (${modeSettings.tierC_min}~${modeSettings.tierB_min - 1})`" value="C" />
+              <el-option label="D級滯銷 (0)" value="D" />
+            </el-select>
+
+            <el-button type="primary" size="mini" style="width: 100%;" :loading="batchSaving" @click="$emit('save-single-rule')">
+              💾 儲存【{{ selectedMapRacks[0].shortLabel || selectedMapRacks[0].xCode }}】設定並重算
+            </el-button>
           </div>
-          <div class="text-yellow" style="font-size: 11px; margin-top: 8px;">
-            {{ isCurrentZoneLocked ? '※ 本區已開啟「防異動鎖定」，若需修改請先至上方工具列關閉鎖定開關。' : '※ 僅限系統管理員 (admin) 可修改儲位規則。' }}
+
+          <div v-else class="insp-rule-form">
+            <div class="insp-sub-title">
+              {{ isCurrentZoneLocked ? '🔒 目前排號規則（已防異動鎖定）' : '🔒 目前排號規則（唯讀檢視）' }}
+            </div>
+            <div style="font-size: 12px; color: #cbd5e1; line-height: 1.8;">
+              <div>
+                • 儲位類型：
+                <strong>
+                  {{ mapEditRule.storage_type || '未設定' }}
+                  <template v-if="mapEditRule.rack_grid_count > 0"> ×{{ mapEditRule.rack_grid_count }}格</template>
+                  <template v-if="mapEditRule.hasSubRack && mapEditRule.sub_rack_grid_count > 0"> ＋ {{ mapEditRule.sub_storage_type }} ×{{ mapEditRule.sub_rack_grid_count }}格</template>
+                </strong>
+              </div>
+              <div>• 設定存放才數：<strong>{{ Number(mapEditRule.max_cubic_feet || 0) > 0 ? `${mapEditRule.max_cubic_feet} 才` : '未設定' }}</strong></div>
+              <div>• 動線距離預估：<strong>{{ selectedRackMotion.roundTripM }}m / {{ selectedRackMotion.roundTripSec }}秒（{{ selectedRackMotion.tier }}）</strong></div>
+              <div>• 格號範圍：<strong>{{ mapEditRule.y_start }} ~ {{ mapEditRule.y_end }}</strong></div>
+              <div>• 層別範圍：<strong>{{ mapEditRule.layer_start }} ~ {{ mapEditRule.layer_end }}</strong></div>
+              <div>• 區域用途：<strong>{{ zoneRoleLabelMap[mapEditRule.zone_role] || '撿貨區' }}</strong></div>
+              <div>• ① 允許借/採：<strong>{{ mapEditRule.allowed_trade === 'ALL' ? '借採皆可' : '僅限「' + mapEditRule.allowed_trade + '」' }}</strong></div>
+              <div>• ② 專區/區名/大區：<strong>{{ mapEditRule.allowed_targets?.length ? mapEditRule.allowed_targets.map(formatTargetToken).join('、') : '不限' }}</strong></div>
+              <div>• ③ 材積判斷：<strong>{{ mapEditRule.allowed_volumes?.length ? mapEditRule.allowed_volumes.join('、') : '不限' }}</strong></div>
+              <div>• ④ 月銷級距：<strong>{{ mapEditRule.allowed_sales_tiers?.length ? mapEditRule.allowed_sales_tiers.join('、') + '級' : '不限' }}</strong></div>
+            </div>
+            <div class="text-yellow" style="font-size: 11px; margin-top: 8px;">
+              {{ isCurrentZoneLocked ? '※ 本區已開啟「防異動鎖定」，若需修改請先至上方工具列關閉鎖定開關。' : '※ 僅限系統管理員 (admin) 可修改儲位規則。' }}
+            </div>
           </div>
-        </div>
+        </template>
       </div>
 
       <!-- 多段批次設定 -->
@@ -545,6 +662,9 @@ export default {
     volumeTypeOptions: { type: Array, default: () => [] },
     targetTypeLabelMap: { type: Object, default: () => ({}) },
     zoneRoleLabelMap: { type: Object, default: () => ({}) },
+    activeCrossZoneRoute: { type: Object, default: null },
+    activePreviewSegmentIdx: { type: Number, default: -1 },
+    inspectorTab: { type: String, default: 'MOTION' },
     sandboxLevel: String,
     sandboxKeyword: String,
     sandboxActiveToken: String,
@@ -558,6 +678,9 @@ export default {
   },
   emits: [
     'hide',
+    'update:inspectorTab',
+    'jump-segment',
+    'open-full-route',
     'update:sandboxLevel',
     'update:sandboxKeyword',
     'update:sandboxActiveToken',
@@ -581,6 +704,15 @@ export default {
 .panel-head { background: #0f172a; padding: 7px 12px; font-size: 13px; font-weight: bold; border-bottom: 1px solid #334155; flex-shrink: 0; }
 .row-between { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
 .hide-inspector-btn { background: #1e293b; border: 1px solid #475569; color: #cbd5e1; font-size: 11px; padding: 2px 8px; border-radius: 4px; cursor: pointer; }
+.inspector-tab-bar { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; padding: 6px 8px; background: #0f172a; border-bottom: 1px solid #334155; flex-shrink: 0; }
+.insp-tab-btn { background: #1e293b; border: 1px solid #334155; color: #94a3b8; font-size: 11.5px; font-weight: bold; padding: 5px 4px; border-radius: 5px; cursor: pointer; transition: all 0.15s ease; white-space: nowrap; }
+.insp-tab-btn:hover { color: #e2e8f0; border-color: #38bdf8; }
+.insp-tab-btn.active { background: #0284c7; border-color: #38bdf8; color: #ffffff; }
+.route-seg-list { display: flex; flex-direction: column; gap: 6px; }
+.route-seg-btn { width: 100%; margin: 0 !important; height: auto !important; padding: 6px 8px !important; white-space: normal !important; text-align: left !important; justify-content: flex-start !important; }
+.seg-btn-inner { display: flex; align-items: flex-start; gap: 6px; width: 100%; line-height: 1.4; font-size: 11.5px; }
+.seg-idx-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; border-radius: 50%; background: rgba(250, 204, 21, 0.2); border: 1px solid #facc15; color: #fde047; font-size: 10.5px; font-weight: bold; flex-shrink: 0; margin-top: 1px; }
+.seg-text { flex: 1; word-break: break-word; }
 .fp-inspector { height: 100%; min-height: 0; }
 .fp-inspector-empty { padding: 36px 16px; text-align: center; color: #cbd5e1; font-size: 13px; flex: 1; overflow-y: auto; }
 .fp-inspector-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
