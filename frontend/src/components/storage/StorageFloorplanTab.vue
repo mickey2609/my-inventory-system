@@ -144,8 +144,8 @@
                 <span class="leg-item"><i class="leg-dot dot-borrow"></i> 僅限「借」/ 緊繃 / T3一般({{ modeSettings.tier_t2_max ?? 120 }}~{{ (modeSettings.tier_t3_max ?? 180) - 1 }}s)</span>
                 <span class="leg-item"><i class="leg-dot dot-err"></i> 異常 / 超載 / T4遠端(≥{{ modeSettings.tier_t3_max ?? 180 }}s)</span>
                 <span class="leg-item"><i class="leg-dot dot-closed"></i> 🚫 關閉中</span>
-                <span class="leg-item"><i class="leg-dot dot-stair"></i> 🪜 樓梯（階梯線條）</span>
-                <span class="leg-item"><i class="leg-dot dot-elev"></i> 🛗 電梯（交叉符號／門扇）</span>
+                <span class="leg-item"><i class="leg-dot dot-stair"></i> 樓梯（階梯線條）</span>
+                <span class="leg-item"><i class="leg-dot dot-elev"></i> 電梯（交叉符號／門扇）</span>
               </div>
             </div>
           </el-popover>
@@ -3009,7 +3009,7 @@ text.fp-route-hit-area { pointer-events: auto; }
 .zone-lock-box.is-locked { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.55); color: #fca5a5; }
 .rack-mini-cap-bar { position: absolute; left: 1px; right: 1px; bottom: 1px; height: 3px; background: rgba(15, 23, 42, 0.75); border-radius: 2px; overflow: hidden; pointer-events: none; }
 .rack-mini-cap-fill { height: 100%; }
-.fp-legend { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #cbd5e1; flex-wrap: wrap; }
+.fp-legend { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #1e293b; font-weight: 500; flex-wrap: wrap; }
 .leg-item { display: inline-flex; align-items: center; gap: 5px; }
 .leg-dot { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
 .dot-buy { background: #2563eb; border: 1px solid #60a5fa; }

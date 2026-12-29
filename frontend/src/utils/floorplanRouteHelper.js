@@ -662,13 +662,20 @@ export function calcNodeMotionMetrics({
 
     if (mainRoutes.length > 0) {
       const localWps = allWps.filter(w => w.zoneId === zId)
+      const pickClosest = (list) => list.sort((a, b) =>
+        Math.hypot(Number(a.x) - targetX, Number(a.y) - targetY) -
+        Math.hypot(Number(b.x) - targetX, Number(b.y) - targetY)
+      )[0]
+
       const bPortals = localWps.filter(w => /往\s*B\s*區|B\s*區/.test(String(w.name || '')))
+      const cPortals = localWps.filter(w => /往\s*C\s*區|C\s*區/.test(String(w.name || '')))
+
       let localStartWp = localWps.find(w => w.type === 'START')
       if (!localStartWp && bPortals.length > 0) {
-        localStartWp = bPortals.sort((a, b) =>
-          Math.hypot(Number(a.x) - targetX, Number(a.y) - targetY) -
-          Math.hypot(Number(b.x) - targetX, Number(b.y) - targetY)
-        )[0]
+        localStartWp = pickClosest(bPortals)
+      }
+      if (!localStartWp && cPortals.length > 0) {
+        localStartWp = pickClosest(cPortals)
       }
       if (!localStartWp) {
         localStartWp = localWps.find(w => w.type === 'ELEVATOR')
