@@ -189,7 +189,6 @@ export function findRoutePathOnZone(startPt, targetPt, zoneRoutes = []) {
 
   if (segs.length === 0) return null
 
-  // 將起點與終點各自垂直投影到最近的走道線段上
   const projectToSegs = (pt) => {
     let best = { x: pt.x, y: pt.y, dist: Infinity, segIdx: 0 }
     segs.forEach((s, idx) => {
@@ -214,7 +213,6 @@ export function findRoutePathOnZone(startPt, targetPt, zoneRoutes = []) {
       : null
   }
 
-  // 建圖時，把起點與終點的投影點也直接切進對應的線段中
   segs.forEach((s, i) => {
     const pts = [s.a, s.b]
     if (i === startSnap.segIdx) pts.push({ x: startSnap.x, y: startSnap.y })
@@ -231,7 +229,6 @@ export function findRoutePathOnZone(startPt, targetPt, zoneRoutes = []) {
     }
   })
 
-  // 放寬至 2.0m 確保藍線箭頭端點與上方粉紅虛線自動連通
   for (let i = 0; i < nodes.length; i++) {
     for (let j = i + 1; j < nodes.length; j++) {
       if (Math.hypot(nodes[j].x - nodes[i].x, nodes[j].y - nodes[i].y) <= 2.0) addEdge(i, j)
@@ -262,7 +259,6 @@ export function findRoutePathOnZone(startPt, targetPt, zoneRoutes = []) {
   for (let at = eIdx; at !== -1; at = prev[at]) chain.push(nodes[at])
   chain.reverse()
 
-  // 防穿牆保底：只停在走道投影點，不硬拉斜線穿牆
   const points = [...chain]
   let distanceM = 0
   for (let i = 1; i < points.length; i++) {
@@ -279,7 +275,8 @@ export function findRoutePathOnZone(startPt, targetPt, zoneRoutes = []) {
 
 /**
  * 計算跨區／跨樓層的完整分段路線預覽（供「分段膠囊條」與「完整路線彈窗」共用）
- * 回傳 { isCrossZone, totalOneWayM, totalRoundTripM, segments: [ { floor, zoneId, fromLabel, toLabel, distanceM, start, end, points } ] }
+ * 1. 同樓層跨區：遍歷所有配對編號門 (1/2/3/4...)，自動挑總距離最短的那一個門
+ * 2. 跨樓層：支援 7F-B 直連電梯，以及「7F-B 出發 -> 7F-A 繞行 -> 7F-B 電梯 -> 目標樓層」多段自動拼接
  */
 export function buildCrossZonePreviewRoute({
   targetZoneId,
@@ -294,13 +291,18 @@ export function buildCrossZonePreviewRoute({
 
   const getZoneRoutes = (zId) => allRoutes.filter(r => r.zoneId === zId || r.zoneId === `${zId}-STORAGE`)
   const getZoneWps = (zId) => allWps.filter(w => w.zoneId === zId || w.zoneId === `${zId}-STORAGE`)
+  const getChNo = (wp) => {
+    const m = String(wp?.name || '').match(/(\d+)\s*$/)
+    return m ? m[1] : ''
+  }
 
   // 1. 若目標就在有 START 的區（例如 7F-B），直接回傳單段
   const targetWps = getZoneWps(cleanTargetZone)
+  const targetRoutes = getZoneRoutes(cleanTargetZone)
   const localStart = targetWps.find(w => w.type === 'START')
   if (localStart) {
     const startPt = { x: Number(localStart.x), y: Number(localStart.y) }
-    const segPath = findRoutePathOnZone(startPt, targetPt, getZoneRoutes(cleanTargetZone))
+    const segPath = findRoutePathOnZone(startPt, targetPt, targetRoutes)
     if (!segPath) return null
     return {
       isCrossZone: false,
@@ -319,12 +321,69 @@ export function buildCrossZonePreviewRoute({
     }
   }
 
-  // 2. 跨區／跨樓層：找出 7F-B 出發地，以及兩區的對應傳送門／電梯
+  // 2. 跨區／跨樓層：找出 7F-B 出發地
   const originWp = allWps.find(w => w.type === 'START') || { zoneId: '7F-B', floor: '7F', name: '7F-B 出發地', x: 52, y: 30 }
   const originZoneId = String(originWp.zoneId || '7F-B').replace(/-STORAGE$/, '')
   const originFloor = originWp.floor || '7F'
+  const originWps = getZoneWps(originZoneId)
+  const originRoutes = getZoneRoutes(originZoneId)
 
-  // 找目標區內「往B區」的傳送門，挑離 targetPt 最近的一個
+  const targetArea = cleanTargetZone.split('-').find(p => ['A', 'B', 'C', 'D'].includes(p)) || ''
+  const isDiffFloor = targetFloor && originFloor && String(targetFloor) !== String(originFloor)
+
+  const segments = []
+  let totalOneWayM = 0
+  const pushSeg = (floor, zoneId, fromLabel, toLabel, pathRes) => {
+    if (!pathRes) return false
+    totalOneWayM += pathRes.distanceM
+    segments.push({
+      floor,
+      zoneId,
+      fromLabel,
+      toLabel,
+      distanceM: pathRes.distanceM,
+      start: pathRes.start,
+      end: pathRes.end,
+      points: pathRes.points
+    })
+    return true
+  }
+
+  // 🌟 同樓層跨區：遍歷所有配對編號門，計算「起點區段 + 目標區段」的真實總距離，自動挑最短的那個門！
+  if (!isDiffFloor && targetArea) {
+    const targetPortalsToB = targetWps.filter(w => /往\s*B\s*區|B\s*區/.test(String(w.name || '')))
+    const originPortalsToTarget = originWps.filter(w => new RegExp(`往\\s*${targetArea}\\s*區|${targetArea}\\s*區`).test(String(w.name || '')))
+
+    let bestCombo = null
+    for (const tp of targetPortalsToB) {
+      const ch = getChNo(tp)
+      const op = originPortalsToTarget.find(w => ch && getChNo(w) === ch) || originPortalsToTarget[0]
+      if (!op) continue
+
+      const s1 = findRoutePathOnZone({ x: Number(originWp.x), y: Number(originWp.y) }, { x: Number(op.x), y: Number(op.y) }, originRoutes)
+      const s2 = findRoutePathOnZone({ x: Number(tp.x), y: Number(tp.y) }, targetPt, targetRoutes)
+      if (!s1 || !s2) continue
+
+      const sumDist = s1.distanceM + s2.distanceM
+      if (!bestCombo || sumDist < bestCombo.sumDist) {
+        bestCombo = { op, tp, s1, s2, sumDist }
+      }
+    }
+
+    if (bestCombo) {
+      pushSeg(originFloor, originZoneId, originWp.name || '7F-B 出發地', bestCombo.op.name || '跨區出口', bestCombo.s1)
+      pushSeg(targetFloor, cleanTargetZone, bestCombo.tp.name || '跨區入口', targetLabel, bestCombo.s2)
+      totalOneWayM = Number(totalOneWayM.toFixed(1))
+      return {
+        isCrossZone: segments.length > 1,
+        totalOneWayM,
+        totalRoundTripM: Number((totalOneWayM * 2).toFixed(1)),
+        segments
+      }
+    }
+  }
+
+  // 3. 跨樓層邏輯（或未找到同層配對門時保底）
   const targetPortalsToB = targetWps.filter(w => /往\s*B\s*區|B\s*區/.test(String(w.name || '')))
   const targetEntryPortal = targetPortalsToB.sort((a, b) =>
     Math.hypot(Number(a.x) - targetPt.x, Number(a.y) - targetPt.y) -
@@ -333,75 +392,67 @@ export function buildCrossZonePreviewRoute({
 
   if (!targetEntryPortal) return null
 
-  const segments = []
-  let totalOneWayM = 0
+  const baseTargetFl = String(targetFloor).replace(/[東西]$/, '')
+  const originExitPortal = originWps.find(w =>
+    w.type === 'ELEVATOR' &&
+    Array.isArray(w.targetFloors) &&
+    w.targetFloors.some(tf => tf === targetFloor || String(tf).startsWith(baseTargetFl))
+  ) || originWps.find(w => w.type === 'ELEVATOR')
 
-  // 嘗試抓取「編號相同」的起點區對應出口門（同樓層）或「到達樓層包含目標樓層」的電梯（跨樓層）
-  const chMatch = String(targetEntryPortal.name || '').match(/(\d+)\s*$/)
-  const channelNo = chMatch ? chMatch[1] : ''
-  const targetArea = cleanTargetZone.split('-').find(p => ['A', 'B', 'C', 'D'].includes(p)) || ''
-  const originWps = getZoneWps(originZoneId)
-  const isDiffFloor = targetFloor && originFloor && String(targetFloor) !== String(originFloor)
-
-  let originExitPortal = null
-  if (isDiffFloor) {
-    // 跨樓層：優先找 targetFloors 有包含目標樓層的電梯
-    const baseTargetFl = String(targetFloor).replace(/[東西]$/, '')
-    originExitPortal = originWps.find(w =>
-      w.type === 'ELEVATOR' &&
-      Array.isArray(w.targetFloors) &&
-      w.targetFloors.some(tf => tf === targetFloor || String(tf).startsWith(baseTargetFl))
-    ) || originWps.find(w => w.type === 'ELEVATOR')
-  } else {
-    originExitPortal = originWps.find(w => {
-      const nm = String(w.name || '')
-      const matchArea = targetArea && new RegExp(`往\\s*${targetArea}\\s*區`).test(nm)
-      const matchCh = !channelNo || nm.endsWith(channelNo)
-      return matchArea && matchCh
-    }) || originWps.find(w => w.type === 'ELEVATOR')
-  }
-
-  // 第一段：7F-B 出發地 -> 7F-B 出口門／電梯
   if (originExitPortal) {
-    const s1 = findRoutePathOnZone(
+    const directS1 = findRoutePathOnZone(
       { x: Number(originWp.x), y: Number(originWp.y) },
       { x: Number(originExitPortal.x), y: Number(originExitPortal.y) },
-      getZoneRoutes(originZoneId)
+      originRoutes
     )
-    if (s1) {
-      totalOneWayM += s1.distanceM
-      segments.push({
-        floor: originFloor,
-        zoneId: originZoneId,
-        fromLabel: originWp.name || '7F-B 出發地',
-        toLabel: originExitPortal.name || '跨區出口',
-        distanceM: s1.distanceM,
-        start: s1.start,
-        end: s1.end,
-        points: s1.points
-      })
+
+    if (directS1) {
+      pushSeg(originFloor, originZoneId, originWp.name || '7F-B 出發地', originExitPortal.name || '電梯', directS1)
+    } else if (isDiffFloor) {
+      // 7F-B 內無直連電梯 -> 自動繞行 7F-A（7F-B 出發 -> 往A區門 -> 7F-A 繞行 -> 往B區門 -> 7F-B 電梯）
+      const viaZoneId = `${originFloor}-A`
+      const viaWps = getZoneWps(viaZoneId)
+      const viaRoutes = getZoneRoutes(viaZoneId)
+      const bToAPortals = originWps.filter(w => /往\s*A\s*區|A\s*區/.test(String(w.name || '')))
+
+      let exitToA = null, s1a = null
+      for (const p of bToAPortals) {
+        const res = findRoutePathOnZone({ x: Number(originWp.x), y: Number(originWp.y) }, { x: Number(p.x), y: Number(p.y) }, originRoutes)
+        if (res && (!s1a || res.distanceM < s1a.distanceM)) { exitToA = p; s1a = res }
+      }
+
+      let enterFromA = null, s1c = null
+      for (const p of bToAPortals) {
+        const res = findRoutePathOnZone({ x: Number(p.x), y: Number(p.y) }, { x: Number(originExitPortal.x), y: Number(originExitPortal.y) }, originRoutes)
+        if (res && (!s1c || res.distanceM < s1c.distanceM)) { enterFromA = p; s1c = res }
+      }
+
+      if (exitToA && enterFromA && viaWps.length > 0 && viaRoutes.length > 0) {
+        const aEntryCh = getChNo(exitToA)
+        const aExitCh = getChNo(enterFromA)
+        const aPortals = viaWps.filter(w => /往\s*B\s*區|B\s*區/.test(String(w.name || '')))
+        const aEntry = aPortals.find(w => aEntryCh && getChNo(w) === aEntryCh) || aPortals[0]
+        const aExit = aPortals.find(w => aExitCh && getChNo(w) === aExitCh) || aPortals[aPortals.length - 1]
+        const s1b = (aEntry && aExit)
+          ? findRoutePathOnZone({ x: Number(aEntry.x), y: Number(aEntry.y) }, { x: Number(aExit.x), y: Number(aExit.y) }, viaRoutes)
+          : null
+
+        pushSeg(originFloor, originZoneId, originWp.name || '7F-B 出發地', exitToA.name || '往A區', s1a)
+        if (s1b) {
+          pushSeg(originFloor, viaZoneId, aEntry.name || '往B區入口', aExit.name || '往B區出口', s1b)
+        }
+        pushSeg(originFloor, originZoneId, enterFromA.name || '從A區返回', originExitPortal.name || '7F-B 電梯', s1c)
+      }
     }
   }
 
-  // 第二段：目標區入口門／電梯 -> 目標儲位
-  const s2 = findRoutePathOnZone(
+  // 最後一段：目標區入口門／電梯 -> 目標儲位
+  const sLast = findRoutePathOnZone(
     { x: Number(targetEntryPortal.x), y: Number(targetEntryPortal.y) },
     targetPt,
-    getZoneRoutes(cleanTargetZone)
+    targetRoutes
   )
-  if (s2) {
-    totalOneWayM += s2.distanceM
-    segments.push({
-      floor: targetFloor,
-      zoneId: cleanTargetZone,
-      fromLabel: targetEntryPortal.name || '跨區入口',
-      toLabel: targetLabel,
-      distanceM: s2.distanceM,
-      start: s2.start,
-      end: s2.end,
-      points: s2.points
-    })
-  }
+  pushSeg(targetFloor, cleanTargetZone, targetEntryPortal.name || '跨區入口', targetLabel, sLast)
 
   if (segments.length === 0) return null
   totalOneWayM = Number(totalOneWayM.toFixed(1))

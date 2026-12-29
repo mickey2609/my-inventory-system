@@ -563,6 +563,20 @@
                     stroke="#0f172a"
                     stroke-width="2"
                   />
+                  <!-- 📏 每段直線距離標示 -->
+                  <text
+                    v-for="lbl in previewRouteSegmentLabels"
+                    :key="lbl.key"
+                    :x="lbl.x"
+                    :y="lbl.y"
+                    fill="#fde047"
+                    font-size="11"
+                    font-weight="bold"
+                    text-anchor="middle"
+                    style="pointer-events: none; paint-order: stroke; stroke: #020617; stroke-width: 4px; stroke-linejoin: round;"
+                  >
+                    {{ lbl.text }}
+                  </text>
                 </g>
 
                 <g v-if="drawingRouteDraft.points.length > 0">
@@ -1220,6 +1234,26 @@ export default {
         ...pathRes,
         pointsStr: pathRes.points.map(p => `${36 + p.x * px},${36 + p.y * px}`).join(' ')
       }
+    },
+    previewRouteSegmentLabels() {
+      const path = this.selectedRackPreviewPath
+      if (!path || !Array.isArray(path.points) || path.points.length < 2) return []
+      const px = this.currentZoneObj?.pxPerM || 20
+      const labels = []
+      for (let i = 0; i < path.points.length - 1; i++) {
+        const p1 = path.points[i]
+        const p2 = path.points[i + 1]
+        const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y)
+        if (dist < 1.0) continue
+        const isVert = Math.abs(p2.y - p1.y) > Math.abs(p2.x - p1.x)
+        labels.push({
+          key: `pseg-${i}`,
+          x: 36 + ((p1.x + p2.x) / 2) * px + (isVert ? 18 : 0),
+          y: 36 + ((p1.y + p2.y) / 2) * px + (isVert ? 3 : -7),
+          text: `${dist.toFixed(1)}m`
+        })
+      }
+      return labels
     },
     drawingPreviewPoints() {
       const pts = this.drawingRouteDraft.points || []
