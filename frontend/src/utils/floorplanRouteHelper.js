@@ -153,6 +153,7 @@ function closestPointOnSegment(px, py, ax, ay, bx, by) {
 
 /**
  * 沿著本區手繪路線（主路線＋粉紅虛線）計算從起點到目標點的最短路徑與真實距離
+ * 終點會先投影到最近的走道線段，避免斜切穿過別排貨架
  * 回傳 { start, end, points, distanceM }，若無法連通則回傳 null
  */
 export function findRoutePathOnZone(startPt, targetPt, zoneRoutes = []) {
@@ -227,8 +228,16 @@ export function findRoutePathOnZone(startPt, targetPt, zoneRoutes = []) {
     return best
   }
 
+  // 先找出離目標儲位「最近的那條走道線段」上的投影點，避免斜切穿過別排貨架
+  let bestSnap = { x: targetPt.x, y: targetPt.y, dist: Infinity }
+  segs.forEach(s => {
+    const res = closestPointOnSegment(targetPt.x, targetPt.y, s.a.x, s.a.y, s.b.x, s.b.y)
+    if (res.dist < bestSnap.dist) bestSnap = res
+  })
+  const aisleTargetPt = { x: Number(bestSnap.x.toFixed(2)), y: Number(bestSnap.y.toFixed(2)) }
+
   const sIdx = findNearest(startPt)
-  const eIdx = findNearest(targetPt)
+  const eIdx = findNearest(aisleTargetPt)
   const dist = new Array(nodes.length).fill(Infinity)
   const prev = new Array(nodes.length).fill(-1)
   const vis = new Array(nodes.length).fill(false)
@@ -251,14 +260,14 @@ export function findRoutePathOnZone(startPt, targetPt, zoneRoutes = []) {
   for (let at = eIdx; at !== -1; at = prev[at]) chain.push(nodes[at])
   chain.reverse()
 
-  const points = [{ x: startPt.x, y: startPt.y }, ...chain, { x: targetPt.x, y: targetPt.y }]
+  const points = [{ x: startPt.x, y: startPt.y }, ...chain, aisleTargetPt]
   let distanceM = 0
   for (let i = 1; i < points.length; i++) {
     distanceM += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
   }
   return {
     start: { x: startPt.x, y: startPt.y },
-    end: { x: targetPt.x, y: targetPt.y },
+    end: aisleTargetPt,
     points,
     distanceM: Number(distanceM.toFixed(1))
   }
@@ -326,9 +335,19 @@ export function calcNodeMotionMetrics({
     let totalWalkM = 0
 
     if (mainRoutes.length > 0) {
-      const localStartWp = allWps.find(w => w.type === 'START' && w.zoneId === zId)
-        || allWps.find(w => (w.type === 'PACK_SMALL' || w.type === 'PACK_LARGE') && w.zoneId === zId)
-        || allWps.find(w => w.type === 'ELEVATOR' && w.zoneId === zId)
+      const localWps = allWps.filter(w => w.zoneId === zId)
+      const bPortals = localWps.filter(w => /往\s*B\s*區|B\s*區/.test(String(w.name || '')))
+      let localStartWp = localWps.find(w => w.type === 'START')
+      if (!localStartWp && bPortals.length > 0) {
+        localStartWp = bPortals.sort((a, b) =>
+          Math.hypot(Number(a.x) - targetX, Number(a.y) - targetY) -
+          Math.hypot(Number(b.x) - targetX, Number(b.y) - targetY)
+        )[0]
+      }
+      if (!localStartWp) {
+        localStartWp = localWps.find(w => w.type === 'ELEVATOR')
+          || localWps.find(w => w.type === 'PACK_SMALL' || w.type === 'PACK_LARGE')
+      }
       const sPt = localStartWp
         ? { x: Number(localStartWp.x), y: Number(localStartWp.y) }
         : { x: Number(mainRoutes[0].points[0].x), y: Number(mainRoutes[0].points[0].y) }

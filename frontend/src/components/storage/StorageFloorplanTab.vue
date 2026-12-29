@@ -1106,9 +1106,22 @@ export default {
       const routes = this.currentZoneRoutes || []
       if (routes.length === 0) return null
       const wps = this.currentZoneWaypoints || []
-      const startWp = wps.find(w => w.type === 'START')
-        || wps.find(w => w.type === 'PACK_SMALL' || w.type === 'PACK_LARGE')
-        || wps.find(w => w.type === 'ELEVATOR')
+      // 1. 本區有出發地就用出發地；2. 沒有的話，優先找「往B區」傳送門（取離目標最近的門）
+      const bPortals = wps.filter(w => {
+        const pt = this.resolvePortalTarget(w)
+        return pt && String(pt.zoneId || '').includes('-B')
+      })
+      let startWp = wps.find(w => w.type === 'START')
+      if (!startWp && bPortals.length > 0) {
+        startWp = bPortals.sort((a, b) =>
+          Math.hypot(Number(a.x) - targetPt.x, Number(a.y) - targetPt.y) -
+          Math.hypot(Number(b.x) - targetPt.x, Number(b.y) - targetPt.y)
+        )[0]
+      }
+      if (!startWp) {
+        startWp = wps.find(w => w.type === 'ELEVATOR')
+          || wps.find(w => w.type === 'PACK_SMALL' || w.type === 'PACK_LARGE')
+      }
       const mainRt = routes.find(r => r.routeType !== 'SHORTCUT') || routes[0]
       const startPt = startWp
         ? { x: Number(startWp.x), y: Number(startWp.y) }
@@ -1557,7 +1570,8 @@ export default {
         else statusClass = modeErrCnt > 0 ? 'fp-status-err' : (zRole === 'CLOSED' ? 'fp-status-closed' : (rule?.allowed_trade === '借' ? 'fp-status-borrow' : (rule?.allowed_trade === '採' ? 'fp-status-buy' : 'fp-status-unset')))
 
         const roleLabel = this.zoneRoleLabelMap[zRole] || '撿貨區'
-        const motionText = `\n🚶 動線預估：${motion.roundTripM}m / ${motion.roundTripSec}秒（${motion.tier}）`
+        const oneWayM = Number((motion.roundTripM / 2).toFixed(1))
+        const motionText = `\n🚶 動線預估：往返 ${motion.roundTripM}m（單趟 ${oneWayM}m）/ ${motion.roundTripSec}秒（${motion.tier}）`
         const cfText = `\n存放才數：${usedCf} / ${maxCf > 0 ? maxCf + ' 才' : '未設定'}（${health.label}）`
         const ruleText = rule ? `用途：【${roleLabel}】｜借採：${rule.allowed_trade === 'ALL' ? '皆可' : '僅限' + rule.allowed_trade}` : `預設用途：【${roleLabel}】`
         const statText = xStat ? `\n現況：${xStat.skuCount || 0} 品項 / ${(xStat.pcs || 0).toLocaleString()} PCS（${this.activeExceptionFilterHint}：${modeErrCnt} 筆）${cfText}${motionText}` : `${cfText}${motionText}`
