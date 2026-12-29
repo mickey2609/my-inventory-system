@@ -57,9 +57,9 @@
                   <el-select v-model="wp.zoneId" size="mini" placeholder="分區" @change="onWaypointZoneChange(wp)">
                     <el-option v-for="z in allZoneOptions" :key="z.zoneId" :label="z.label" :value="z.zoneId" />
                   </el-select>
-                  <el-input-number v-model="wp.x" :min="0" :max="250" :step="1" :precision="1" size="mini" controls-position="right" title="X座標(m)" />
-                  <el-input-number v-model="wp.y" :min="0" :max="250" :step="1" :precision="1" size="mini" controls-position="right" title="Y座標(m)" />
-                  <el-input-number v-model="wp.dwellSec" :min="0" :max="600" :step="5" size="mini" controls-position="right" title="停留作業秒數" />
+                  <el-input-number v-model="wp.x" :controls="false" :min="0" :max="250" :step="1" :precision="1" size="mini" title="X座標(m)" style="width: 100%;" />
+                  <el-input-number v-model="wp.y" :controls="false" :min="0" :max="250" :step="1" :precision="1" size="mini" title="Y座標(m)" style="width: 100%;" />
+                  <el-input-number v-model="wp.dwellSec" :controls="false" :min="0" :max="600" :step="5" size="mini" title="停留作業秒數" style="width: 100%;" />
                 </div>
               </div>
             </div>
@@ -80,39 +80,39 @@
             <div class="motion-grid-2">
               <div class="motion-field">
                 <span class="mf-lbl">步行速度 (m/s)：</span>
-                <el-input-number v-model="modeSettings.walk_speed_mps" :min="0.3" :max="4.0" :step="0.1" :precision="1" size="mini" style="width: 105px;" />
+                <el-input-number v-model="modeSettings.walk_speed_mps" :controls="false" :min="0.3" :max="4.0" :step="0.1" :precision="1" size="mini" style="width: 78px;" />
               </div>
               <div class="motion-field">
                 <span class="mf-lbl">單筆揀貨 (秒/品)：</span>
-                <el-input-number v-model="modeSettings.pick_sec_per_item" :min="0" :max="180" :step="1" size="mini" style="width: 105px;" />
+                <el-input-number v-model="modeSettings.pick_sec_per_item" :controls="false" :min="0" :max="180" :step="1" size="mini" style="width: 78px;" />
               </div>
               <div class="motion-field">
                 <span class="mf-lbl">7F 本層電梯 (秒)：</span>
-                <el-input-number v-model="modeSettings.elev_sec_7F" :min="0" :max="600" :step="5" size="mini" style="width: 105px;" />
+                <el-input-number v-model="modeSettings.elev_sec_7F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 78px;" />
               </div>
               <div class="motion-field">
                 <span class="mf-lbl">6F 單趟電梯 (秒)：</span>
-                <el-input-number v-model="modeSettings.elev_sec_6F" :min="0" :max="600" :step="5" size="mini" style="width: 105px;" />
+                <el-input-number v-model="modeSettings.elev_sec_6F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 78px;" />
               </div>
               <div class="motion-field">
                 <span class="mf-lbl">8F 單趟電梯 (秒)：</span>
-                <el-input-number v-model="modeSettings.elev_sec_8F" :min="0" :max="600" :step="5" size="mini" style="width: 105px;" />
+                <el-input-number v-model="modeSettings.elev_sec_8F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 78px;" />
               </div>
               <div class="motion-field">
                 <span class="mf-lbl">4F 單趟電梯 (秒)：</span>
-                <el-input-number v-model="modeSettings.elev_sec_4F" :min="0" :max="600" :step="5" size="mini" style="width: 105px;" />
+                <el-input-number v-model="modeSettings.elev_sec_4F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 78px;" />
               </div>
               <div class="motion-field">
                 <span class="mf-lbl">3F 單趟電梯 (秒)：</span>
-                <el-input-number v-model="modeSettings.elev_sec_3F" :min="0" :max="600" :step="5" size="mini" style="width: 105px;" />
+                <el-input-number v-model="modeSettings.elev_sec_3F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 78px;" />
               </div>
               <div class="motion-field">
                 <span class="mf-lbl">2F 單趟電梯 (秒)：</span>
-                <el-input-number v-model="modeSettings.elev_sec_2F" :min="0" :max="600" :step="5" size="mini" style="width: 105px;" />
+                <el-input-number v-model="modeSettings.elev_sec_2F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 78px;" />
               </div>
               <div class="motion-field">
                 <span class="mf-lbl">1F 單趟電梯 (秒)：</span>
-                <el-input-number v-model="modeSettings.elev_sec_1F" :min="0" :max="600" :step="5" size="mini" style="width: 105px;" />
+                <el-input-number v-model="modeSettings.elev_sec_1F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 78px;" />
               </div>
             </div>
           </div>
@@ -128,19 +128,19 @@
             <div class="tier-cfg-item" style="margin-bottom: 6px;">
               <span class="tier-pill tier-A" style="width: 96px; text-align: center;">T1 頂級黃金</span>
               <span>往返時間 &lt;</span>
-              <el-input-number v-model="modeSettings.tier_t1_max" :min="10" :max="600" :step="5" size="mini" style="width: 105px;" />
+              <el-input-number v-model="modeSettings.tier_t1_max" :controls="false" :min="10" :max="1800" :step="5" size="mini" style="width: 78px;" placeholder="60" />
               <span class="text-dim">秒</span>
             </div>
             <div class="tier-cfg-item" style="margin-bottom: 6px;">
               <span class="tier-pill tier-B" style="width: 96px; text-align: center;">T2 次級黃金</span>
               <span><strong>{{ modeSettings.tier_t1_max ?? 60 }}</strong> ~</span>
-              <el-input-number v-model="modeSettings.tier_t2_max" :min="20" :max="900" :step="5" size="mini" style="width: 105px;" />
+              <el-input-number v-model="modeSettings.tier_t2_max" :controls="false" :min="20" :max="2400" :step="5" size="mini" style="width: 78px;" placeholder="120" />
               <span class="text-dim">秒</span>
             </div>
             <div class="tier-cfg-item" style="margin-bottom: 6px;">
               <span class="tier-pill tier-C" style="width: 96px; text-align: center;">T3 一般區</span>
               <span><strong>{{ modeSettings.tier_t2_max ?? 120 }}</strong> ~</span>
-              <el-input-number v-model="modeSettings.tier_t3_max" :min="30" :max="1200" :step="5" size="mini" style="width: 105px;" />
+              <el-input-number v-model="modeSettings.tier_t3_max" :controls="false" :min="30" :max="3600" :step="5" size="mini" style="width: 78px;" placeholder="180" />
               <span class="text-dim">秒</span>
             </div>
             <div class="tier-cfg-item">
@@ -165,19 +165,19 @@
             <div class="motion-grid-2">
               <div class="motion-field">
                 <span class="mf-lbl">AGV 單格基準 (才)：</span>
-                <el-input-number v-model="modeSettings.agv_slot_cf" :min="0.5" :max="30" :step="0.5" :precision="1" size="mini" style="width: 100px;" />
+                <el-input-number v-model="modeSettings.agv_slot_cf" :controls="false" :min="0.5" :max="30" :step="0.5" :precision="1" size="mini" style="width: 78px;" />
               </div>
               <div class="motion-field">
                 <span class="mf-lbl">紙抽/小格基準 (才)：</span>
-                <el-input-number v-model="modeSettings.drawer_slot_cf" :min="0.2" :max="10" :step="0.2" :precision="1" size="mini" style="width: 100px;" />
+                <el-input-number v-model="modeSettings.drawer_slot_cf" :controls="false" :min="0.2" :max="10" :step="0.2" :precision="1" size="mini" style="width: 78px;" />
               </div>
               <div class="motion-field">
                 <span class="mf-lbl">重型架單格基準 (才)：</span>
-                <el-input-number v-model="modeSettings.heavy_slot_cf" :min="5" :max="100" :step="1" :precision="1" size="mini" style="width: 100px;" />
+                <el-input-number v-model="modeSettings.heavy_slot_cf" :controls="false" :min="5" :max="100" :step="1" :precision="1" size="mini" style="width: 78px;" />
               </div>
               <div class="motion-field">
                 <span class="mf-lbl">安全裝填係數 (%)：</span>
-                <el-input-number v-model="modeSettings.slot_fill_rate_pct" :min="30" :max="100" :step="5" size="mini" style="width: 100px;" />
+                <el-input-number v-model="modeSettings.slot_fill_rate_pct" :controls="false" :min="30" :max="100" :step="5" size="mini" style="width: 78px;" />
               </div>
             </div>
           </div>
@@ -192,10 +192,11 @@
               <span>使用率 &lt;</span>
               <el-input-number
                 v-model="modeSettings.health_low_max"
+                :controls="false"
                 :min="1"
                 :max="Math.max(2, Number(modeSettings.health_tight_min || 85) - 1)"
                 size="mini"
-                style="width: 105px;"
+                style="width: 78px;"
               />
               <span class="text-dim">%</span>
             </div>
@@ -208,10 +209,11 @@
               <span>使用率 ≥</span>
               <el-input-number
                 v-model="modeSettings.health_tight_min"
+                :controls="false"
                 :min="Math.min(99, Number(modeSettings.health_low_max || 40) + 1)"
                 :max="100"
                 size="mini"
-                style="width: 105px;"
+                style="width: 78px;"
               />
               <span class="text-dim">% ~ 100%</span>
             </div>
@@ -229,19 +231,19 @@
             <div class="tier-cfg-item" style="margin-bottom: 6px;">
               <span class="tier-pill tier-A" style="width: 82px; text-align: center;">A級爆品</span>
               <span>近月銷量 ≥</span>
-              <el-input-number v-model="modeSettings.tierA_min" :min="2" size="mini" style="width: 105px;" />
+              <el-input-number v-model="modeSettings.tierA_min" :controls="false" :min="2" size="mini" style="width: 78px;" />
               <span class="text-dim">件 / 月</span>
             </div>
             <div class="tier-cfg-item" style="margin-bottom: 6px;">
               <span class="tier-pill tier-B" style="width: 82px; text-align: center;">B級常銷</span>
               <span>近月銷量 ≥</span>
-              <el-input-number v-model="modeSettings.tierB_min" :min="1" size="mini" style="width: 105px;" />
+              <el-input-number v-model="modeSettings.tierB_min" :controls="false" :min="1" size="mini" style="width: 78px;" />
               <span class="text-dim">件（~ {{ modeSettings.tierA_min - 1 }} 件）</span>
             </div>
             <div class="tier-cfg-item" style="margin-bottom: 6px;">
               <span class="tier-pill tier-C" style="width: 82px; text-align: center;">C級慢銷</span>
               <span>近月銷量 ≥</span>
-              <el-input-number v-model="modeSettings.tierC_min" :min="1" size="mini" style="width: 105px;" />
+              <el-input-number v-model="modeSettings.tierC_min" :controls="false" :min="1" size="mini" style="width: 78px;" />
               <span class="text-dim">件（~ {{ modeSettings.tierB_min - 1 }} 件）</span>
             </div>
             <div class="tier-cfg-item">
