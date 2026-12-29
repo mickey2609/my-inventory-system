@@ -742,6 +742,7 @@
             <input ref="routeCsvInput" type="file" accept=".csv" style="display: none;" @change="handleImportRouteCsv" />
             <el-button v-if="isSysAdmin" size="small" type="primary" plain @click="triggerImportRouteCsv">📤 匯入 CSV</el-button>
             <el-button size="small" type="success" plain @click="exportRouteSummaryCsv">📥 匯出 CSV</el-button>
+            <el-button size="small" type="warning" plain @click="exportAllRackDistancesCsv">📏 匯出所有儲位距離 CSV</el-button>
           </template>
           <template v-else>
             <el-button v-if="isSysAdmin" size="small" type="warning" plain @click="alignAllPortalCoordinates">
@@ -1157,6 +1158,13 @@ export default {
       if (this.selectedMapRacks.length !== 1) return null
       const rk = this.selectedMapRacks[0]
       if (!rk || !rk.isRack) return null
+
+      // 🌟 關閉區（如 7F-D S01~S05、8F-D 關閉段）不計算距離、不畫黃線
+      const rule = this.findMatchedRuleForRack({ xCode: rk.xCode, label: rk.rawLabel || rk.label })
+      if ((rule?.zone_role || this.currentZoneObj?.defaultRole) === 'CLOSED') {
+        return null
+      }
+
       const px = this.currentZoneObj?.pxPerM || 20
       const targetPt = {
         x: (rk.left + rk.width / 2 - 36) / px,
@@ -1788,7 +1796,8 @@ export default {
   methods: {
     jumpToPreviewSegment(seg, segIdx = -1) {
       if (!seg) return
-      if (this.crossZonePreviewRoute) {
+      // 🌟 只有在「尚未鎖定」時才鎖定，避免切換到 7F-B 後再點回 7F-A 時被 7F-B 單段路線覆蓋
+      if (!this.lockedPreviewRoute && this.crossZonePreviewRoute) {
         this.lockedPreviewRoute = this.crossZonePreviewRoute
       }
       this.activePreviewSegmentIdx = segIdx
@@ -1801,6 +1810,114 @@ export default {
         this.selectedZoneId = seg.zoneId
       }
       ElMessage.info(`已切換至【${seg.zoneId}】檢視該段路線（${seg.distanceM} m）`)
+    },
+    exportAllRackDistancesCsv() {
+      const headers = ['樓層', '區域', '排號', '儲位標示', '區域用途', '出發地', '單趟距離(m)', '往返距離(m)', '預估時間(秒)', '黃金區分級', '完整經過路徑']
+      const rows = []
+      const speed = Math.max(0.2, Number(this.modeSettings.walk_speed_mps ?? 1.1))
+      const getElevSec = (f) => {
+        if (f.startsWith('7F')) return Number(this.modeSettings.elev_sec_7F ?? 0)
+        if (f.startsWith('6F')) return Number(this.modeSettings.elev_sec_6F ?? 135)
+        if (f.startsWith('8F')) return Number(this.modeSettings.elev_sec_8F ?? 135)
+        if (f.startsWith('4F')) return Number(this.modeSettings.elev_sec_4F ?? 225)
+        if (f.startsWith('3F')) return Number(this.modeSettings.elev_sec_3F ?? 270)
+        if (f.startsWith('2F')) return Number(this.modeSettings.elev_sec_2F ?? 315)
+        return Number(this.modeSettings.elev_sec_1F ?? 360)
+      }
+
+      Object.entries(FLOOR_MODULES).forEach(([flKey, flMod]) => {
+        ;(flMod.zones || []).forEach(zObj => {
+          const ruleFl = zObj.ruleFloor || flKey
+          const racks = []
+          if (zObj.meterMode && zObj.shell) {
+            ;(flMod.zoneRacks?.[zObj.id] || []).forEach(rk => {
+              racks.push({
+                xCode: rk.xCode,
+                label: rk.label || rk.xCode,
+                cx: Number(rk.x) + Number(rk.w) / 2,
+                cy: Number(rk.y) + Number(rk.h) / 2
+              })
+            })
+          } else if (Array.isArray(zObj.crop) && Array.isArray(flMod.i)) {
+            const [rMin, rMax, cMin, cMax] = zObj.crop
+            const isEastRight = flMod.orientation === 'east-right'
+            const cellW = zObj.cellW || (isEastRight ? 9 : 14)
+            const cellH = zObj.cellH || (isEastRight ? 11 : 14)
+            const px = zObj.pxPerM || 20
+            flMod.i
+              .filter(([r, c, sr, sc, , xCode]) => xCode && (r + sr) >= rMin && r <= rMax && (c + sc) >= cMin && c <= cMax)
+              .forEach(([r, c, sr, sc, label, xCode]) => {
+                const left = isEastRight ? (rMax - (r + sr)) * cellW : (c - cMin) * cellW
+                const top = isEastRight ? (c - cMin) * cellH : (r - rMin) * cellH
+                const w = Math.max(isEastRight ? 14 : 16, (isEastRight ? sr : sc) * cellW - 1)
+                const h = Math.max(isEastRight ? 14 : 18, (isEastRight ? sc : sr) * cellH - 1)
+                racks.push({
+                  xCode,
+                  label: label || xCode,
+                  cx: (left + w / 2) / px,
+                  cy: (top + h / 2) / px
+                })
+              })
+          }
+
+          racks.forEach(rk => {
+            const matchedRule = (this.rules || []).find(r =>
+              r.enabled && (r.floor === ruleFl || r.floor === flKey) && r.x_start === rk.xCode && r.x_end === rk.xCode
+            )
+            const role = matchedRule?.zone_role || zObj.defaultRole || 'PICK'
+            if (role === 'CLOSED') {
+              rows.push([ruleFl, zObj.id, rk.xCode, `"${String(rk.label).replace(/"/g, '""')}"`, '關閉中', '-', 0, 0, 0, '關閉區', ''].join(','))
+              return
+            }
+
+            const res = buildCrossZonePreviewRoute({
+              targetZoneId: zObj.id,
+              targetFloor: ruleFl,
+              targetPt: { x: rk.cx, y: rk.cy },
+              targetLabel: rk.label,
+              modeSettings: this.modeSettings
+            })
+            if (!res || !Array.isArray(res.segments) || res.segments.length === 0) {
+              rows.push([ruleFl, zObj.id, rk.xCode, `"${String(rk.label).replace(/"/g, '""')}"`, role, '無路線', '', '', '', '', ''].join(','))
+              return
+            }
+
+            const oneWay = res.totalOneWayM
+            const roundTrip = res.totalRoundTripM
+            const elevSec = ruleFl.startsWith('7F') ? 0 : getElevSec(ruleFl) * 2
+            const roundTripSec = Math.round(roundTrip / speed + elevSec)
+            const tier = roundTripSec < 60
+              ? 'T1頂級黃金'
+              : (roundTripSec < 120 ? 'T2次級黃金' : (roundTripSec < 180 ? 'T3一般區' : 'T4遠端區'))
+            const origin = res.segments[0]?.fromLabel || ''
+            const chain = res.segments.map(s => `${s.zoneId}:${s.fromLabel}->${s.toLabel}(${s.distanceM}m)`).join(' > ')
+
+            rows.push([
+              ruleFl,
+              zObj.id,
+              rk.xCode,
+              `"${String(rk.label).replace(/"/g, '""')}"`,
+              role,
+              `"${String(origin).replace(/"/g, '""')}"`,
+              oneWay,
+              roundTrip,
+              roundTripSec,
+              tier,
+              `"${String(chain).replace(/"/g, '""')}"`
+            ].join(','))
+          })
+        })
+      })
+
+      const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n')
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `全樓層儲位動線距離總表_${new Date().toISOString().slice(0, 10)}.csv`
+      a.click()
+      URL.revokeObjectURL(url)
+      ElMessage.success(`📏 已成功匯出 ${rows.length} 段儲位的動線距離 CSV！`)
     },
     openStandaloneRouteSummary() {
       const url = new URL(window.location.href)
