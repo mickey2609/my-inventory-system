@@ -10,6 +10,7 @@
           </el-select>
 
           <el-select v-model="selectedZoneId" size="mini" style="width: 175px;" @change="selectMapZone">
+            <el-option :label="`🌐 ${selectedMapFloor} 全層總覽`" value="ALL" />
             <el-option
               v-for="z in formattedFloorZones"
               :key="z.id"
@@ -19,7 +20,7 @@
           </el-select>
 
           <div
-            v-if="currentZoneObj"
+            v-if="currentZoneObj && selectedZoneId !== 'ALL'"
             class="zone-lock-box"
             :class="isCurrentZoneLocked ? 'is-locked' : 'is-unlocked'"
             :title="isCurrentZoneLocked ? '本區已防異動鎖定（總表同步保護）' : '本區可編輯'"
@@ -48,7 +49,7 @@
           </el-select>
 
           <!-- 主模式切換（改為直接點擊按鈕，不用下拉） -->
-          <el-button-group v-if="isSysAdmin">
+          <el-button-group v-if="isSysAdmin && selectedZoneId !== 'ALL'">
             <el-button
               size="mini"
               :type="mapToolMode === 'SELECT' ? 'primary' : 'default'"
@@ -112,7 +113,7 @@
           </el-button>
 
           <el-checkbox
-            v-if="isSysAdmin"
+            v-if="isSysAdmin && selectedZoneId !== 'ALL'"
             v-model="showShortcutHelp"
             size="mini"
             border
@@ -152,13 +153,13 @@
         </div>
 
         <div class="fp-bar-group">
-          <div v-if="currentZoneObj" class="zone-reconcile-pill" :title="currentZoneReconcileStats.roleHint">
+          <div v-if="currentZoneObj && selectedZoneId !== 'ALL'" class="zone-reconcile-pill" :title="currentZoneReconcileStats.roleHint">
             <span>📊 <strong class="text-blue">{{ currentZoneReconcileStats.skuCount.toLocaleString() }}</strong>項</span>
             <span class="pill-sep">/</span>
             <span><strong class="text-yellow">{{ currentZoneReconcileStats.totalPcs.toLocaleString() }}</strong>PCS</span>
           </div>
 
-          <div class="fp-zoom-controls">
+          <div v-if="selectedZoneId !== 'ALL'" class="fp-zoom-controls">
             <el-button size="mini" @click="mapZoom = Math.max(0.5, Number((mapZoom - 0.15).toFixed(2)))">－</el-button>
             <span class="font-bold" style="font-size: 11.5px; min-width: 38px; text-align: center;">{{ Math.round(mapZoom * 100) }}%</span>
             <el-button size="mini" @click="mapZoom = Math.min(2.2, Number((mapZoom + 0.15).toFixed(2)))">＋</el-button>
@@ -167,7 +168,7 @@
       </div>
 
       <!-- 動線編輯工具列（全按鈕化，點了就用） -->
-      <div v-if="isSysAdmin && mapToolMode !== 'SELECT'" class="fp-route-tool-bar">
+      <div v-if="isSysAdmin && mapToolMode !== 'SELECT' && selectedZoneId !== 'ALL'" class="fp-route-tool-bar">
         <template v-if="mapToolMode === 'PLACE_NODE'">
           <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
             <el-button-group>
@@ -270,7 +271,7 @@
       </div>
 
       <!-- 單條路線轉角微調提示列 -->
-      <div v-if="isSysAdmin && editingRouteId" class="fp-route-tool-bar" style="border-color: #facc15; background: rgba(113, 63, 18, 0.35);">
+      <div v-if="isSysAdmin && editingRouteId && selectedZoneId !== 'ALL'" class="fp-route-tool-bar" style="border-color: #facc15; background: rgba(113, 63, 18, 0.35);">
         <span class="text-yellow" style="font-size: 12px; font-weight: bold;">
           ✏️ 正在調整路線：拖曳黃色大圓點（支援方向鍵微調）、點藍色小圓點可「中間加點」、右鍵或 Delete 可「刪除節點」（改名請至統整表）
         </span>
@@ -305,7 +306,19 @@
       </div>
     </div>
 
-    <div v-if="!isStandaloneSummary" class="fp-workspace" :class="{ 'inspector-hidden': !showInspector, 'sandbox-wide': mapColorMode === 'PLANNING_SANDBOX' && showInspector }">
+    <!-- 🌐 全層總覽（只讀）模式 -->
+    <FloorplanOverviewMap
+      v-if="!isStandaloneSummary && selectedZoneId === 'ALL'"
+      :floor-key="selectedMapFloor === '2F' ? '2F東' : selectedMapFloor"
+      :map-color-mode="mapColorMode"
+      :mode-settings="modeSettings"
+      :rules="rules"
+      :report="report"
+      @select-zone="selectMapZone"
+    />
+
+    <!-- 單區編輯器模式 -->
+    <div v-else-if="!isStandaloneSummary" class="fp-workspace" :class="{ 'inspector-hidden': !showInspector, 'sandbox-wide': mapColorMode === 'PLANNING_SANDBOX' && showInspector }">
       <div class="fp-canvas-wrapper">
         <button v-if="!showInspector" type="button" class="reopen-inspector-btn" @click="showInspector = true">
           ◀ 展開右側面板
@@ -992,6 +1005,7 @@ import {
 } from '../../utils/floorplanRouteHelper.js'
 import FloorplanInspector from './FloorplanInspector.vue'
 import FloorplanModals from './FloorplanModals.vue'
+import FloorplanOverviewMap from './FloorplanOverviewMap.vue'
 
 const CAT_PALETTE = {
   DA: '#0284c7', DB: '#16a34a', DC: '#4f46e5', DD: '#db2777', DE: '#d97706',
@@ -1002,7 +1016,7 @@ const CAT_PALETTE = {
 
 export default {
   name: 'StorageFloorplanTab',
-  components: { FloorplanInspector, FloorplanModals },
+  components: { FloorplanInspector, FloorplanModals, FloorplanOverviewMap },
   props: {
     loading: Boolean,
     isSysAdmin: Boolean,
@@ -1142,7 +1156,7 @@ export default {
       return 1
     },
     crossZonePreviewRoute() {
-      if (this.mapToolMode !== 'SELECT' || this.editingRouteId) return null
+      if (this.mapToolMode !== 'SELECT' || this.editingRouteId || this.selectedZoneId === 'ALL') return null
       if (this.previewedWaypoint) {
         return buildWaypointPreviewRoute({
           wp: this.previewedWaypoint,
@@ -2322,7 +2336,7 @@ export default {
       this._nudgeSaveTimer = setTimeout(() => { this._nudgeSaveTimer = null; this.persistMotionSettings(msg) }, 400)
     },
     onGlobalKeyDown(event) {
-      if (this.isStandaloneSummary || !this.isSysAdmin || !this.canEditCurrentZone) return
+      if (this.isStandaloneSummary || !this.isSysAdmin || !this.canEditCurrentZone || this.selectedZoneId === 'ALL') return
       const tag = String(event.target?.tagName || '').toUpperCase()
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || event.target?.isContentEditable) return
       if (event.key === 'Escape') {
@@ -2541,7 +2555,7 @@ export default {
       this.draggingWaypointMoved = false
     },
     async onCanvasMouseDown(event) {
-      if (!this.isSysAdmin || event.button !== 0) return
+      if (!this.isSysAdmin || event.button !== 0 || this.selectedZoneId === 'ALL') return
       const pt = this.getCanvasUnscaledPoint(event), px = this.currentZoneObj?.pxPerM || 20
       const meterX = Number(Math.max(0, (pt.x - 36) / px).toFixed(2)), meterY = Number(Math.max(0, (pt.y - 36) / px).toFixed(2))
       if (this.mapToolMode === 'PLACE_NODE') {
