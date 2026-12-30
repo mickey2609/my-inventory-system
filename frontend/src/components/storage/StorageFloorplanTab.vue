@@ -462,7 +462,7 @@
                     </circle>
                   </g>
 
-                  <g v-if="editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id) || (draggingWaypoint && (draggingWaypoint.linkedRoutes || []).some(lr => lr.id === rt.id))">
+                  <g v-if="editingRouteId === rt.id || connectedEditingShortcutIds.has(rt.id)">
                     <text
                       v-for="ang in getRouteSegmentAngles(rt)"
                       :key="`${rt.id}-ang-${ang.idx}`"
@@ -599,7 +599,7 @@
                   }
                 ]"
                 :style="{ left: `${36 + wp.x * (currentZoneObj?.pxPerM || 20)}px`, top: `${36 + wp.y * (currentZoneObj?.pxPerM || 20)}px` }"
-                :title="resolvePortalTarget(wp) ? `${getWaypointIcon('CROSS_ZONE')} ${wp.name}${isWaypointConnected(wp) ? ' [已連接路線]' : ''}｜單擊預覽路線、再點跳轉至【${resolvePortalTarget(wp).floor} - ${resolvePortalTarget(wp).zoneId}${resolvePortalTarget(wp).channelNo ? ' 通道 ' + resolvePortalTarget(wp).channelNo : ''}】｜拖曳移動(按住Shift解除連動)｜右鍵改名/移除` : `${getWaypointIcon(wp.type)} ${wp.name}${wp.type === 'ELEVATOR' && wp.targetFloors?.length ? ' → ' + wp.targetFloors.join('/') : ''}${isWaypointConnected(wp) ? ' [已連接路線]' : ''} (${wp.x}m, ${wp.y}m)｜單擊預覽路線、再點或右鍵編輯/移除`"
+                :title="resolvePortalTarget(wp) ? `${getWaypointIcon('CROSS_ZONE')} ${wp.name}${isWaypointConnected(wp) ? ' [已連接路線]' : ''}｜單擊預覽路線、再點跳轉至【${resolvePortalTarget(wp).floor} - ${resolvePortalTarget(wp).zoneId}${resolvePortalTarget(wp).channelNo ? ' 通道 ' + resolvePortalTarget(wp).channelNo : ''}】｜拖曳僅移動點位本身｜右鍵改名/移除` : `${getWaypointIcon(wp.type)} ${wp.name}${wp.type === 'ELEVATOR' && wp.targetFloors?.length ? ' → ' + wp.targetFloors.join('/') : ''}${isWaypointConnected(wp) ? ' [已連接路線]' : ''} (${wp.x}m, ${wp.y}m)｜拖曳僅移動點位本身｜右鍵編輯/移除`"
                 @mousedown.left.stop="onWaypointMouseDown(wp, $event)"
                 @click.stop="onClickWaypointPin(wp, $event)"
                 @contextmenu.prevent.stop="openWaypointEditModal(wp)"
@@ -631,7 +631,6 @@
           <div class="sc-row"><kbd>↑ ↓ ← →</kbd> 微調選取點位／轉角／路線 (<strong>0.1m</strong>)</div>
           <div class="sc-row"><kbd>Shift</kbd> + <kbd>↑ ↓ ← →</kbd> 大步微調 (<strong>1.0m</strong>)</div>
           <div class="sc-row"><kbd>Ctrl</kbd> + <kbd>D</kbd> 複製目前選取的路線</div>
-          <div class="sc-row"><kbd>Shift</kbd> + 拖曳傳送門 解除虛線剛體連動</div>
           <div class="sc-row"><kbd>右鍵</kbd> / <kbd>Delete</kbd> 刪除選取之轉角點</div>
           <div class="sc-row"><kbd>Ctrl</kbd> + <kbd>Z</kbd> 退回上一個畫線點位</div>
           <div class="sc-row"><kbd>Esc</kbd> 退出目前編輯／畫線模式</div>
@@ -755,7 +754,7 @@
           </template>
           <template v-else>
             <el-button v-if="isSysAdmin" size="small" type="warning" plain @click="alignAllPortalCoordinates">
-              ⚡ 一鍵對齊傳送門座標
+              ⚡ 一鍵對齊傳送門 X 座標
             </el-button>
           </template>
         </div>
@@ -1784,6 +1783,13 @@ export default {
         const msg = ev.data || {}
         if (msg.type === 'FOCUS_ROUTE' && !this.isStandaloneSummary) {
           this.focusRouteOnCanvas(msg.row)
+        } else if (msg.type === 'SYNC_MOTION_DATA') {
+          if (Array.isArray(msg.waypoint_nodes)) {
+            this.modeSettings.waypoint_nodes = msg.waypoint_nodes
+          }
+          if (Array.isArray(msg.picking_routes)) {
+            this.modeSettings.picking_routes = msg.picking_routes
+          }
         } else if (msg.type === 'ROUTES_UPDATED') {
           this.$emit('refresh')
         }
@@ -1983,12 +1989,10 @@ export default {
       if (!wp) return
       wp[field] = val
       await this.persistMotionSettings(`✏️ 已更新點位【${wp.name}】`)
-      if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
     },
     async deleteWaypointFromSummary(row) {
       this.modeSettings.waypoint_nodes = (this.modeSettings.waypoint_nodes || []).filter(w => w.id !== row.id)
       await this.persistMotionSettings(`🗑️ 已刪除點位【${row.name}】`)
-      if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
     },
     focusWaypointFromSummary(row) {
       if (this.isStandaloneSummary && this._routeChannel) {
@@ -2018,13 +2022,12 @@ export default {
       groups.forEach(list => {
         if (list.length < 2) return
         const avgX = Number((list.reduce((s, w) => s + Number(w.x || 0), 0) / list.length).toFixed(2))
-        // ⚠️ 只對齊 X 座標（水平位置），不要平均 Y 座標（否則上下牆邊的門會飛到中間！）
+        // 只對齊 X 座標（水平位置），不要平均 Y 座標（否則上下牆邊的門會飛到中間）
         list.forEach(w => { w.x = avgX })
         alignedPairs++
       })
       if (alignedPairs === 0) return ElMessage.info('沒有找到需要對齊的配對傳送門')
-      await this.persistMotionSettings(`⚡ 已自動對齊 ${alignedPairs} 組跨區傳送門座標！`)
-      if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
+      await this.persistMotionSettings(`⚡ 已自動對齊 ${alignedPairs} 組跨區傳送門 X 座標！`)
     },
     onToggleStandaloneZoneLock(zoneId, val) {
       this.$emit('toggle-zone-lock', { zoneId, zoneLabel: zoneId, locked: Boolean(val) })
@@ -2055,7 +2058,6 @@ export default {
       this.editingRouteId = null
       this.selectedVertexIdx = -1
       await this.persistMotionSettings(`🗑️ 已刪除路線【${this.formatRouteDisplayLabel(rt)}】`)
-      if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
     },
     shouldShowRouteEndArrow(rt) {
       if (!rt || rt.routeType === 'SHORTCUT' || !Array.isArray(rt.points) || rt.points.length < 2) return false
@@ -2092,7 +2094,6 @@ export default {
       if (rt.order === cleanOrder) return
       rt.order = cleanOrder
       await this.persistMotionSettings(`🔢 已更新【${rt.zoneId}】順序為 #${cleanOrder || '-'}`)
-      if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
     },
     async onChangeRouteNameInSummary(routeId, newName) {
       const rt = (this.modeSettings.picking_routes || []).find(r => r.id === routeId)
@@ -2101,7 +2102,6 @@ export default {
       if (!cleanName) return
       rt.name = cleanName
       await this.persistMotionSettings(`✏️ 已更新路線名稱為【${cleanName}】`)
-      if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
     },
     exportRouteSummaryCsv() {
       const headers = ['路線ID', '樓層', '區域', '順序', '路線名稱', '類型', '長度(m)', '經過儲位數', '經過儲位清單']
@@ -2177,7 +2177,6 @@ export default {
 
         if (updated === 0) return ElMessage.info('沒有偵測到任何變更')
         await this.persistMotionSettings(`🎉 已成功匯入並更新 ${updated} 條路線的順序與名稱！`)
-        if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
       } catch (err) {
         ElMessage.error('匯入 CSV 失敗：' + err.message)
       }
@@ -2389,6 +2388,13 @@ export default {
     async persistMotionSettings(successMsg) {
       try {
         await axios.post('/api/storage-accuracy/mode-settings/save', { settings: this.modeSettings }, this.adminHeaders)
+        if (this._routeChannel) {
+          this._routeChannel.postMessage({
+            type: 'SYNC_MOTION_DATA',
+            waypoint_nodes: JSON.parse(JSON.stringify(this.modeSettings.waypoint_nodes || [])),
+            picking_routes: JSON.parse(JSON.stringify(this.modeSettings.picking_routes || []))
+          })
+        }
         if (successMsg) ElMessage.success(successMsg)
       } catch (e) { ElMessage.error('儲存動線設定失敗：' + (e.response?.data?.message || e.message)) }
     },
@@ -2411,7 +2417,6 @@ export default {
       this.editingRouteId = newRoute.id
       this.selectedVertexIdx = -1
       await this.persistMotionSettings(`📋 已複製路線【${this.formatRouteDisplayLabel(newRoute)}】，可直接拖曳或用方向鍵微調位置！`)
-      if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
     },
     startBranchFromSelectedVertex() {
       if (!this.canEditCurrentZone || !this.editingRouteId || this.selectedVertexIdx < 0) {
@@ -2517,7 +2522,6 @@ export default {
       this.drawingRouteDraft.points = []
       this.drawingHoverPoint = null
       await this.persistMotionSettings(`🎉 已儲存【${nextOrder ? `#${nextOrder} ` : ''}${routeName}】並自動重算動線距離！`)
-      if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
     },
     cancelDrawingRoute() { this.drawingRouteDraft.points = []; this.drawingHoverPoint = null; this.mapToolMode = 'SELECT' },
     async clearCurrentZoneRoutes() {
@@ -2527,7 +2531,6 @@ export default {
           this.modeSettings.picking_routes = (this.modeSettings.picking_routes || []).filter(rt => rt.zoneId !== zId && rt.zoneId !== this.currentZoneObj?.id)
           this.editingRouteId = null; this.selectedVertexIdx = -1
           await this.persistMotionSettings('🧹 已清除本區手繪路線')
-          if (this._routeChannel) this._routeChannel.postMessage({ type: 'ROUTES_UPDATED' })
         }).catch(() => {})
     },
     onRouteLineMouseDown(rt, event) {
@@ -2649,28 +2652,17 @@ export default {
           if (!dw.active) {
             if (Math.hypot(clientX - dw.startClientX, clientY - dw.startClientY) < 6) return
             dw.active = true
-            const wp = dw.wp, linkedRoutes = [], linkedWpSet = new Set()
-            if (!shiftKey) {
-              this.currentZoneRoutes.forEach(rt => {
-                if (rt.routeType !== 'SHORTCUT' || !rt.points || rt.points.length < 2) return
-                if (!rt.points.some(p => Math.hypot(Number(p.x) - Number(wp.x), Number(p.y) - Number(wp.y)) < 0.3)) return
-                const otherWps = this.currentZoneWaypoints.filter(other => other.id !== wp.id && rt.points.some(p => Math.hypot(Number(p.x) - Number(other.x), Number(p.y) - Number(other.y)) < 0.3))
-                if (otherWps.length > 0) { linkedRoutes.push(rt); otherWps.forEach(ow => linkedWpSet.add(ow)) }
-              })
-            }
-            dw.linkedRoutes = linkedRoutes; dw.linkedWaypoints = Array.from(linkedWpSet)
+            // 點位與路線完全獨立：只移動傳送門／電梯本身，不拉動路線
+            dw.linkedRoutes = []
+            dw.linkedWaypoints = []
           }
           const pt = this.getCanvasUnscaledPoint({ clientX, clientY }), px = this.currentZoneObj?.pxPerM || 20
           const newX = Number(Math.max(0, (pt.x - 36) / px).toFixed(2)), newY = Number(Math.max(0, (pt.y - 36) / px).toFixed(2))
-          const dx = newX - dw.lastX, dy = newY - dw.lastY
-          dw.wp.x = newX; dw.wp.y = newY; dw.lastX = newX; dw.lastY = newY; this.draggingWaypointMoved = true
-          dw.linkedWaypoints.forEach(ow => { ow.x = Number(Math.max(0, Number(ow.x) + dx).toFixed(2)); ow.y = Number(Math.max(0, Number(ow.y) + dy).toFixed(2)) })
-          dw.linkedRoutes.forEach(rt => { (rt.points || []).forEach(p => { p.x = Number(Math.max(0, Number(p.x) + dx).toFixed(2)); p.y = Number(Math.max(0, Number(p.y) + dy).toFixed(2)) }) })
-          const linkedRouteIds = new Set(dw.linkedRoutes.map(r => r.id))
-          this.currentZoneRoutes.forEach(rt => {
-            if (linkedRouteIds.has(rt.id)) return
-            ;(rt.points || []).forEach(p => { if (Math.hypot(Number(p.x) - (newX - dx), Number(p.y) - (newY - dy)) < 0.25) { p.x = newX; p.y = newY } })
-          })
+          dw.wp.x = newX
+          dw.wp.y = newY
+          dw.lastX = newX
+          dw.lastY = newY
+          this.draggingWaypointMoved = true
           return
         }
         if (this.dragSelect.active) {
@@ -2692,11 +2684,11 @@ export default {
         return
       }
       if (this.draggingWaypoint) {
-        const wp = this.draggingWaypoint.wp, moved = this.draggingWaypointMoved, linkedCnt = this.draggingWaypoint.linkedRoutes.length
+        const wp = this.draggingWaypoint.wp, moved = this.draggingWaypointMoved
         this.draggingWaypoint = null; this.draggingWaypointMoved = false
         if (moved) {
           this._justDraggedWp = true; setTimeout(() => { this._justDraggedWp = false }, 80)
-          this.persistMotionSettings(linkedCnt > 0 ? `📍 已整組連動平移【${wp.name}】及相連的虛路線與傳送門` : `📍 已移動【${wp.name}】至 (${wp.x}m, ${wp.y}m)`)
+          this.persistMotionSettings(`📍 已移動【${wp.name}】至 (${wp.x}m, ${wp.y}m)`)
         }
         return
       }
