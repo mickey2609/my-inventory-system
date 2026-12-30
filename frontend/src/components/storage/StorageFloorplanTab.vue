@@ -1361,18 +1361,28 @@ export default {
         PACK_LARGE: 'danger'
       }
 
+      const getEffectiveType = (w) => {
+        if (w.type === 'CROSS_ZONE') return 'CROSS_ZONE'
+        const name = String(w.name || '').trim().toUpperCase()
+        if (/(?:往|->|➔|>)\s*[A-D]\s*區?/.test(name) || /[A-D][、,\/\-][A-D]\s*區?/.test(name)) {
+          return 'CROSS_ZONE'
+        }
+        return w.type
+      }
+
       return wps
+        .map(w => ({ ...w, _effType: getEffectiveType(w) }))
         .filter(w => {
           if (this.routeSummaryFilterFloor !== 'ALL' && w.floor !== this.routeSummaryFilterFloor) return false
           if (this.routeSummaryFilterZone !== 'ALL' && w.zoneId !== this.routeSummaryFilterZone) return false
           if (this.waypointSummaryFilterType === 'PACK') {
-            if (!['PACK_SMALL', 'PACK_LARGE'].includes(w.type)) return false
-          } else if (this.waypointSummaryFilterType !== 'ALL' && w.type !== this.waypointSummaryFilterType) {
+            if (!['PACK_SMALL', 'PACK_LARGE'].includes(w._effType)) return false
+          } else if (this.waypointSummaryFilterType !== 'ALL' && w._effType !== this.waypointSummaryFilterType) {
             return false
           }
           return true
         })
-        .sort((a, b) => String(a.floor || '').localeCompare(String(b.floor || '')) || String(a.zoneId || '').localeCompare(String(b.zoneId || '')) || String(a.type || '').localeCompare(String(b.type || '')))
+        .sort((a, b) => String(a.floor || '').localeCompare(String(b.floor || '')) || String(a.zoneId || '').localeCompare(String(b.zoneId || '')) || String(a._effType || '').localeCompare(String(b._effType || '')))
         .map(w => {
           const zRoutes = routes.filter(rt => rt.zoneId === w.zoneId || rt.zoneId === `${w.zoneId}-STORAGE`)
           const connected = isWaypointConnected(w, zRoutes)
@@ -1380,9 +1390,9 @@ export default {
             id: w.id,
             floor: w.floor || '',
             zoneId: w.zoneId || '',
-            type: w.type,
-            typeLabel: typeNameMap[w.type] || w.type,
-            tagType: tagMap[w.type] || 'info',
+            type: w._effType,
+            typeLabel: typeNameMap[w._effType] || w._effType,
+            tagType: tagMap[w._effType] || 'info',
             name: w.name || '',
             x: Number(w.x || 0),
             y: Number(w.y || 0),
