@@ -3,7 +3,6 @@
   <div class="sim-lab-wrap">
     <!-- ==================== 視角 1：模擬多筆下單購買 ＋ 動態撿貨路線 ==================== -->
     <div v-if="subView === 'ROUTE'" class="route-workspace" :class="{ 'builder-collapsed': !showOrderBuilder }">
-      <!-- 左側收合後的展開按鈕 -->
       <button
         v-if="!showOrderBuilder"
         type="button"
@@ -14,7 +13,6 @@
         ▶ 展開下單面板
       </button>
 
-      <!-- 左側：3大模式撿貨單建構面板 -->
       <div v-show="showOrderBuilder" class="order-builder-panel">
         <div class="panel-head" style="display: flex; justify-content: space-between; align-items: center; gap: 6px;">
           <span>🛒 模擬下訂單購買</span>
@@ -25,7 +23,6 @@
           </div>
         </div>
 
-        <!-- 3 大模式切換列 -->
         <div class="mode-switch-bar">
           <el-radio-group v-model="orderMode" size="mini" style="width: 100%; display: flex;">
             <el-radio-button label="MANUAL" style="flex: 1;">1. 輸入ID</el-radio-button>
@@ -34,7 +31,6 @@
           </el-radio-group>
         </div>
 
-        <!-- 模式 2：條件式產生設定區 -->
         <div v-if="orderMode === 'CONDITIONAL'" class="cond-form-box">
           <div class="cond-row">
             <span class="cond-label">撿貨選擇</span>
@@ -77,7 +73,6 @@
           </el-button>
         </div>
 
-        <!-- 模式 3：隨機產生區 -->
         <div v-else-if="orderMode === 'RANDOM'" class="cond-form-box">
           <div class="random-tip">
             不設定複雜條件，系統將自動隨機抽取商品與數量，並一律套用 <strong>FIFO 庫齡優先＋自動跨儲位扣減</strong> 邏輯。
@@ -89,7 +84,6 @@
           </div>
         </div>
 
-        <!-- 模式 1：手動輸入 ID -->
         <template v-else>
           <div class="order-tabs-bar">
             <div v-for="(ord, oIdx) in orderDrafts" :key="ord.id" class="ord-tab-pill" :class="{ active: activeDraftIdx === oIdx }" @click="activeDraftIdx = oIdx">
@@ -156,7 +150,6 @@
         </div>
       </div>
 
-      <!-- 右側：真實建築比例連通平面圖畫布 ＋ 播放器 -->
       <div class="route-canvas-panel">
         <div class="canvas-toolbar">
           <div class="floor-pills">
@@ -203,7 +196,6 @@
           <span class="sb-metrics">累計：<strong>{{ currentStepObj.cumDistanceM }} m</strong> ｜ <strong>{{ formatSec(currentStepObj.cumDurationSec) }}</strong></span>
         </div>
 
-        <!-- 可拖曳時間軸（進度條） -->
         <div v-if="orderResult && orderResult.steps && orderResult.steps.length > 1" class="timeline-bar">
           <span class="tl-label">⏱ 時間軸</span>
           <el-slider
@@ -222,7 +214,6 @@
           </span>
         </div>
 
-        <!-- SVG 畫布 -->
         <div class="svg-stage" @wheel.prevent="onWheelZoom" @mousedown="startPan" @mousemove="onPan" @mouseup="endPan" @mouseleave="endPan">
           <svg
             :viewBox="`-4 -8 ${connectedFloorPlan.widthM + 8} ${connectedFloorPlan.depthM + 14}`"
@@ -273,7 +264,6 @@
 
             <polyline v-for="(segPts, sIdx) in floorFullSegments" :key="'fseg' + sIdx" :points="segPts" fill="none" stroke="rgba(56, 189, 248, 0.35)" stroke-width="0.55" stroke-dasharray="1.4,1.0" />
 
-            <!-- 已走過路徑（支援依訂單分色 / 重複路線熱力變色） -->
             <template v-if="!overlapColorMode">
               <polyline v-for="(wSeg, wIdx) in floorWalkedSegments" :key="'wseg' + wIdx" :points="wSeg.points" fill="none" :stroke="wSeg.color" stroke-width="1.05" stroke-linecap="round" stroke-linejoin="round" />
             </template>
@@ -306,7 +296,7 @@
       </div>
     </div>
 
-    <!-- ==================== 視角 2：黃金區域最佳化配置建議 ==================== -->
+    <!-- ==================== 視角 2：黃金區域最佳化配置建議（T1~T4 × 儲位類型 × 三層鑽取彈窗） ==================== -->
     <div v-else-if="subView === 'GOLDEN'" class="golden-workspace" v-loading="goldenLoading">
       <div class="golden-header-bar">
         <div>
@@ -316,23 +306,74 @@
         </div>
         <el-button size="mini" type="primary" icon="el-icon-refresh" @click="fetchGoldenPlan">重新精算配置</el-button>
       </div>
-      <div class="golden-grid">
-        <div v-for="zp in goldenData.zonePlans" :key="zp.id" class="golden-zone-card" :class="{ 'gz-top': zp.priority <= 4 }">
-          <div class="gz-top-row"><span class="gz-rank">黃金順位 #{{ zp.priority }}</span><span class="gz-elev">{{ zp.elevatorNote }}</span></div>
+      <div class="golden-grid" style="grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); max-height: 620px;">
+        <div v-for="zp in goldenData.zonePlans" :key="zp.id" class="golden-zone-card" :class="{ 'gz-top': zp.priority <= 2 }">
+          <div class="gz-top-row">
+            <span class="gz-rank">{{ zp.id }} 級距</span>
+            <span class="gz-elev">{{ zp.elevatorNote }}</span>
+          </div>
           <div class="gz-title">{{ zp.title }}</div>
           <div class="gz-cap-bar">
-            <span>配置才數：<strong>{{ zp.usedCf.toLocaleString() }}</strong> / {{ zp.capacityCf.toLocaleString() }} 才 ({{ zp.utilizationPct }}%)</span>
+            <span>配置才數：<strong>{{ zp.usedCf.toLocaleString() }}</strong> / {{ zp.capacityCf.toLocaleString() }} 才 ({{ zp.utilizationPct }}%) <small class="text-dim">｜理論 {{ (zp.rawCapacityCf || 0).toLocaleString() }} 才</small></span>
             <div class="gz-progress"><div class="gz-progress-fill" :style="{ width: zp.utilizationPct + '%' }"></div></div>
           </div>
-          <div class="gz-cat-list">
-            <div v-if="zp.topCategories.length === 0" class="text-dim" style="font-size: 12px;">（預留緩衝空間）</div>
-            <div v-for="(cat, idx) in zp.topCategories.slice(0, 5)" :key="idx" class="gz-cat-item">
-              <div class="gz-cat-head"><span class="text-green font-bold">{{ cat.label }}</span><span class="text-yellow">{{ cat.cf }} 才｜月銷 {{ cat.sales.toLocaleString() }}</span></div>
-              <div v-if="cat.subZones.length > 0" class="gz-sub-zones">建議區編：{{ cat.subZones.join('、') }}</div>
+
+          <div v-if="zp.storageTypes && zp.storageTypes.length" class="gz-cat-list" style="gap: 8px; margin-top: 6px;">
+            <div v-for="st in zp.storageTypes" :key="`${zp.id}-${st.locType}`" class="gz-type-block">
+              <div class="gz-type-head">
+                <span class="text-blue font-bold">🗄️ {{ st.locType }}（健康度 {{ st.healthPct }}%）</span>
+                <span class="text-yellow">{{ st.usedCf.toLocaleString() }} / {{ st.capacityCf.toLocaleString() }} 才</span>
+              </div>
+              <div class="text-dim" style="font-size: 10.5px; margin-bottom: 4px;">涵蓋：{{ st.zoneScope || '-' }}</div>
+              <div v-if="st.categories.length === 0" class="text-dim" style="font-size: 11px;">（預留緩衝空間）</div>
+              <div v-for="(cat, cIdx) in st.categories.slice(0, 6)" :key="cIdx" class="gz-cat-item gz-clickable" @click="openGoldenCatModal(zp, st, cat)">
+                <div class="gz-cat-head">
+                  <span class="text-green font-bold">{{ cat.label }}</span>
+                  <span class="text-yellow">{{ cat.cf }} 才｜月銷 {{ cat.sales.toLocaleString() }} ▸</span>
+                </div>
+                <div class="gz-sub-zones">涵蓋 {{ cat.subZones.length }} 個小區（點擊檢視小區與商品明細）</div>
+              </div>
             </div>
           </div>
+          <div v-else class="text-dim" style="font-size: 12px;">（此級距尚無已設定才數之儲位規則）</div>
         </div>
       </div>
+
+      <!-- 大區 -> 小區 彈窗 -->
+      <el-dialog v-model="goldenCatModal.visible" :title="`${goldenCatModal.title} — 小區清單`" width="780px" append-to-body>
+        <el-table :data="goldenCatModal.subZones" border stripe size="small" max-height="55vh">
+          <el-table-column prop="zoneId" label="小區編" width="90" align="center" />
+          <el-table-column prop="zoneName" label="小區名稱" min-width="140" />
+          <el-table-column prop="volType" label="材積" width="80" align="center" />
+          <el-table-column prop="dominantTrade" label="借/採" width="65" align="center" />
+          <el-table-column prop="skuCount" label="SKU數" width="70" align="center" />
+          <el-table-column prop="allocatedCf" label="配置才數" width="90" align="right" />
+          <el-table-column prop="monthlySales" label="月銷量" width="90" align="right" />
+          <el-table-column label="商品明細" width="95" align="center">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="openGoldenItemsModal(row)">查看商品</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-dialog>
+
+      <!-- 小區 -> 商品明細 彈窗 -->
+      <el-dialog v-model="goldenItemsModal.visible" :title="`${goldenItemsModal.title} — 商品明細`" width="900px" append-to-body>
+        <div style="display: flex; justify-content: space-between; margin-bottom: 8px; gap: 8px;">
+          <el-input v-model="goldenItemsModal.keyword" size="small" clearable placeholder="搜尋商品ID、名稱或儲位..." style="max-width: 300px;" />
+          <el-button size="small" type="success" @click="exportGoldenItemsCsv">📥 匯出 CSV</el-button>
+        </div>
+        <el-table :data="filteredGoldenItems" border stripe size="small" max-height="55vh">
+          <el-table-column prop="sku_id" label="商品ID" width="145" />
+          <el-table-column prop="sku_name" label="商品名稱" min-width="220" show-overflow-tooltip />
+          <el-table-column prop="floor" label="樓層" width="65" align="center" />
+          <el-table-column prop="bin_code" label="目前儲位" width="110" align="center" />
+          <el-table-column prop="qty" label="庫存數" width="75" align="right" />
+          <el-table-column prop="total_cf" label="總才數" width="80" align="right" />
+          <el-table-column prop="monthly_sales" label="月銷量" width="80" align="right" />
+          <el-table-column prop="age" label="庫齡(天)" width="80" align="right" />
+        </el-table>
+      </el-dialog>
     </div>
 
     <!-- ==================== 視角 3：月銷量級距與優先移庫建議表 ==================== -->
@@ -509,7 +550,9 @@ export default {
       tierFilterCat: '',
       tierFilterLevel: 'ALL',
       goldenLoading: false,
-      goldenData: { hasData: false, totalInventoryCf: 0, totalCategoriesCount: 0, zonePlans: [] }
+      goldenData: { hasData: false, totalInventoryCf: 0, totalCategoriesCount: 0, zonePlans: [] },
+      goldenCatModal: { visible: false, title: '', subZones: [] },
+      goldenItemsModal: { visible: false, title: '', keyword: '', items: [] }
     }
   },
   watch: {
@@ -519,6 +562,15 @@ export default {
     }
   },
   computed: {
+    filteredGoldenItems() {
+      const kw = (this.goldenItemsModal.keyword || '').trim().toLowerCase()
+      const list = this.goldenItemsModal.items || []
+      return !kw ? list : list.filter(it =>
+        String(it.sku_id || '').toLowerCase().includes(kw) ||
+        String(it.sku_name || '').toLowerCase().includes(kw) ||
+        String(it.bin_code || '').toLowerCase().includes(kw)
+      )
+    },
     selectedMarkerObj() {
       return this.selectedMarkerSeq === null ? null : (this.floorPickMarkers.find(p => p.seq === this.selectedMarkerSeq) || null)
     },
@@ -740,7 +792,6 @@ export default {
       }
       return resSegs
     },
-    // 重複路線熱力變色：第1次藍、第2次黃、第3次以上紅加粗
     floorOverlapLines() {
       if (!this.overlapColorMode || !this.orderResult || !this.orderResult.steps) return []
       const segMap = new Map()
@@ -770,6 +821,35 @@ export default {
   mounted() { this.fetchLookupSkus(); this.fetchEditorSettings() },
   beforeUnmount() { this.stopTimer() },
   methods: {
+    openGoldenCatModal(zp, st, cat) {
+      this.goldenCatModal = {
+        visible: true,
+        title: `${zp.id}｜${st.locType}｜${cat.label}`,
+        subZones: cat.subZones || []
+      }
+    },
+    openGoldenItemsModal(subZone) {
+      this.goldenItemsModal = {
+        visible: true,
+        title: `${subZone.zoneId} - ${subZone.zoneName}`,
+        keyword: '',
+        items: subZone.items || []
+      }
+    },
+    exportGoldenItemsCsv() {
+      const headers = ['商品ID', '商品名稱', '樓層', '目前儲位', '庫存數', '總才數', '月銷量', '庫齡(天)']
+      const rows = this.filteredGoldenItems.map(r => [
+        r.sku_id, `"${String(r.sku_name || '').replace(/"/g, '""')}"`, r.floor, r.bin_code, r.qty, r.total_cf, r.monthly_sales, r.age
+      ].join(','))
+      const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n')
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `黃金區商品明細_${this.goldenItemsModal.title}.csv`
+      a.click()
+      URL.revokeObjectURL(url)
+    },
     toGlobalCoord(floorKey, zoneId, rx, ry) {
       const z = String(zoneId || '').replace(/-STORAGE$/, ''), x = Number(rx || 0), y = Number(ry || 0)
       if (floorKey === '7F') { const ox = { '7F-A': 0, '7F-B': 60, '7F-C': 120, '7F-D': 180 }[z] ?? 60; return { x: Number((ox + y).toFixed(2)), y: Number((132 - x).toFixed(2)) } }
@@ -1001,7 +1081,7 @@ export default {
 .canvas-tip-overlay { position: absolute; bottom: 8px; right: 10px; background: rgba(15, 23, 42, 0.85); border: 1px solid #334155; padding: 3px 8px; border-radius: 4px; font-size: 11px; color: #94a3b8; pointer-events: none; }
 .golden-workspace, .stats-workspace { display: flex; flex-direction: column; gap: 10px; }
 .golden-header-bar { display: flex; justify-content: space-between; align-items: center; background: #1e293b; padding: 8px 12px; border-radius: 6px; border: 1px solid #334155; font-size: 12px; }
-.golden-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; max-height: 540px; overflow-y: auto; }
+.golden-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 10px; max-height: 620px; overflow-y: auto; }
 .golden-zone-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
 .golden-zone-card.gz-top { border-color: #facc15; background: linear-gradient(180deg, rgba(250, 204, 21, 0.08) 0%, #1e293b 45%); }
 .gz-top-row { display: flex; justify-content: space-between; font-size: 11px; }
@@ -1012,7 +1092,11 @@ export default {
 .gz-progress { height: 5px; background: #0f172a; border-radius: 3px; margin-top: 3px; overflow: hidden; }
 .gz-progress-fill { height: 100%; background: #4ade80; }
 .gz-cat-list { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; }
+.gz-type-block { background: rgba(15, 23, 42, 0.85); border: 1px solid #334155; border-radius: 6px; padding: 7px 9px; }
+.gz-type-head { display: flex; justify-content: space-between; font-size: 11.5px; margin-bottom: 2px; }
 .gz-cat-item { background: #0f172a; padding: 5px 8px; border-radius: 4px; border: 1px solid #334155; font-size: 11px; }
+.gz-clickable { cursor: pointer; transition: border-color 0.15s ease; margin-top: 4px; }
+.gz-clickable:hover { border-color: #38bdf8; background: rgba(56, 189, 248, 0.12); }
 .gz-cat-head { display: flex; justify-content: space-between; }
 .gz-sub-zones { color: #94a3b8; margin-top: 2px; }
 .panel-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }

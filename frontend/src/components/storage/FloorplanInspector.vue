@@ -136,7 +136,7 @@
         </button>
       </div>
 
-      <!-- 未選取貨架但有跨區預覽路線 -->
+      <!-- 若未選取貨架，但有跨區／電梯／傳送門預覽路線且在動線分頁 -->
       <div v-if="selectedMapRacks.length === 0 && inspectorTab === 'MOTION' && activeCrossZoneRoute && activeCrossZoneRoute.segments?.length" class="fp-inspector-body">
         <div class="insp-stat-card" style="border-color: #facc15;">
           <div class="row-between" style="margin-bottom: 8px;">
@@ -151,13 +151,12 @@
             總往返：<strong class="text-blue">{{ activeCrossZoneRoute.totalRoundTripM }} m</strong>
           </div>
           <div class="route-seg-list">
-            <el-button
+            <button
               v-for="(seg, sIdx) in activeCrossZoneRoute.segments"
               :key="`insp-empty-seg-${sIdx}`"
-              size="small"
-              class="route-seg-btn"
-              :type="activePreviewSegmentIdx === sIdx ? 'warning' : 'default'"
-              :plain="activePreviewSegmentIdx !== sIdx"
+              type="button"
+              class="dark-seg-btn"
+              :class="{ 'is-active': activePreviewSegmentIdx === sIdx }"
               @click="$emit('jump-segment', seg, sIdx)"
             >
               <div class="seg-btn-inner">
@@ -173,12 +172,12 @@
                   </div>
                 </div>
               </div>
-            </el-button>
+            </button>
           </div>
         </div>
       </div>
 
-      <!-- 未選取任何貨架 -->
+      <!-- 未選取任何貨架，也沒有預覽路線 -->
       <div v-else-if="selectedMapRacks.length === 0" class="fp-inspector-empty">
         <div style="font-size: 28px; margin-bottom: 8px;">👆</div>
         <div>目前檢視：<strong>{{ selectedMapFloor }} {{ currentZoneObj?.label }}</strong></div>
@@ -205,7 +204,7 @@
           </div>
         </div>
 
-        <!-- 分頁 1：庫存 / 才數 -->
+        <!-- 分頁 1：📦 庫存 / 才數 -->
         <div v-if="inspectorTab === 'STATS'" class="insp-stat-card">
           <div class="row-between" style="margin-bottom: 6px; gap: 4px;">
             <div class="insp-sub-title" style="margin: 0;">📦 目前該段庫存與才數</div>
@@ -256,12 +255,12 @@
           </div>
         </div>
 
-        <!-- 分頁 2：動線距離 -->
+        <!-- 分頁 2：🚶 動線距離（多方案比較 + 深色白字 + 第二列距離／幾分幾秒） -->
         <div v-else-if="inspectorTab === 'MOTION'" class="insp-stat-card" style="border-color: #facc15;">
           <div class="row-between" style="margin-bottom: 8px;">
             <span class="insp-sub-title" style="margin: 0; color: #fde047;">🚶 路線分段與距離明細</span>
             <el-button
-              v-if="activeCrossZoneRoute && activeCrossZoneRoute.segments?.length"
+              v-if="displayRoute && displayRoute.segments?.length"
               size="mini"
               type="primary"
               plain
@@ -271,21 +270,39 @@
             </el-button>
           </div>
 
-          <div v-if="activeCrossZoneRoute && activeCrossZoneRoute.segments?.length">
+          <!-- 跨樓層多電梯方案比較按鈕 -->
+          <div v-if="activeCrossZoneRoute?.alternatives && activeCrossZoneRoute.alternatives.length > 1" class="alt-routes-bar">
+            <button
+              v-for="(alt, aIdx) in activeCrossZoneRoute.alternatives"
+              :key="`alt-${aIdx}`"
+              type="button"
+              class="alt-route-pill"
+              :class="{ active: aIdx === selectedAltIdx }"
+              @click="selectedAltIdx = aIdx; $emit('select-alt-route', alt, aIdx)"
+            >
+              <span>{{ aIdx === 0 ? '🥇' : (aIdx === 1 ? '🥈' : '🥉') }} {{ alt.label }}</span>
+              <span class="alt-meta">
+                {{ alt.totalRoundTripM }}m
+                <template v-if="alt.diffSec > 0">｜+{{ formatDuration(alt.diffSec) }}</template>
+                <template v-else>｜最快</template>
+              </span>
+            </button>
+          </div>
+
+          <div v-if="displayRoute && displayRoute.segments?.length">
             <div style="font-size: 12px; color: #e2e8f0; margin-bottom: 10px; background: #1e293b; padding: 6px 8px; border-radius: 5px; border: 1px solid #334155;">
-              <div>總單趟距離：<strong class="text-yellow">{{ activeCrossZoneRoute.totalOneWayM }} m</strong></div>
-              <div>總往返距離：<strong class="text-blue">{{ activeCrossZoneRoute.totalRoundTripM }} m</strong></div>
-              <div>預估時間與分級：<strong class="text-green">{{ formatDuration(selectedRackMotion.roundTripSec) }}（{{ selectedRackMotion.tier }}）</strong></div>
+              <div>總單趟距離：<strong class="text-yellow">{{ displayRoute.totalOneWayM }} m</strong></div>
+              <div>總往返距離：<strong class="text-blue">{{ displayRoute.totalRoundTripM }} m</strong></div>
+              <div>預估時間與分級：<strong class="text-green">{{ formatDuration(selectedRackMotion.roundTripSec + (displayRoute.diffSec || 0)) }}（{{ selectedRackMotion.tier }}）</strong></div>
             </div>
 
             <div class="route-seg-list">
-              <el-button
-                v-for="(seg, sIdx) in activeCrossZoneRoute.segments"
+              <button
+                v-for="(seg, sIdx) in displayRoute.segments"
                 :key="`insp-seg-${sIdx}`"
-                size="small"
-                class="route-seg-btn"
-                :type="activePreviewSegmentIdx === sIdx ? 'warning' : 'default'"
-                :plain="activePreviewSegmentIdx !== sIdx"
+                type="button"
+                class="dark-seg-btn"
+                :class="{ 'is-active': activePreviewSegmentIdx === sIdx }"
                 @click="$emit('jump-segment', seg, sIdx)"
               >
                 <div class="seg-btn-inner">
@@ -301,7 +318,7 @@
                     </div>
                   </div>
                 </div>
-              </el-button>
+              </button>
             </div>
           </div>
 
@@ -310,7 +327,7 @@
           </div>
         </div>
 
-        <!-- 分頁 3：儲位規則 -->
+        <!-- 分頁 3：🔒 儲位規則 -->
         <template v-else>
           <div v-if="canEditCurrentZone" class="insp-rule-form">
             <div class="insp-sub-title">⚙️ 設定【{{ selectedMapRacks[0].label }}】屬性與規則</div>
@@ -692,6 +709,7 @@ export default {
     'update:inspectorTab',
     'jump-segment',
     'open-full-route',
+    'select-alt-route',
     'update:sandboxLevel',
     'update:sandboxKeyword',
     'update:sandboxActiveToken',
@@ -707,6 +725,21 @@ export default {
     'save-single-rule',
     'save-batch-rules'
   ],
+  data() {
+    return { selectedAltIdx: 0 }
+  },
+  watch: {
+    activeCrossZoneRoute() { this.selectedAltIdx = 0 }
+  },
+  computed: {
+    displayRoute() {
+      const alts = this.activeCrossZoneRoute?.alternatives
+      if (Array.isArray(alts) && alts.length > 0 && alts[this.selectedAltIdx]) {
+        return alts[this.selectedAltIdx]
+      }
+      return this.activeCrossZoneRoute
+    }
+  },
   methods: {
     calcSegWalkSec(distanceM) {
       const speed = Math.max(0.2, Number(this.modeSettings?.walk_speed_mps ?? 1.1))
@@ -731,12 +764,19 @@ export default {
 .insp-tab-btn { background: #1e293b; border: 1px solid #334155; color: #94a3b8; font-size: 11.5px; font-weight: bold; padding: 5px 4px; border-radius: 5px; cursor: pointer; transition: all 0.15s ease; white-space: nowrap; }
 .insp-tab-btn:hover { color: #e2e8f0; border-color: #38bdf8; }
 .insp-tab-btn.active { background: #0284c7; border-color: #38bdf8; color: #ffffff; }
+.alt-routes-bar { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.alt-route-pill { width: 100%; display: flex; justify-content: space-between; align-items: center; padding: 5px 8px; border-radius: 5px; background: #1e293b; border: 1px solid #475569; color: #e2e8f0; font-size: 11px; font-weight: bold; cursor: pointer; }
+.alt-route-pill:hover { border-color: #38bdf8; }
+.alt-route-pill.active { background: rgba(2, 132, 199, 0.28); border-color: #38bdf8; color: #ffffff; }
+.alt-meta { color: #fde047; font-size: 10.5px; }
 .route-seg-list { display: flex; flex-direction: column; gap: 6px; }
-.route-seg-btn { width: 100%; margin: 0 !important; height: auto !important; padding: 6px 8px !important; white-space: normal !important; text-align: left !important; justify-content: flex-start !important; }
-.seg-btn-inner { display: flex; align-items: flex-start; gap: 6px; width: 100%; line-height: 1.4; font-size: 11.5px; }
-.seg-idx-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; border-radius: 50%; background: rgba(250, 204, 21, 0.2); border: 1px solid #facc15; color: #fde047; font-size: 10.5px; font-weight: bold; flex-shrink: 0; margin-top: 1px; }
-.seg-text { flex: 1; word-break: break-word; }
-.seg-line-route { line-height: 1.4; }
+.dark-seg-btn { width: 100%; padding: 7px 9px; border-radius: 6px; background: #1e293b; border: 1px solid #475569; color: #f8fafc; text-align: left; cursor: pointer; transition: all 0.15s ease; }
+.dark-seg-btn:hover { border-color: #38bdf8; background: #26354d; }
+.dark-seg-btn.is-active { background: rgba(217, 119, 6, 0.26); border-color: #facc15; color: #ffffff; }
+.seg-btn-inner { display: flex; align-items: flex-start; gap: 7px; width: 100%; line-height: 1.4; font-size: 11.5px; }
+.seg-idx-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 19px; height: 19px; border-radius: 50%; background: rgba(250, 204, 21, 0.2); border: 1px solid #facc15; color: #fde047; font-size: 10.5px; font-weight: bold; flex-shrink: 0; margin-top: 1px; }
+.seg-text { flex: 1; word-break: break-word; color: #f8fafc; }
+.seg-line-route { line-height: 1.4; color: #f8fafc; }
 .seg-line-meta { margin-top: 2px; font-size: 11px; display: flex; align-items: center; gap: 4px; }
 .seg-meta-sep { color: #64748b; }
 .fp-inspector { height: 100%; min-height: 0; }
