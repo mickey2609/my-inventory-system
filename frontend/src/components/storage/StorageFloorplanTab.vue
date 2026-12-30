@@ -1032,8 +1032,8 @@ export default {
     return {
       batchSaving: false,
       sandboxLoading: false,
-      selectedMapFloor: '2F',
-      selectedZoneId: '2F-E-A',
+      selectedMapFloor: '7F',
+      selectedZoneId: 'ALL',
       mapZoom: 1.15,
       autoWideAisle: true,
       _cachedCanvasNodes: null,
@@ -1612,6 +1612,20 @@ export default {
         }
       })
     },
+    // 以 xCode / subXCode 建立 O(1) 快速索引 Map，大幅加速切換樓層／區域
+    exceptionsByXMap() {
+      const map = new Map()
+      const push = (key, ex) => {
+        if (!key) return
+        if (!map.has(key)) map.set(key, [])
+        map.get(key).push(ex)
+      }
+      this.indexedExceptions.forEach(ex => {
+        if (ex.xCode) push(ex.xCode, ex)
+        if (ex.subXCode && ex.subXCode !== ex.xCode) push(ex.subXCode, ex)
+      })
+      return map
+    },
     dragBoxRect() {
       const left = Math.min(this.dragSelect.startX, this.dragSelect.currentX), top = Math.min(this.dragSelect.startY, this.dragSelect.currentY)
       const width = Math.abs(this.dragSelect.currentX - this.dragSelect.startX), height = Math.abs(this.dragSelect.currentY - this.dragSelect.startY)
@@ -1629,6 +1643,7 @@ export default {
     currentZoneAreaCode() { return String(this.currentZoneObj?.id || '').split('-').find(p => ['A', 'B', 'C', 'D'].includes(p)) || '' },
     isEastRightOrientation() { return this.currentFloorModule?.orientation === 'east-right' },
     currentFloorCanvas() {
+      if (this.selectedZoneId === 'ALL') return { width: 900, height: 550, nodes: [], outerFrame: null, dividers: [], columns: [] }
       const isDraggingOverlay = Boolean(this.draggingRouteVertex || this.draggingRouteLine || this.draggingWaypoint)
       if (isDraggingOverlay && this._cachedCanvasNodes) {
         return this._cachedCanvasNodes
@@ -1637,6 +1652,7 @@ export default {
       const floorData = this.currentFloorModule, zoneObj = this.currentZoneObj
       if (!floorData || !zoneObj) return { width: 900, height: 550, nodes: [], outerFrame: null, dividers: [], columns: [] }
       const isEastRight = floorData.orientation === 'east-right', hasSlot = this.hasSlotReport, slimFactor = this.rackThicknessFactor
+      const isWalkMode = this.mapColorMode === 'WALK_DISTANCE'
       const t1Max = Number(this.modeSettings.tier_t1_max ?? 60)
       const t2Max = Number(this.modeSettings.tier_t2_max ?? 120)
       const t3Max = Number(this.modeSettings.tier_t3_max ?? 180)
@@ -1664,14 +1680,15 @@ export default {
         const rule = this.findMatchedRuleForRack({ xCode, label: rawLabel })
         const xStat = this.computeSegmentStats(xCode, rawLabel, hasSlot)
         const zRole = rule?.zone_role || zoneObj.defaultRole || 'PICK'
-        const motion = this.calcNodeMotionMetrics(rawGeom, rule)
+        // 僅在「依行走距離」模式下對全區每一排貨架即時跑動線計算，大幅消除切換樓層等待
+        const motion = isWalkMode ? this.calcNodeMotionMetrics(rawGeom, rule) : null
         const modeErrCnt = this.filterRackExceptions({ xCode, label: rawLabel }, this.mapColorMode).length
         const draft = this.sandboxDraftMap[this.getSandboxKeyForRack({ xCode, label: rawLabel })]
         const targets = draft ? draft.targets : (rule?.allowed_targets || []), vols = rule?.allowed_volumes || []
         const maxCf = Number(rule?.max_cubic_feet || 0), usedCf = Number(xStat?.usedCf || 0)
         const health = this.evaluateCubicHealth(usedCf, maxCf)
         let statusClass = 'fp-status-unset', customBg = '', capPct = maxCf > 0 ? Number(((usedCf / maxCf) * 100).toFixed(1)) : null
-        if (this.mapColorMode === 'WALK_DISTANCE') {
+        if (isWalkMode && motion) {
           statusClass = zRole === 'CLOSED'
             ? 'fp-status-closed'
             : (motion.roundTripSec < t1Max ? 'fp-status-cat' : (motion.roundTripSec < t2Max ? 'fp-status-buy' : (motion.roundTripSec < t3Max ? 'fp-status-borrow' : 'fp-status-err')))
@@ -1692,15 +1709,14 @@ export default {
         else statusClass = modeErrCnt > 0 ? 'fp-status-err' : (zRole === 'CLOSED' ? 'fp-status-closed' : (rule?.allowed_trade === '借' ? 'fp-status-borrow' : (rule?.allowed_trade === '採' ? 'fp-status-buy' : 'fp-status-unset')))
 
         const roleLabel = this.zoneRoleLabelMap[zRole] || '撿貨區'
-        const oneWayM = Number((motion.roundTripM / 2).toFixed(1))
-        const motionText = `\n🚶 動線預估：往返 ${motion.roundTripM}m（單趟 ${oneWayM}m）/ ${motion.roundTripSec}秒（${motion.tier}）`
+        const motionText = motion ? `\n🚶 動線預估：往返 ${motion.roundTripM}m（單趟 ${Number((motion.roundTripM / 2).toFixed(1))}m）/ ${motion.roundTripSec}秒（${motion.tier}）` : '\n🚶 點擊此貨架查看動線距離與路徑'
         const cfText = `\n存放才數：${usedCf} / ${maxCf > 0 ? maxCf + ' 才' : '未設定'}（${health.label}）`
         const ruleText = rule ? `用途：【${roleLabel}】｜借採：${rule.allowed_trade === 'ALL' ? '皆可' : '僅限' + rule.allowed_trade}` : `預設用途：【${roleLabel}】`
         const statText = xStat ? `\n現況：${xStat.skuCount || 0} 品項 / ${(xStat.pcs || 0).toLocaleString()} PCS（${this.activeExceptionFilterHint}：${modeErrCnt} 筆）${cfText}${motionText}` : `${cfText}${motionText}`
         const m = String(effectiveLabel).match(/80([A-Z0-9]{2,4}\d{2,3})/)
         const baseShort = (widthPx >= 110 || effectiveLabel !== rawLabel) ? effectiveLabel : (m ? m[1] : xCode)
         let displayShort = baseShort
-        if (this.mapColorMode === 'WALK_DISTANCE' && widthPx >= 75) displayShort = `${baseShort} (${motion.roundTripSec}s)`
+        if (isWalkMode && motion && widthPx >= 75) displayShort = `${baseShort} (${motion.roundTripSec}s)`
         else if (this.mapColorMode === 'PLANNING_SANDBOX' && targets.length > 0 && widthPx >= 85) displayShort = `${baseShort}｜${this.formatTargetToken(targets[0]).replace(/^(大區|區):/, '')}`
         return { statusClass, customBg, capPct, hasError: modeErrCnt > 0, tooltip: `${effectiveLabel}（排號 ${xCode}）\n${ruleText}${statText}`, shortLabel: displayShort }
       }
@@ -2662,7 +2678,6 @@ export default {
           if (!dw.active) {
             if (Math.hypot(clientX - dw.startClientX, clientY - dw.startClientY) < 6) return
             dw.active = true
-            // 點位與路線完全獨立：只移動傳送門／電梯本身，不拉動路線
             dw.linkedRoutes = []
             dw.linkedWaypoints = []
           }
@@ -2892,8 +2907,11 @@ export default {
       return (this.currentRuleFloorKey === '4F') ? { hasLayer: false, layerStart: 'A', layerEnd: 'Z' } : (role === 'PICK' ? { hasLayer: true, layerStart: 'A', layerEnd: 'B' } : (role === 'STORAGE' ? { hasLayer: true, layerStart: 'C', layerEnd: this.currentRuleFloorKey === '6F' ? 'C' : 'E' } : { hasLayer: false, layerStart: 'A', layerEnd: 'Z' }))
     },
     filterRackExceptions(rackObj, mode = this.mapColorMode) {
-      const xCode = rackObj.xCode, bounds = this.getEffectiveYBounds({ xCode, label: rackObj.rawLabel || rackObj.label }), { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds({ ...rackObj, label: rackObj.rawLabel || rackObj.label })
-      return this.indexedExceptions.filter(ex => (ex.floor === this.selectedMapFloor || ex.floor === this.currentRuleFloorKey || (this.selectedMapFloor === '2F' && ex.floor.startsWith('2F'))) && (ex.xCode === xCode || ex.subXCode === xCode) && (!bounds.hasEffectiveY || ex.yCode <= 0 || (ex.yCode >= bounds.effYStart && ex.yCode <= bounds.effYEnd)) && (!hasLayer || !ex.layerCode || (ex.layerCode >= layerStart && ex.layerCode <= layerEnd)) && this.matchesColorModeException(ex, mode)).map(ex => ex.raw)
+      const xCode = rackObj.xCode
+      const candidates = this.exceptionsByXMap.get(xCode) || []
+      if (candidates.length === 0) return []
+      const bounds = this.getEffectiveYBounds({ xCode, label: rackObj.rawLabel || rackObj.label }), { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds({ ...rackObj, label: rackObj.rawLabel || rackObj.label })
+      return candidates.filter(ex => (ex.floor === this.selectedMapFloor || ex.floor === this.currentRuleFloorKey || (this.selectedMapFloor === '2F' && ex.floor.startsWith('2F'))) && (!bounds.hasEffectiveY || ex.yCode <= 0 || (ex.yCode >= bounds.effYStart && ex.yCode <= bounds.effYEnd)) && (!hasLayer || !ex.layerCode || (ex.layerCode >= layerStart && ex.layerCode <= layerEnd)) && this.matchesColorModeException(ex, mode)).map(ex => ex.raw)
     },
     computeSegmentStats(xCode, label, hasSlot = this.hasSlotReport) {
       const fl = this.selectedMapFloor, ruleFl = this.currentRuleFloorKey, bounds = this.getEffectiveYBounds({ xCode, label }), { hasLayer, layerStart, layerEnd } = this.getEffectiveLayerBounds({ xCode, label }), bySlot = this.report.bySlot || {}
@@ -2924,7 +2942,7 @@ export default {
     getSubOptionsByType(t) { return t === 'GROUP' ? (this.modeSettings.sku_groups || []).filter(g => g?.name).map(g => ({ value: `GROUP:${g.name}`, label: `${g.name} (${(g.skus || []).length}品)` })) : (t === 'ZONE' ? (this.lookupOptions.zones || []).map(z => ({ value: z.token, label: z.label })) : (t === 'CAT' ? (this.lookupOptions.categories || []).map(c => ({ value: c.token, label: c.label })) : [])) },
     detectTargetType(targets) { const f = String((Array.isArray(targets) && targets[0]) || ''); return f.startsWith('GROUP:') ? 'GROUP' : (f.startsWith('ZONE:') ? 'ZONE' : (f.startsWith('CAT:') ? 'CAT' : 'NONE')) },
     formatTargetToken(tok) { const s = String(tok || ''); if (s.startsWith('GROUP:')) return `🏷️ ${s.slice(6)}`; if (s.startsWith('ZONE:')) { const [c, n] = s.slice(5).split('|'); return c && n ? `區:${c}-${n}` : `區:${c || n}` } if (s.startsWith('CAT:')) { const [c, n] = s.slice(4).split('|'); return c && n ? `大區:${c}-${n}` : `大區:${c || n}` } return s },
-    selectMapFloor(fl) { this.lockedPreviewRoute = null; this.activePreviewSegmentIdx = -1; this.previewedWaypoint = null; this.selectedMapFloor = fl; this.selectedMapRacks = []; this.selectedZoneId = FLOOR_MODULES[fl]?.zones?.[0]?.id || ''; this.mapZoom = 1.15; this.mapToolMode = 'SELECT'; this.drawingHoverPoint = null; this.editingRouteId = null; this.selectedVertexIdx = -1; this.selectedWaypointId = null },
+    selectMapFloor(fl) { this.lockedPreviewRoute = null; this.activePreviewSegmentIdx = -1; this.previewedWaypoint = null; this.selectedMapFloor = fl; this.selectedMapRacks = []; this.selectedZoneId = 'ALL'; this.mapZoom = 1.15; this.mapToolMode = 'SELECT'; this.drawingHoverPoint = null; this.editingRouteId = null; this.selectedVertexIdx = -1; this.selectedWaypointId = null },
     selectMapZone(zId) { this.lockedPreviewRoute = null; this.activePreviewSegmentIdx = -1; this.previewedWaypoint = null; this.selectedZoneId = zId; this.selectedMapRacks = []; this.mapToolMode = 'SELECT'; this.drawingHoverPoint = null; this.editingRouteId = null; this.selectedVertexIdx = -1; this.selectedWaypointId = null },
     clearMapSelection() { this.lockedPreviewRoute = null; this.activePreviewSegmentIdx = -1; this.previewedWaypoint = null; this.selectedMapRacks = [] },
     selectAllRacksInZone() { if (!this.isSysAdmin) return; this.selectedMapRacks = Array.from(new Map((this.currentFloorCanvas.nodes || []).filter(n => n.isRack).map(r => [r.uid || `${r.xCode}|${r.label}`, r])).values()); if (this.selectedMapRacks.length > 0) this.showInspector = true; if (this.mapColorMode !== 'PLANNING_SANDBOX') this.selectedMapRacks.length === 1 ? this.loadSingleRackRule(this.selectedMapRacks[0]) : this.resetMapBatchForm() },
