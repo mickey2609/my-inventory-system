@@ -171,7 +171,7 @@ module.exports = function mountSimRoutes(router, db, h) {
 
               if (customDistM > 0 || customSec > 0) {
                 const roundTripM = customDistM > 0 ? Number(customDistM.toFixed(1)) : Number((Math.max(0, customSec - verticalSec) * walkSpeedMps).toFixed(1));
-                const roundTripSec = customSec > 0 ? customSec : Math.round(roundTripM / walkSpeedMps + verticalSec);
+                const roundTripSec = customSec > 0 ? customSec : Math.round(roundTripM / walkSpeedMps + verticalSec * (f.startsWith('7F') ? 0 : 2) + (f.startsWith('7F') ? 0 : 10));
                 const mins = Math.floor(roundTripSec / 60), secs = roundTripSec % 60;
                 return { roundTripM, roundTripSec, roundTripTimeLabel: mins > 0 ? `${mins}分${String(secs).padStart(2, '0')}秒` : `${secs}秒` };
               }
@@ -240,7 +240,12 @@ module.exports = function mountSimRoutes(router, db, h) {
                 oneWayM = zoneEntryM + rowIndexOffsetM + aisleDepthM;
               }
               const roundTripM = Number((oneWayM * 2).toFixed(1));
-              const roundTripSec = Math.round(roundTripM / walkSpeedMps + verticalSec);
+              // 【3】統一與平面圖相同的算法：往返距離 ÷ 步速 ＋ 跨樓層往返電梯時間(verticalSec * 2) ＋ 停留10秒
+              const roundTripSec = Math.round(
+                roundTripM / walkSpeedMps +
+                verticalSec * (f.startsWith('7F') ? 0 : 2) +
+                (f.startsWith('7F') ? 0 : 10)
+              );
               const mins = Math.floor(roundTripSec / 60), secs = roundTripSec % 60;
               return { roundTripM, roundTripSec, roundTripTimeLabel: mins > 0 ? `${mins}分${String(secs).padStart(2, '0')}秒` : `${secs}秒` };
             };
@@ -1074,40 +1079,53 @@ module.exports = function mountSimRoutes(router, db, h) {
                   };
                 }).sort((a, b) => b.avgMonthlySales - a.avgMonthlySales || b.heatDensity - a.heatDensity);
 
-                // 2) 建立 T1 ~ T4 供給端
+                // 2) 建立 T1 ~ T4 供給端（【1】明確標示「往返」秒數口徑，門檻數字不動）
                 const tierMeta = [
-                  { id: 'T1', title: `T1 頂級黃金區（< ${t1Max} 秒｜月銷 ≥ ${tierAMin}）`, priority: 1, elevNote: '7F-B 核心直達區' },
-                  { id: 'T2', title: `T2 次級黃金區（${t1Max}~${t2Max - 1} 秒｜月銷 ${tierBMin}~${tierAMin - 1}）`, priority: 2, elevNote: '7F-A AGV層架 / 7F-C 前段' },
-                  { id: 'T3', title: `T3 一般區（${t2Max}~${t3Max - 1} 秒｜月銷 ${tierCMin}~${tierBMin - 1}）`, priority: 3, elevNote: '7F-C 後段 / 7F-D 前段' },
-                  { id: 'T4', title: `T4 遠端區（≥ ${t3Max} 秒｜月銷 = 0）`, priority: 4, elevNote: '7F-D 遠端 / 跨樓層電梯區' }
+                  { id: 'T1', title: `T1 頂級黃金區（往返 < ${t1Max} 秒｜月銷 ≥ ${tierAMin}）`, priority: 1, elevNote: '7F-B 前段、7F-A 前段、O 區' },
+                  { id: 'T2', title: `T2 次級黃金區（往返 ${t1Max}~${t2Max - 1} 秒｜月銷 ${tierBMin}~${tierAMin - 1}）`, priority: 2, elevNote: '7F-B 後段、7F-A 中段、7F-C 前段' },
+                  { id: 'T3', title: `T3 一般區（往返 ${t2Max}~${t3Max - 1} 秒｜月銷 ${tierCMin}~${tierBMin - 1}）`, priority: 3, elevNote: '7F-D（含 7F-A/C 遠段）' },
+                  { id: 'T4', title: `T4 遠端區（往返 ≥ ${t3Max} 秒｜月銷 = 0）`, priority: 4, elevNote: '3F-B/C、2F東-A/B、2F西-B、4F-B、6F-B/C、8F-B/C/D' }
                 ];
                 const tierMap = new Map(tierMeta.map(m => [m.id, { ...m, rawCapCf: 0, capacityCf: 0, usedCf: 0, typeBuckets: new Map() }]));
 
-                // 統一採「往返總秒數」口徑（與平面圖 calcNodeMotionMetrics 一致）
+                // 【2】統一採「往返總秒數」口徑，並依排號細分 7F 前/中/後段
                 const getRuleEstSec = (r) => {
                   const fl = String(r.floor || '7F').trim();
                   const ar = String(r.area || 'B').trim().toUpperCase();
-                  const st = String(r.storage_type || '').trim();
+                  const xCode = String(r.x_start || '').trim().toUpperCase();
                   const elevRoundTrip = fl.startsWith('7F') ? 0 : h.getFloorElevatorSec(fl, settings) * 2;
-                  const dwellSec = 10; // 與平面圖預設出貨停留時間一致
+                  const dwellSec = 10;
 
+                  // 優先使用規則表實際往返秒數（與平面圖一致）
                   if (r.round_trip_sec > 0) return Math.round(r.round_trip_sec);
                   if (r.walk_distance_m > 0) {
                     return Math.round(r.walk_distance_m / walkSpeedMps + elevRoundTrip + dwellSec);
                   }
 
+                  // Fallback：依排號細分 7F 前/中/後段，避免整區概括
                   if (fl.startsWith('7F')) {
-                    if (ar === 'B') return Math.round(t1Max * 0.7); // T1
+                    const mNumMatch = xCode.match(/^M(\d+)/);
+                    const mNum = mNumMatch ? parseInt(mNumMatch[1], 10) : -1;
+                    const nNumMatch = xCode.match(/^N(\d+)/);
+                    const nNum = nNumMatch ? parseInt(nNumMatch[1], 10) : -1;
+
                     if (ar === 'A') {
-                      return st.includes('AGV')
-                        ? Math.round(t1Max + (t2Max - t1Max) * 0.45) // T2 AGV層架
-                        : Math.round(t1Max + (t2Max - t1Max) * 0.65);
+                      if (xCode.startsWith('O') || (mNum >= 1 && mNum <= 5)) return Math.round(t1Max * 0.92); // T1: O區、M01~M05
+                      if (mNum >= 40 && mNum <= 53) return Math.round(t2Max + (t3Max - t2Max) * 0.25); // T3: M40~M53 遠段
+                      return Math.round(t1Max + (t2Max - t1Max) * 0.45); // T2: 7F-A 中段 AGV
                     }
-                    if (ar === 'C') return Math.round(t1Max + (t2Max - t1Max) * 0.85); // T2（不進 T1）
-                    return Math.round(t2Max + (t3Max - t2Max) * 0.5); // 7F-D 進 T3
+                    if (ar === 'B') {
+                      if (nNum >= 52 && nNum <= 75) return Math.round(t1Max + (t2Max - t1Max) * 0.4); // T2: N52~N75 後段
+                      return Math.round(t1Max * 0.75); // T1: 7F-B 前段
+                    }
+                    if (ar === 'C') {
+                      if (nNum >= 15 && nNum <= 22) return Math.round(t2Max + (t3Max - t2Max) * 0.2); // T3: 7F-C 遠段
+                      return Math.round(t1Max + (t2Max - t1Max) * 0.85); // T2: 7F-C 前段
+                    }
+                    return Math.round(t2Max + (t3Max - t2Max) * 0.5); // T3: 7F-D
                   }
 
-                  // 跨樓層 (6F/8F/4F/3F/2F) 採貼近平面圖實測的往返距離估算 + 電梯往返時間，確保正確歸入 T4
+                  // 跨樓層 (3F/2F/4F/6F/8F) 維持 T4
                   const estRoundTripM = (fl.startsWith('6F') || fl.startsWith('8F')) ? 480 : 600;
                   return Math.round(estRoundTripM / walkSpeedMps + elevRoundTrip + dwellSec);
                 };
@@ -1142,7 +1160,8 @@ module.exports = function mountSimRoutes(router, db, h) {
                   const tb = tBucket.typeBuckets.get(lt);
                   tb.rawCapCf += rawCap;
                   tb.capacityCf += effCap;
-                  tb.zonesSet.add(`${r.floor}-${r.area || ''}`);
+                  const scopeTag = `${r.floor}-${r.area || ''}${r.x_start ? `(${r.x_start})` : ''}`;
+                  tb.zonesSet.add(scopeTag);
                 });
 
                 // 3) 優先將該級距商品放進對應 T 級距（T1=A級, T2=B級, T3=C級, T4=D級），放不下才往後溢流
