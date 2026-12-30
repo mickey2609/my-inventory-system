@@ -681,6 +681,7 @@
         @hide="showInspector = false"
         @jump-segment="jumpToPreviewSegment"
         @open-full-route="showFullRouteModal = true"
+        @select-alt-route="onSelectAltRoute"
         @assign-sandbox="assignSandboxTargetToSelected"
         @replace-sandbox="replaceSandboxTargetOnSelected"
         @clear-sandbox="clearSandboxTargetOnSelected"
@@ -950,9 +951,9 @@
       </template>
     </el-dialog>
 
-    <!-- 跨區／跨樓層完整路線步驟總覽彈窗 -->
-    <el-dialog v-model="showFullRouteModal" title="🗺️ 完整行走路線與分段距離總覽" width="560px" append-to-body>
-      <div v-if="activeCrossZoneRoute" style="display: flex; flex-direction: column; gap: 10px; font-size: 13px;">
+    <!-- 跨區／跨樓層完整路線步驟總覽彈窗（深色底白字） -->
+    <el-dialog v-model="showFullRouteModal" title="🗺️ 完整行走路線與分段距離總覽" width="560px" append-to-body class="dark-dialog">
+      <div v-if="activeCrossZoneRoute" style="display: flex; flex-direction: column; gap: 10px; font-size: 13px; color: #f8fafc;">
         <div style="display: flex; justify-content: space-between; background: rgba(15,23,42,0.7); padding: 8px 12px; border-radius: 6px; border: 1px solid #334155;">
           <span>總單趟距離：<strong class="text-yellow">{{ activeCrossZoneRoute.totalOneWayM }} m</strong></span>
           <span>總往返距離：<strong class="text-blue">{{ activeCrossZoneRoute.totalRoundTripM }} m</strong></span>
@@ -1839,6 +1840,15 @@ export default {
     window.removeEventListener('keydown', this.onGlobalKeyDown)
   },
   methods: {
+    onSelectAltRoute(alt) {
+      if (!alt || !Array.isArray(alt.segments)) return
+      const alts = this.activeCrossZoneRoute?.alternatives || []
+      this.lockedPreviewRoute = {
+        ...alt,
+        alternatives: alts
+      }
+      this.activePreviewSegmentIdx = -1
+    },
     jumpToPreviewSegment(seg, segIdx = -1) {
       if (!seg) return
       if (!this.lockedPreviewRoute && this.crossZonePreviewRoute) {

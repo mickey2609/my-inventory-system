@@ -965,7 +965,7 @@ module.exports = function mountSimRoutes(router, db, h) {
     });
   });
 
-  // 10. 黃金區域最佳化配置建議（T1~T4 為主軸 × 儲位類型快照健康度折減 × 大區→小區→商品明細）
+  // 10. 黃金區域最佳化配置建議（T1~T4 嚴格對應 A/B/C/D 月銷門檻 ＋ 儲位類型快照健康度 ＋ 平均月銷）
   router.get('/golden-zone-plan', (req, res) => {
     h.ensureTables(() => {
       h.getModeSettings((settings) => {
@@ -995,8 +995,19 @@ module.exports = function mountSimRoutes(router, db, h) {
                 const t1Max = Number(settings.tier_t1_max ?? 60);
                 const t2Max = Number(settings.tier_t2_max ?? 120);
                 const t3Max = Number(settings.tier_t3_max ?? 180);
+                const tierAMin = Number(settings.tierA_min ?? 51);
+                const tierBMin = Number(settings.tierB_min ?? 10);
+                const tierCMin = Number(settings.tierC_min ?? 1);
 
-                // 1) 統計需求端：大區×區編×材積，並保留完整 SKU 明細
+                const classifyItemTier = (sales) => {
+                  const s = Number(sales || 0);
+                  if (s >= tierAMin) return 'T1';
+                  if (s >= tierBMin) return 'T2';
+                  if (s >= tierCMin) return 'T3';
+                  return 'T4';
+                };
+
+                // 1) 依「目標 T 級距 (依單品月銷門檻) | 大區 | 區編 | 材積」分組，確保明細內每品項都符合參數
                 const groupAgg = new Map();
                 let totalInventoryCf = 0;
 
@@ -1010,21 +1021,26 @@ module.exports = function mountSimRoutes(router, db, h) {
                   const volType = String(rec.volume_type || '小材積').trim();
                   const trade = String(rec.trade_type || '').trim();
                   const sku = String(rec.sku_id || '').trim();
+                  const itemTier = classifyItemTier(sales);
                   totalInventoryCf += cf;
 
-                  const key = `${catCode}|${zoneId}|${volType}`;
+                  const key = `${itemTier}|${catCode}|${zoneId}|${volType}`;
                   if (!groupAgg.has(key)) {
                     groupAgg.set(key, {
-                      catCode, catName, zoneId, zoneName, volType,
-                      skuSet: new Set(), items: [],
-                      binCount: 0, totalCf: 0, monthlySales: 0, borrowCf: 0, buyCf: 0
+                      itemTier, catCode, catName, zoneId, zoneName, volType,
+                      skuSet: new Set(), skuSalesMap: new Map(), items: [],
+                      binCount: 0, totalCf: 0, borrowCf: 0, buyCf: 0
                     });
                   }
                   const g = groupAgg.get(key);
-                  if (sku) g.skuSet.add(sku);
+                  if (sku) {
+                    g.skuSet.add(sku);
+                    if (!g.skuSalesMap.has(sku) || sales > g.skuSalesMap.get(sku)) {
+                      g.skuSalesMap.set(sku, sales);
+                    }
+                  }
                   g.binCount++;
                   g.totalCf += cf;
-                  g.monthlySales += sales;
                   if (trade === '借') g.borrowCf += cf;
                   if (trade === '採') g.buyCf += cf;
                   g.items.push({
@@ -1040,39 +1056,56 @@ module.exports = function mountSimRoutes(router, db, h) {
                   });
                 });
 
-                const demandGroups = Array.from(groupAgg.values()).map(g => ({
-                  catCode: g.catCode,
-                  catName: g.catName,
-                  zoneId: g.zoneId,
-                  zoneName: g.zoneName,
-                  volType: g.volType,
-                  skuCount: g.skuSet.size,
-                  binCount: g.binCount,
-                  totalCf: Number(g.totalCf.toFixed(1)),
-                  monthlySales: Math.round(g.monthlySales),
-                  heatDensity: Number((g.monthlySales / Math.max(1, g.totalCf)).toFixed(2)),
-                  dominantTrade: g.borrowCf >= g.buyCf ? '借' : '採',
-                  items: g.items.sort((a, b) => b.monthly_sales - a.monthly_sales).slice(0, 200)
-                })).sort((a, b) => b.heatDensity - a.heatDensity || b.monthlySales - a.monthlySales);
+                const demandGroups = Array.from(groupAgg.values()).map(g => {
+                  const skuSalesArr = Array.from(g.skuSalesMap.values());
+                  const avgSales = skuSalesArr.length > 0
+                    ? Math.round(skuSalesArr.reduce((s, v) => s + v, 0) / skuSalesArr.length)
+                    : 0;
+                  return {
+                    itemTier: g.itemTier,
+                    catCode: g.catCode,
+                    catName: g.catName,
+                    zoneId: g.zoneId,
+                    zoneName: g.zoneName,
+                    volType: g.volType,
+                    skuCount: g.skuSet.size,
+                    binCount: g.binCount,
+                    totalCf: Number(g.totalCf.toFixed(1)),
+                    avgMonthlySales: avgSales,
+                    heatDensity: Number((avgSales / Math.max(1, g.totalCf)).toFixed(2)),
+                    dominantTrade: g.borrowCf >= g.buyCf ? '借' : '採',
+                    items: g.items.sort((a, b) => b.monthly_sales - a.monthly_sales).slice(0, 200)
+                  };
+                }).sort((a, b) => b.avgMonthlySales - a.avgMonthlySales || b.heatDensity - a.heatDensity);
 
-                // 2) 建立 T1 ~ T4 供給端（每個 T 級距內依「儲位類型」分開計算理論才數與健康度折減才數）
+                // 2) 建立 T1 ~ T4 供給端
                 const tierMeta = [
-                  { id: 'T1', title: `T1 頂級黃金區（< ${t1Max} 秒）`, priority: 1, elevNote: '7F 本層直達核心區' },
-                  { id: 'T2', title: `T2 次級黃金區（${t1Max}~${t2Max - 1} 秒）`, priority: 2, elevNote: '7F 水平走道延伸區' },
-                  { id: 'T3', title: `T3 一般區（${t2Max}~${t3Max - 1} 秒）`, priority: 3, elevNote: '7F 遠端／鄰近貨梯區' },
-                  { id: 'T4', title: `T4 遠端區（≥ ${t3Max} 秒，含跨樓層）`, priority: 4, elevNote: '6F/8F/3F/4F/2F 跨樓層電梯區' }
+                  { id: 'T1', title: `T1 頂級黃金區（< ${t1Max} 秒｜月銷 ≥ ${tierAMin}）`, priority: 1, elevNote: '7F-B 核心直達區' },
+                  { id: 'T2', title: `T2 次級黃金區（${t1Max}~${t2Max - 1} 秒｜月銷 ${tierBMin}~${tierAMin - 1}）`, priority: 2, elevNote: '7F-A AGV層架 / 7F-C 前段' },
+                  { id: 'T3', title: `T3 一般區（${t2Max}~${t3Max - 1} 秒｜月銷 ${tierCMin}~${tierBMin - 1}）`, priority: 3, elevNote: '7F-C 後段 / 7F-D 前段' },
+                  { id: 'T4', title: `T4 遠端區（≥ ${t3Max} 秒｜月銷 = 0）`, priority: 4, elevNote: '7F-D 遠端 / 跨樓層電梯區' }
                 ];
                 const tierMap = new Map(tierMeta.map(m => [m.id, { ...m, rawCapCf: 0, capacityCf: 0, usedCf: 0, typeBuckets: new Map() }]));
 
+                // 對齊圖五：T1 不含 7F-C；T2 包含 7F-A 的 AGV 層架
                 const getRuleEstSec = (r) => {
                   const fl = String(r.floor || '7F').trim();
+                  const ar = String(r.area || 'B').trim().toUpperCase();
+                  const st = String(r.storage_type || '').trim();
                   const elev = h.getFloorElevatorSec(fl, settings) * (fl.startsWith('7F') ? 0 : 2);
                   if (r.round_trip_sec > 0) return r.round_trip_sec;
                   if (r.walk_distance_m > 0) return Math.round(r.walk_distance_m / walkSpeedMps + elev);
-                  const ar = String(r.area || 'B').trim().toUpperCase();
-                  const baseDist = fl.startsWith('7F')
-                    ? ({ A: 55, B: 45, C: 105, D: 155 }[ar] || 90)
-                    : (fl.startsWith('6F') || fl.startsWith('8F') ? 140 : 190);
+
+                  if (fl.startsWith('7F')) {
+                    if (ar === 'B') return Math.round(t1Max * 0.7); // T1
+                    if (ar === 'A') {
+                      if (st.includes('AGV')) return Math.round(t1Max + (t2Max - t1Max) * 0.45); // T2 AGV層架
+                      return Math.round(t1Max + (t2Max - t1Max) * 0.65); // T2
+                    }
+                    if (ar === 'C') return Math.round(t1Max + (t2Max - t1Max) * 0.85); // T2（不進 T1）
+                    return Math.round(t2Max + (t3Max - t2Max) * 0.5); // 7F-D 進 T3
+                  }
+                  const baseDist = (fl.startsWith('6F') || fl.startsWith('8F')) ? 140 : 190;
                   return Math.round(baseDist / walkSpeedMps + elev);
                 };
 
@@ -1099,7 +1132,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                       capacityCf: 0,
                       usedCf: 0,
                       zonesSet: new Set(),
-                      allowedVols: lt.includes('重型') || lt.includes('落地') ? ['大材積', '超大材', '小材積'] : ['小材積'],
+                      allowedVols: (lt.includes('重型') || lt.includes('落地')) ? ['大材積', '超大材', '小材積'] : ['小材積'],
                       assignedGroups: []
                     });
                   }
@@ -1109,12 +1142,14 @@ module.exports = function mountSimRoutes(router, db, h) {
                   tb.zonesSet.add(`${r.floor}-${r.area || ''}`);
                 });
 
-                // 3) 依 T1 -> T2 -> T3 -> T4 順序配貨進符合材積的儲位類型
+                // 3) 優先將該級距商品放進對應 T 級距（T1=A級, T2=B級, T3=C級, T4=D級），放不下才往後溢流
+                const tierOrder = ['T1', 'T2', 'T3', 'T4'];
                 demandGroups.forEach(dg => {
                   let remainCf = dg.totalCf;
-                  for (const meta of tierMeta) {
+                  const startIdx = Math.max(0, tierOrder.indexOf(dg.itemTier));
+                  for (let i = startIdx; i < tierOrder.length; i++) {
                     if (remainCf <= 0.5) break;
-                    const tBucket = tierMap.get(meta.id);
+                    const tBucket = tierMap.get(tierOrder[i]);
                     for (const tb of tBucket.typeBuckets.values()) {
                       if (remainCf <= 0.5) break;
                       if (!tb.allowedVols.includes(dg.volType)) continue;
@@ -1131,7 +1166,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                         zoneName: dg.zoneName,
                         volType: dg.volType,
                         skuCount: dg.skuCount,
-                        monthlySales: dg.monthlySales,
+                        avgMonthlySales: dg.avgMonthlySales,
                         dominantTrade: dg.dominantTrade,
                         allocatedCf: Number(alloc.toFixed(1)),
                         items: dg.items
@@ -1140,16 +1175,19 @@ module.exports = function mountSimRoutes(router, db, h) {
                   }
                 });
 
+                const allStorageTypes = new Set();
                 const zonePlans = tierMeta.map(meta => {
                   const t = tierMap.get(meta.id);
                   const storageTypes = Array.from(t.typeBuckets.values()).map(tb => {
+                    allStorageTypes.add(tb.locType);
                     const catMap = new Map();
                     tb.assignedGroups.forEach(ag => {
                       const cKey = `${ag.catCode}-${ag.catName}`;
-                      if (!catMap.has(cKey)) catMap.set(cKey, { label: cKey, cf: 0, sales: 0, subZones: [] });
+                      if (!catMap.has(cKey)) catMap.set(cKey, { label: cKey, cf: 0, salesAcc: 0, skuAcc: 0, subZones: [] });
                       const c = catMap.get(cKey);
                       c.cf = Number((c.cf + ag.allocatedCf).toFixed(1));
-                      c.sales += ag.monthlySales;
+                      c.salesAcc += ag.avgMonthlySales * Math.max(1, ag.skuCount);
+                      c.skuAcc += Math.max(1, ag.skuCount);
                       c.subZones.push(ag);
                     });
                     return {
@@ -1160,7 +1198,14 @@ module.exports = function mountSimRoutes(router, db, h) {
                       usedCf: Math.round(tb.usedCf),
                       utilizationPct: tb.capacityCf > 0 ? Math.min(100, Math.round((tb.usedCf / tb.capacityCf) * 100)) : 0,
                       zoneScope: Array.from(tb.zonesSet).slice(0, 8).join('、'),
-                      categories: Array.from(catMap.values()).sort((a, b) => b.sales - a.sales)
+                      categories: Array.from(catMap.values())
+                        .map(c => ({
+                          label: c.label,
+                          cf: c.cf,
+                          avgSales: c.skuAcc > 0 ? Math.round(c.salesAcc / c.skuAcc) : 0,
+                          subZones: c.subZones
+                        }))
+                        .sort((a, b) => b.avgSales - a.avgSales)
                     };
                   }).sort((a, b) => b.capacityCf - a.capacityCf);
 
@@ -1182,6 +1227,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                   hasData: true,
                   totalInventoryCf: Number(totalInventoryCf.toFixed(1)),
                   totalCategoriesCount: demandGroups.length,
+                  storageTypeList: Array.from(allStorageTypes).sort(),
                   healthMap,
                   zonePlans
                 });
