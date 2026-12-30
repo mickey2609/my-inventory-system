@@ -965,98 +965,254 @@ module.exports = function mountSimRoutes(router, db, h) {
     });
   });
 
-  // 10. 黃金區域最佳化配置建議
+  // 10. 黃金區域最佳化配置建議（串接快照健康度折減 ＋ 依 T1~T4 動線秒數動態排序）
   router.get('/golden-zone-plan', (req, res) => {
     h.ensureTables(() => {
       h.getModeSettings((settings) => {
-        db.all(`SELECT * FROM storage_placement_rules WHERE enabled = 1`, [], (rErr, ruleRows) => {
-          h.loadAuditRecordsWithSales((err, records) => {
-            if (err) return res.status(500).json({ success: false, message: err.message });
-            if (!records || records.length === 0) return res.json({ success: true, hasData: false });
+        h.getUnitCfCatalog((unitCfCatalog) => {
+          h.getLatestLocTypeHealthMap((healthMap) => {
+            db.all(`SELECT * FROM storage_placement_rules WHERE enabled = 1`, [], (rErr, ruleRows) => {
+              const rules = (ruleRows || []).map(r => ({
+                ...r,
+                zone_role: h.VALID_ZONE_ROLES.includes(r.zone_role) ? r.zone_role : 'PICK',
+                walk_distance_m: Number(r.walk_distance_m || 0),
+                round_trip_sec: Math.round(Number(r.round_trip_sec || 0))
+              }));
 
-            const agvSingleSkuOnly = settings.agv_single_sku_per_slot !== false;
-            const agvSlotCf = Math.max(0.5, Number(settings.agv_slot_cf ?? 7.1));
-            const fillRatio = Math.min(1, Math.max(0.2, Number(settings.slot_fill_rate_pct ?? 80) / 100));
-            const groupAgg = new Map();
-            let totalInventoryCf = 0;
+              h.loadAuditRecordsWithSales((err, records) => {
+                if (err) return res.status(500).json({ success: false, message: err.message });
+                if (!records || records.length === 0) return res.json({ success: true, hasData: false });
 
-            records.forEach(rec => {
-              const cf = Number(rec.total_cubic_feet || 0), sales = Number(rec.monthly_sales || 0);
-              const catCode = String(rec.cat_code || '').trim(), catName = String(rec.cat_name || '未分類').trim();
-              const zoneId = String(rec.zone_id || '').trim(), zoneName = String(rec.zone_name || '').trim();
-              const volType = String(rec.volume_type || '小材積').trim(), trade = String(rec.trade_type || '').trim(), rawType = String(rec.storage_type || '').trim();
-              totalInventoryCf += cf;
-              const key = `${catCode}|${catName}|${zoneId}|${zoneName}|${volType}`;
-              if (!groupAgg.has(key)) groupAgg.set(key, { catCode, catName, zoneId, zoneName, volType, skuSet: new Set(), skuDetailMap: new Map(), binCount: 0, totalCf: 0, monthlySales: 0, borrowCf: 0, buyCf: 0, currentFloors: {} });
-              const g = groupAgg.get(key), sku = String(rec.sku_id || '').trim();
-              if (sku) {
-                g.skuSet.add(sku);
-                if (!g.skuDetailMap.has(sku)) g.skuDetailMap.set(sku, { totalCf: 0, ageSet: new Set(), isDrawerOrGrid: false });
-                const sd = g.skuDetailMap.get(sku);
-                sd.totalCf += cf; sd.ageSet.add(Number(rec.age || 0));
-                if (rawType.includes('紙抽') || rawType.includes('中型層架(格)') || rawType.includes('小藍格')) sd.isDrawerOrGrid = true;
-              }
-              g.binCount++; g.totalCf += cf; g.monthlySales += sales;
-              if (trade === '借') g.borrowCf += cf; if (trade === '採') g.buyCf += cf;
-              const fl = String(rec.floor || '未知').trim(); g.currentFloors[fl] = (g.currentFloors[fl] || 0) + cf;
-            });
+                const defaultFillRatio = Math.min(1, Math.max(0.2, Number(settings.slot_fill_rate_pct ?? 80) / 100));
+                const getHealthRatio = (rawType) => {
+                  const t = String(rawType || '').trim();
+                  const base = h.normalizeBaseRackType(t);
+                  const rate = healthMap[t] || healthMap[base] || 0;
+                  return rate > 0 ? Math.min(1, rate / 100) : defaultFillRatio;
+                };
 
-            const demandGroups = Array.from(groupAgg.values()).map(g => {
-              let effectiveOccupiedCf = g.totalCf, requiredSlots = 0;
-              if (g.volType === '小材積' && agvSingleSkuOnly) {
-                let agvReservedCf = 0;
-                g.skuDetailMap.forEach(sd => {
-                  if (sd.isDrawerOrGrid) { agvReservedCf += sd.totalCf; requiredSlots += Math.max(1, Math.ceil(sd.totalCf / 1.44)); }
-                  else { const slots = Math.max(1, sd.ageSet.size, Math.ceil(sd.totalCf / (agvSlotCf * fillRatio))); requiredSlots += slots; agvReservedCf += Math.max(sd.totalCf, slots * agvSlotCf * 0.65); }
+                const walkSpeedMps = Math.max(0.2, Number(settings.walk_speed_mps ?? 1.1));
+                const t1Max = Number(settings.tier_t1_max ?? 60);
+                const t2Max = Number(settings.tier_t2_max ?? 120);
+                const t3Max = Number(settings.tier_t3_max ?? 180);
+
+                // 1) 統計需求端：大區×區編×材積
+                const agvSingleSkuOnly = settings.agv_single_sku_per_slot !== false;
+                const agvSlotCf = Math.max(0.5, Number(settings.agv_slot_cf ?? 7.1));
+                const groupAgg = new Map();
+                let totalInventoryCf = 0;
+
+                records.forEach(rec => {
+                  const cf = Number(rec.total_cubic_feet || 0);
+                  const sales = Number(rec.monthly_sales || 0);
+                  const catCode = String(rec.cat_code || '').trim();
+                  const catName = String(rec.cat_name || '未分類').trim();
+                  const zoneId = String(rec.zone_id || '').trim();
+                  const zoneName = String(rec.zone_name || '').trim();
+                  const volType = String(rec.volume_type || '小材積').trim();
+                  const trade = String(rec.trade_type || '').trim();
+                  const rawType = String(rec.storage_type || '').trim();
+                  totalInventoryCf += cf;
+
+                  const key = `${catCode}|${catName}|${zoneId}|${zoneName}|${volType}`;
+                  if (!groupAgg.has(key)) {
+                    groupAgg.set(key, {
+                      catCode, catName, zoneId, zoneName, volType,
+                      skuSet: new Set(), skuDetailMap: new Map(),
+                      binCount: 0, totalCf: 0, monthlySales: 0, borrowCf: 0, buyCf: 0, currentFloors: {}
+                    });
+                  }
+                  const g = groupAgg.get(key);
+                  const sku = String(rec.sku_id || '').trim();
+                  if (sku) {
+                    g.skuSet.add(sku);
+                    if (!g.skuDetailMap.has(sku)) g.skuDetailMap.set(sku, { totalCf: 0, ageSet: new Set(), isDrawerOrGrid: false });
+                    const sd = g.skuDetailMap.get(sku);
+                    sd.totalCf += cf;
+                    sd.ageSet.add(Number(rec.age || 0));
+                    if (rawType.includes('紙抽') || rawType.includes('中型層架(格)') || rawType.includes('小藍格')) sd.isDrawerOrGrid = true;
+                  }
+                  g.binCount++; g.totalCf += cf; g.monthlySales += sales;
+                  if (trade === '借') g.borrowCf += cf;
+                  if (trade === '採') g.buyCf += cf;
+                  const fl = String(rec.floor || '未知').trim();
+                  g.currentFloors[fl] = (g.currentFloors[fl] || 0) + cf;
                 });
-                effectiveOccupiedCf = Math.max(g.totalCf, agvReservedCf);
-              } else requiredSlots = Math.max(1, Math.ceil(g.totalCf / 31.8));
-              return { catCode: g.catCode, catName: g.catName, zoneId: g.zoneId, zoneName: g.zoneName, volType: g.volType, skuCount: g.skuSet.size, binCount: g.binCount, requiredSlots, totalCf: Number(g.totalCf.toFixed(1)), effectiveOccupiedCf: Number(effectiveOccupiedCf.toFixed(1)), monthlySales: Math.round(g.monthlySales), heatDensity: Number((g.monthlySales / Math.max(1, effectiveOccupiedCf)).toFixed(2)), dominantTrade: g.borrowCf >= g.buyCf ? '借' : '採', currentMainFloor: Object.entries(g.currentFloors).sort((a, b) => b[1] - a[1])[0]?.[0] || '-' };
-            }).sort((a, b) => b.heatDensity - a.heatDensity || b.monthlySales - a.monthlySales);
 
-            const zoneSlots = [
-              { id: '7F-A', floor: '7F', area: 'A', title: '7F-A 區（AGV小層架＋重型架低層｜緊鄰小線出貨區）', priority: 1, capacityCf: 115000, allowedVols: ['小材積'], elevatorNote: '本層直達 7F-A 小線出貨區' },
-              { id: '7F-B', floor: '7F', area: 'B', title: '7F-B 區（重型架低層｜緊鄰出發區與大線出貨區）', priority: 2, capacityCf: 75000, allowedVols: ['小材積', '大材積'], elevatorNote: '本層直達 7F-B 大線出貨區' },
-              { id: '7F-C', floor: '7F', area: 'C', title: '7F-C 區（重型架低層＋N34落地｜中段主力撿貨區）', priority: 3, capacityCf: 70000, allowedVols: ['小材積', '大材積'], elevatorNote: '本層水平走道連通 B/A 區' },
-              { id: '7F-D', floor: '7F', area: 'D', title: '7F-D 區（重型架低層｜南側撿貨區）', priority: 4, capacityCf: 55000, allowedVols: ['小材積', '大材積'], elevatorNote: '本層水平走道連通出貨區' },
-              { id: '6F-B', floor: '6F', area: 'B', title: '6F-B 區（AGV＋重型架｜東側 B 區 5T 貨梯直達）', priority: 5, capacityCf: 12000, allowedVols: ['小材積'], elevatorNote: '東側 B 區 5T 大貨梯' },
-              { id: '6F-C', floor: '6F', area: 'C', title: '6F-C 區（AGV＋重型架｜東側 C 區 5T 貨梯直達）', priority: 6, capacityCf: 12000, allowedVols: ['小材積'], elevatorNote: '東側 C 區 5T 大貨梯' },
-              { id: '6F-D', floor: '6F', area: 'D', title: '6F-D 區（AGV層架｜東側 D 區 5T 貨梯直達）', priority: 7, capacityCf: 12000, allowedVols: ['小材積'], elevatorNote: '東側 D 區 5T 大貨梯' },
-              { id: '8F-A', floor: '8F', area: 'A', title: '8F-A 區（AGV層架｜東側 A 區 5T 貨梯直達）', priority: 8, capacityCf: 12000, allowedVols: ['小材積'], elevatorNote: '東側 A 區 5T 大貨梯' },
-              { id: '8F-B', floor: '8F', area: 'B', title: '8F-B 區（重型架｜東側 B 區 5T 貨梯直達）', priority: 9, capacityCf: 12000, allowedVols: ['小材積', '大材積'], elevatorNote: '東側 B 區 5T 大貨梯' },
-              { id: '8F-C', floor: '8F', area: 'C', title: '8F-C 區（重型架｜東側 C 區 5T 貨梯直達）', priority: 10, capacityCf: 12000, allowedVols: ['小材積', '大材積'], elevatorNote: '東側 C 區 5T 大貨梯' },
-              { id: '8F-D', floor: '8F', area: 'D', title: '8F-D 區（重型架｜東側 D 區 5T 貨梯直達）', priority: 11, capacityCf: 10000, allowedVols: ['小材積', '大材積'], elevatorNote: '東側 D 區 5T 大貨梯' },
-              { id: '3F-BC', floor: '3F', area: 'B/C', title: '3F-B/C 區（重型層架｜西側 B/C 區 5T 貨梯）', priority: 12, capacityCf: 40000, allowedVols: ['大材積', '超大材', '小材積'], elevatorNote: '西側 B/C 區 5T 大貨梯' },
-              { id: '2F-W-B', floor: '2F西', area: 'B', title: '2F-C側 B 區（重型架低＋落地｜西側 5T 貨梯）', priority: 13, capacityCf: 18000, allowedVols: ['大材積', '超大材', '小材積'], elevatorNote: '西側 B/C 區 5T 大貨梯' },
-              { id: '4F-MAIN', floor: '4F', area: 'B', title: '4F 貴重專區（幹部定時搭客梯撿貨）', priority: 14, capacityCf: 500, allowedVols: ['小材積'], elevatorNote: '幹部客梯定時波次' }
-            ].map(z => ({ ...z, usedCf: 0, assignedGroups: [] }));
+                const demandGroups = Array.from(groupAgg.values()).map(g => {
+                  let effectiveOccupiedCf = g.totalCf;
+                  let requiredSlots = 0;
+                  if (g.volType === '小材積' && agvSingleSkuOnly) {
+                    let agvReservedCf = 0;
+                    g.skuDetailMap.forEach(sd => {
+                      if (sd.isDrawerOrGrid) {
+                        agvReservedCf += sd.totalCf;
+                        requiredSlots += Math.max(1, Math.ceil(sd.totalCf / 1.44));
+                      } else {
+                        const slots = Math.max(1, sd.ageSet.size, Math.ceil(sd.totalCf / (agvSlotCf * defaultFillRatio)));
+                        requiredSlots += slots;
+                        agvReservedCf += Math.max(sd.totalCf, slots * agvSlotCf * 0.65);
+                      }
+                    });
+                    effectiveOccupiedCf = Math.max(g.totalCf, agvReservedCf);
+                  } else {
+                    requiredSlots = Math.max(1, Math.ceil(g.totalCf / 31.8));
+                  }
+                  return {
+                    catCode: g.catCode, catName: g.catName, zoneId: g.zoneId, zoneName: g.zoneName, volType: g.volType,
+                    skuCount: g.skuSet.size, binCount: g.binCount, requiredSlots,
+                    totalCf: Number(g.totalCf.toFixed(1)),
+                    effectiveOccupiedCf: Number(effectiveOccupiedCf.toFixed(1)),
+                    monthlySales: Math.round(g.monthlySales),
+                    heatDensity: Number((g.monthlySales / Math.max(1, effectiveOccupiedCf)).toFixed(2)),
+                    dominantTrade: g.borrowCf >= g.buyCf ? '借' : '採',
+                    currentMainFloor: Object.entries(g.currentFloors).sort((a, b) => b[1] - a[1])[0]?.[0] || '-'
+                  };
+                }).sort((a, b) => b.heatDensity - a.heatDensity || b.monthlySales - a.monthlySales);
 
-            const storageOverflowList = [];
-            demandGroups.forEach(dg => {
-              let remainingCf = dg.effectiveOccupiedCf, needPick = remainingCf * 0.45, storageCf = remainingCf - needPick;
-              for (const slot of zoneSlots) {
-                if (needPick <= 0.5) break;
-                if (!slot.allowedVols.includes(dg.volType)) continue;
-                const avail = slot.capacityCf - slot.usedCf; if (avail <= 5) continue;
-                const alloc = Math.min(needPick, avail);
-                slot.usedCf = Number((slot.usedCf + alloc).toFixed(1));
-                slot.assignedGroups.push({ ...dg, allocatedCf: Number(alloc.toFixed(1)), roleTag: '撿貨區(A~B層)' });
-                needPick -= alloc;
-              }
-              if (storageCf + Math.max(0, needPick) > 0.5) storageOverflowList.push({ ...dg, allocatedCf: Number((storageCf + Math.max(0, needPick)).toFixed(1)), roleTag: dg.volType === '超大材' ? '1F/3F 大材庫區' : '同區高層庫區(C~E層)' });
-            });
+                // 2) 統計供給端：依 rules 動態彙總各「樓層-區域」的理論才數、健康度折減後可用才數、與 T1~T4 往返秒數
+                const zoneMap = new Map();
+                const getDefaultZoneSec = (fl, ar) => {
+                  const elev = h.getFloorElevatorSec(fl, settings) * (String(fl).startsWith('7F') ? 0 : 2);
+                  const baseDist = String(fl).startsWith('7F')
+                    ? ({ A: 40, B: 60, C: 100, D: 140 }[ar] || 90)
+                    : (String(fl).startsWith('6F') || String(fl).startsWith('8F') ? 130 : 180);
+                  return Math.round((baseDist / walkSpeedMps) + elev);
+                };
 
-            const zonePlans = zoneSlots.map(z => {
-              const catSummaryMap = {};
-              z.assignedGroups.forEach(ag => {
-                const cLabel = ag.catCode ? `${ag.catCode}-${ag.catName}` : ag.catName;
-                if (!catSummaryMap[cLabel]) catSummaryMap[cLabel] = { label: cLabel, cf: 0, sales: 0, slots: 0, zones: new Set() };
-                catSummaryMap[cLabel].cf += ag.allocatedCf; catSummaryMap[cLabel].sales += ag.monthlySales; catSummaryMap[cLabel].slots += ag.requiredSlots || 0;
-                if (ag.zoneName) catSummaryMap[cLabel].zones.add(ag.zoneId ? `${ag.zoneId}-${ag.zoneName}` : ag.zoneName);
+                rules.forEach(r => {
+                  if (r.zone_role === 'CLOSED' || String(r.floor).startsWith('1F')) return;
+                  const fl = String(r.floor || '').trim();
+                  const ar = String(r.area || 'B').trim().toUpperCase();
+                  const zKey = `${fl}-${ar}`;
+
+                  const rawCapCf = h.computeRuleMaxCubicFeet(r, unitCfCatalog);
+                  const healthRatio = getHealthRatio(r.storage_type);
+                  const effCapCf = rawCapCf * healthRatio;
+
+                  const ruleSec = r.round_trip_sec > 0
+                    ? r.round_trip_sec
+                    : (r.walk_distance_m > 0
+                      ? Math.round(r.walk_distance_m / walkSpeedMps + h.getFloorElevatorSec(fl, settings) * (fl.startsWith('7F') ? 0 : 2))
+                      : getDefaultZoneSec(fl, ar));
+
+                  if (!zoneMap.has(zKey)) {
+                    zoneMap.set(zKey, {
+                      id: zKey, floor: fl, area: ar,
+                      rawCapacityCf: 0, capacityCf: 0, usedCf: 0,
+                      pickCapacityCf: 0, storageCapacityCf: 0,
+                      typesSet: new Set(),
+                      allowedVolsSet: new Set(),
+                      secAcc: 0, secCnt: 0,
+                      assignedGroups: []
+                    });
+                  }
+                  const z = zoneMap.get(zKey);
+                  z.rawCapacityCf += rawCapCf;
+                  z.capacityCf += effCapCf;
+                  if (r.zone_role === 'STORAGE') z.storageCapacityCf += effCapCf;
+                  else z.pickCapacityCf += effCapCf;
+                  if (r.storage_type) z.typesSet.add(r.storage_type);
+                  try {
+                    const vols = typeof r.allowed_volumes === 'string' ? JSON.parse(r.allowed_volumes || '[]') : (r.allowed_volumes || []);
+                    if (Array.isArray(vols)) vols.forEach(v => z.allowedVolsSet.add(v));
+                  } catch (e) {}
+                  z.secAcc += ruleSec;
+                  z.secCnt += 1;
+                });
+
+                const zoneSlots = Array.from(zoneMap.values())
+                  .filter(z => z.capacityCf > 0)
+                  .map(z => {
+                    const avgSec = z.secCnt > 0 ? Math.round(z.secAcc / z.secCnt) : getDefaultZoneSec(z.floor, z.area);
+                    const tier = avgSec < t1Max ? 'T1' : (avgSec < t2Max ? 'T2' : (avgSec < t3Max ? 'T3' : 'T4'));
+                    const avgHealthPct = z.rawCapacityCf > 0 ? Math.round((z.capacityCf / z.rawCapacityCf) * 100) : Math.round(defaultFillRatio * 100);
+                    const typesText = Array.from(z.typesSet).slice(0, 3).join('＋') || '混合層架';
+                    return {
+                      ...z,
+                      rawCapacityCf: Math.round(z.rawCapacityCf),
+                      capacityCf: Math.round(z.capacityCf),
+                      pickCapacityCf: Math.round(z.pickCapacityCf),
+                      storageCapacityCf: Math.round(z.storageCapacityCf),
+                      avgHealthPct,
+                      avgSec,
+                      tier,
+                      allowedVols: z.allowedVolsSet.size > 0 ? Array.from(z.allowedVolsSet) : ['小材積', '大材積', '超大材'],
+                      title: `${z.id} 區（${typesText}｜健康度折減 ${avgHealthPct}%）`,
+                      elevatorNote: `${tier} 動線｜預估往返 ${avgSec} 秒`
+                    };
+                  })
+                  // 關鍵：依 T1 -> T2 -> T3 -> T4 與實際平均往返秒數排序
+                  .sort((a, b) => a.avgSec - b.avgSec || b.capacityCf - a.capacityCf)
+                  .map((z, idx) => ({ ...z, priority: idx + 1 }));
+
+                // 3) 依 T1~T4 順位進行配貨（優先塞撿貨區容量，剩餘進庫區溢流清單）
+                const storageOverflowList = [];
+                demandGroups.forEach(dg => {
+                  let remainingCf = dg.effectiveOccupiedCf;
+                  let needPick = remainingCf * 0.45;
+                  let storageCf = remainingCf - needPick;
+
+                  for (const slot of zoneSlots) {
+                    if (needPick <= 0.5) break;
+                    if (!slot.allowedVols.includes(dg.volType)) continue;
+                    const avail = slot.capacityCf - slot.usedCf;
+                    if (avail <= 5) continue;
+                    const alloc = Math.min(needPick, avail);
+                    slot.usedCf = Number((slot.usedCf + alloc).toFixed(1));
+                    slot.assignedGroups.push({
+                      ...dg,
+                      allocatedCf: Number(alloc.toFixed(1)),
+                      roleTag: `${slot.tier} 撿貨區`
+                    });
+                    needPick -= alloc;
+                  }
+                  if (storageCf + Math.max(0, needPick) > 0.5) {
+                    storageOverflowList.push({
+                      ...dg,
+                      allocatedCf: Number((storageCf + Math.max(0, needPick)).toFixed(1)),
+                      roleTag: dg.volType === '超大材' ? '1F/3F 大材庫區' : '同區高層庫區(C~E層)'
+                    });
+                  }
+                });
+
+                const zonePlans = zoneSlots.map(z => {
+                  const catSummaryMap = {};
+                  z.assignedGroups.forEach(ag => {
+                    const cLabel = ag.catCode ? `${ag.catCode}-${ag.catName}` : ag.catName;
+                    if (!catSummaryMap[cLabel]) catSummaryMap[cLabel] = { label: cLabel, cf: 0, sales: 0, slots: 0, zones: new Set() };
+                    catSummaryMap[cLabel].cf += ag.allocatedCf;
+                    catSummaryMap[cLabel].sales += ag.monthlySales;
+                    catSummaryMap[cLabel].slots += ag.requiredSlots || 0;
+                    if (ag.zoneName) catSummaryMap[cLabel].zones.add(ag.zoneId ? `${ag.zoneId}-${ag.zoneName}` : ag.zoneName);
+                  });
+                  return {
+                    id: z.id, floor: z.floor, area: z.area, title: z.title,
+                    priority: z.priority, tier: z.tier, avgSec: z.avgSec,
+                    avgHealthPct: z.avgHealthPct,
+                    rawCapacityCf: z.rawCapacityCf,
+                    elevatorNote: z.elevatorNote,
+                    capacityCf: z.capacityCf,
+                    usedCf: z.usedCf,
+                    utilizationPct: z.capacityCf > 0 ? Math.min(100, Math.round((z.usedCf / z.capacityCf) * 100)) : 0,
+                    topCategories: Object.values(catSummaryMap)
+                      .sort((a, b) => b.sales - a.sales)
+                      .map(c => ({ label: c.label, cf: Number(c.cf.toFixed(1)), sales: c.sales, slots: c.slots, subZones: Array.from(c.zones).slice(0, 4) })),
+                    assignedGroups: z.assignedGroups.slice(0, 20)
+                  };
+                });
+
+                res.json({
+                  success: true,
+                  hasData: true,
+                  totalInventoryCf: Number(totalInventoryCf.toFixed(1)),
+                  totalCategoriesCount: demandGroups.length,
+                  healthMap,
+                  zonePlans,
+                  storageOverflowTop: storageOverflowList.slice(0, 25)
+                });
               });
-              return { id: z.id, floor: z.floor, area: z.area, title: z.title, priority: z.priority, elevatorNote: z.elevatorNote, capacityCf: z.capacityCf, usedCf: z.usedCf, utilizationPct: z.capacityCf > 0 ? Math.min(100, Math.round((z.usedCf / z.capacityCf) * 100)) : 0, topCategories: Object.values(catSummaryMap).sort((a, b) => b.sales - a.sales).map(c => ({ label: c.label, cf: Number(c.cf.toFixed(1)), sales: c.sales, slots: c.slots, subZones: Array.from(c.zones).slice(0, 4) })), assignedGroups: z.assignedGroups.slice(0, 20) };
             });
-            res.json({ success: true, hasData: true, totalInventoryCf: Number(totalInventoryCf.toFixed(1)), totalCategoriesCount: demandGroups.length, zonePlans, storageOverflowTop: storageOverflowList.slice(0, 25) });
           });
         });
       });

@@ -109,7 +109,6 @@
 
     <!-- ==================== B. 一般模式右側面板 ==================== -->
     <template v-else>
-      <!-- 🌟 3 個分頁切換按鈕 -->
       <div class="inspector-tab-bar">
         <button
           type="button"
@@ -137,7 +136,7 @@
         </button>
       </div>
 
-      <!-- 若未選取貨架，但有跨區／電梯／傳送門預覽路線且在動線分頁 -->
+      <!-- 未選取貨架但有跨區預覽路線 -->
       <div v-if="selectedMapRacks.length === 0 && inspectorTab === 'MOTION' && activeCrossZoneRoute && activeCrossZoneRoute.segments?.length" class="fp-inspector-body">
         <div class="insp-stat-card" style="border-color: #facc15;">
           <div class="row-between" style="margin-bottom: 8px;">
@@ -163,17 +162,23 @@
             >
               <div class="seg-btn-inner">
                 <span class="seg-idx-badge">{{ sIdx + 1 }}</span>
-                <span class="seg-text">
-                  <strong>{{ seg.zoneId }}</strong>：{{ seg.fromLabel }} → {{ seg.toLabel }}
-                  <span class="text-yellow">（{{ seg.distanceM }}m）</span>
-                </span>
+                <div class="seg-text">
+                  <div class="seg-line-route">
+                    <strong>{{ seg.zoneId }}</strong>：{{ seg.fromLabel }} → {{ seg.toLabel }}
+                  </div>
+                  <div class="seg-line-meta">
+                    <span class="text-yellow">📏 {{ seg.distanceM }} m</span>
+                    <span class="seg-meta-sep">｜</span>
+                    <span class="text-green">⏱️ 約 {{ formatDuration(calcSegWalkSec(seg.distanceM)) }}</span>
+                  </div>
+                </div>
               </div>
             </el-button>
           </div>
         </div>
       </div>
 
-      <!-- 未選取任何貨架，也沒有預覽路線 -->
+      <!-- 未選取任何貨架 -->
       <div v-else-if="selectedMapRacks.length === 0" class="fp-inspector-empty">
         <div style="font-size: 28px; margin-bottom: 8px;">👆</div>
         <div>目前檢視：<strong>{{ selectedMapFloor }} {{ currentZoneObj?.label }}</strong></div>
@@ -196,11 +201,11 @@
           </div>
           <div class="text-dim" style="font-size: 11px;">完整標示：{{ selectedMapRacks[0].label }}</div>
           <div style="font-size: 11.5px; color: #fde047; margin-top: 3px; font-weight: bold;">
-            🚶 動線距離：{{ selectedRackMotion.roundTripM }} m ｜ ⏱️ 預估時間：{{ selectedRackMotion.roundTripSec }} 秒（{{ selectedRackMotion.tier }}）
+            🚶 動線距離：{{ selectedRackMotion.roundTripM }} m ｜ ⏱️ 預估時間：{{ formatDuration(selectedRackMotion.roundTripSec) }}（{{ selectedRackMotion.tier }}）
           </div>
         </div>
 
-        <!-- 分頁 1：📦 庫存 / 才數 -->
+        <!-- 分頁 1：庫存 / 才數 -->
         <div v-if="inspectorTab === 'STATS'" class="insp-stat-card">
           <div class="row-between" style="margin-bottom: 6px; gap: 4px;">
             <div class="insp-sub-title" style="margin: 0;">📦 目前該段庫存與才數</div>
@@ -251,7 +256,7 @@
           </div>
         </div>
 
-        <!-- 分頁 2：🚶 動線距離（垂直分段膠囊按鈕） -->
+        <!-- 分頁 2：動線距離 -->
         <div v-else-if="inspectorTab === 'MOTION'" class="insp-stat-card" style="border-color: #facc15;">
           <div class="row-between" style="margin-bottom: 8px;">
             <span class="insp-sub-title" style="margin: 0; color: #fde047;">🚶 路線分段與距離明細</span>
@@ -270,7 +275,7 @@
             <div style="font-size: 12px; color: #e2e8f0; margin-bottom: 10px; background: #1e293b; padding: 6px 8px; border-radius: 5px; border: 1px solid #334155;">
               <div>總單趟距離：<strong class="text-yellow">{{ activeCrossZoneRoute.totalOneWayM }} m</strong></div>
               <div>總往返距離：<strong class="text-blue">{{ activeCrossZoneRoute.totalRoundTripM }} m</strong></div>
-              <div>預估時間與分級：<strong class="text-green">{{ selectedRackMotion.roundTripSec }} 秒（{{ selectedRackMotion.tier }}）</strong></div>
+              <div>預估時間與分級：<strong class="text-green">{{ formatDuration(selectedRackMotion.roundTripSec) }}（{{ selectedRackMotion.tier }}）</strong></div>
             </div>
 
             <div class="route-seg-list">
@@ -285,10 +290,16 @@
               >
                 <div class="seg-btn-inner">
                   <span class="seg-idx-badge">{{ sIdx + 1 }}</span>
-                  <span class="seg-text">
-                    <strong>{{ seg.zoneId }}</strong>：{{ seg.fromLabel }} → {{ seg.toLabel }}
-                    <span class="text-yellow">（{{ seg.distanceM }}m）</span>
-                  </span>
+                  <div class="seg-text">
+                    <div class="seg-line-route">
+                      <strong>{{ seg.zoneId }}</strong>：{{ seg.fromLabel }} → {{ seg.toLabel }}
+                    </div>
+                    <div class="seg-line-meta">
+                      <span class="text-yellow">📏 {{ seg.distanceM }} m</span>
+                      <span class="seg-meta-sep">｜</span>
+                      <span class="text-green">⏱️ 約 {{ formatDuration(calcSegWalkSec(seg.distanceM)) }}</span>
+                    </div>
+                  </div>
                 </div>
               </el-button>
             </div>
@@ -299,7 +310,7 @@
           </div>
         </div>
 
-        <!-- 分頁 3：🔒 儲位規則 -->
+        <!-- 分頁 3：儲位規則 -->
         <template v-else>
           <div v-if="canEditCurrentZone" class="insp-rule-form">
             <div class="insp-sub-title">⚙️ 設定【{{ selectedMapRacks[0].label }}】屬性與規則</div>
@@ -464,7 +475,7 @@
                 </strong>
               </div>
               <div>• 設定存放才數：<strong>{{ Number(mapEditRule.max_cubic_feet || 0) > 0 ? `${mapEditRule.max_cubic_feet} 才` : '未設定' }}</strong></div>
-              <div>• 動線距離預估：<strong>{{ selectedRackMotion.roundTripM }}m / {{ selectedRackMotion.roundTripSec }}秒（{{ selectedRackMotion.tier }}）</strong></div>
+              <div>• 動線距離預估：<strong>{{ selectedRackMotion.roundTripM }}m / {{ formatDuration(selectedRackMotion.roundTripSec) }}（{{ selectedRackMotion.tier }}）</strong></div>
               <div>• 格號範圍：<strong>{{ mapEditRule.y_start }} ~ {{ mapEditRule.y_end }}</strong></div>
               <div>• 層別範圍：<strong>{{ mapEditRule.layer_start }} ~ {{ mapEditRule.layer_end }}</strong></div>
               <div>• 區域用途：<strong>{{ zoneRoleLabelMap[mapEditRule.zone_role] || '撿貨區' }}</strong></div>
@@ -695,7 +706,19 @@ export default {
     'recalc-cf',
     'save-single-rule',
     'save-batch-rules'
-  ]
+  ],
+  methods: {
+    calcSegWalkSec(distanceM) {
+      const speed = Math.max(0.2, Number(this.modeSettings?.walk_speed_mps ?? 1.1))
+      return Math.round(Number(distanceM || 0) / speed)
+    },
+    formatDuration(sec) {
+      const s = Math.max(0, Math.round(Number(sec || 0)))
+      const m = Math.floor(s / 60)
+      const r = s % 60
+      return m > 0 ? `${m}分${String(r).padStart(2, '0')}秒` : `${r}秒`
+    }
+  }
 }
 </script>
 
@@ -713,6 +736,9 @@ export default {
 .seg-btn-inner { display: flex; align-items: flex-start; gap: 6px; width: 100%; line-height: 1.4; font-size: 11.5px; }
 .seg-idx-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; border-radius: 50%; background: rgba(250, 204, 21, 0.2); border: 1px solid #facc15; color: #fde047; font-size: 10.5px; font-weight: bold; flex-shrink: 0; margin-top: 1px; }
 .seg-text { flex: 1; word-break: break-word; }
+.seg-line-route { line-height: 1.4; }
+.seg-line-meta { margin-top: 2px; font-size: 11px; display: flex; align-items: center; gap: 4px; }
+.seg-meta-sep { color: #64748b; }
 .fp-inspector { height: 100%; min-height: 0; }
 .fp-inspector-empty { padding: 36px 16px; text-align: center; color: #cbd5e1; font-size: 13px; flex: 1; overflow-y: auto; }
 .fp-inspector-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }

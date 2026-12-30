@@ -320,6 +320,31 @@ module.exports = function createStorageHelpers(db) {
     });
   }
 
+  // 從 location_type_stats_history 撈取最新日期的各儲位類型健康度 (%)
+  function getLatestLocTypeHealthMap(cb) {
+    db.get(
+      `SELECT record_date FROM location_type_stats_history ORDER BY record_date DESC LIMIT 1`,
+      [],
+      (err, row) => {
+        if (err || !row || !row.record_date) return cb({});
+        db.all(
+          `SELECT loc_type, health_rate FROM location_type_stats_history WHERE record_date = ?`,
+          [row.record_date],
+          (err2, rows) => {
+            if (err2 || !rows) return cb({});
+            const map = {};
+            rows.forEach(r => {
+              const lt = String(r.loc_type || '').trim();
+              const rate = Number(r.health_rate || 0);
+              if (lt && rate > 0) map[lt] = rate;
+            });
+            cb(map);
+          }
+        );
+      }
+    );
+  }
+
   function lookupSingleUnitCf(catalog, floor, area, storageType) {
     const st = String(storageType || '').trim();
     if (!st || !catalog) return 0;
@@ -873,6 +898,7 @@ module.exports = function createStorageHelpers(db) {
     classifyRackSpecByCubicFeet,
     buildFloorRackInventory,
     getUnitCfCatalog,
+    getLatestLocTypeHealthMap,
     lookupSingleUnitCf,
     computeRuleMaxCubicFeet,
     expandXRange,
