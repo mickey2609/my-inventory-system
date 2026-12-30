@@ -2018,8 +2018,8 @@ export default {
       groups.forEach(list => {
         if (list.length < 2) return
         const avgX = Number((list.reduce((s, w) => s + Number(w.x || 0), 0) / list.length).toFixed(2))
-        const avgY = Number((list.reduce((s, w) => s + Number(w.y || 0), 0) / list.length).toFixed(2))
-        list.forEach(w => { w.x = avgX; w.y = avgY })
+        // ⚠️ 只對齊 X 座標（水平位置），不要平均 Y 座標（否則上下牆邊的門會飛到中間！）
+        list.forEach(w => { w.x = avgX })
         alignedPairs++
       })
       if (alignedPairs === 0) return ElMessage.info('沒有找到需要對齊的配對傳送門')

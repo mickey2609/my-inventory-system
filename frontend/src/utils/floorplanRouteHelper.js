@@ -584,12 +584,16 @@ export function buildCrossZonePreviewRoute({
       }
     }
   } else {
-    // 原有邏輯：目標區本身就有電梯（例如 4F、3F、2F西B），直接由電梯走到目標儲位
+    // 只有「跨樓層」且目標區有電梯時，才優先從電梯出發；同樓層優先從往B區傳送門出發，避免誤抓本區電梯
     const targetPortalsToB = targetWps.filter(w => /往\s*B\s*區|B\s*區/.test(String(w.name || '')))
-    const targetEntryPortal = localTargetElev || targetPortalsToB.sort((a, b) =>
+    const closestBPortal = targetPortalsToB.sort((a, b) =>
       Math.hypot(Number(a.x) - targetPt.x, Number(a.y) - targetPt.y) -
       Math.hypot(Number(b.x) - targetPt.x, Number(b.y) - targetPt.y)
-    )[0] || targetWps.find(w => w.type === 'PACK_SMALL' || w.type === 'PACK_LARGE')
+    )[0]
+    const targetEntryPortal = (isDiffFloor ? localTargetElev : closestBPortal)
+      || closestBPortal
+      || localTargetElev
+      || targetWps.find(w => w.type === 'PACK_SMALL' || w.type === 'PACK_LARGE')
 
     if (targetEntryPortal) {
       const sLast = findRoutePathOnZone(
