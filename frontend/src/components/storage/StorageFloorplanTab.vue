@@ -306,16 +306,39 @@
       </div>
     </div>
 
-    <!-- 🌐 全層總覽（只讀）模式 -->
-    <FloorplanOverviewMap
+    <!-- 🌐 全層總覽（只讀）模式：2F 同時顯示東側與西側 -->
+    <div
       v-if="!isStandaloneSummary && selectedZoneId === 'ALL'"
-      :floor-key="selectedMapFloor === '2F' ? '2F東' : selectedMapFloor"
-      :map-color-mode="mapColorMode"
-      :mode-settings="modeSettings"
-      :rules="rules"
-      :report="report"
-      @select-zone="selectMapZone"
-    />
+      style="flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow-y: auto;"
+    >
+      <template v-if="selectedMapFloor === '2F'">
+        <FloorplanOverviewMap
+          floor-key="2F東"
+          :map-color-mode="mapColorMode"
+          :mode-settings="modeSettings"
+          :rules="rules"
+          :report="report"
+          @select-zone="selectMapZone"
+        />
+        <FloorplanOverviewMap
+          floor-key="2F西"
+          :map-color-mode="mapColorMode"
+          :mode-settings="modeSettings"
+          :rules="rules"
+          :report="report"
+          @select-zone="selectMapZone"
+        />
+      </template>
+      <FloorplanOverviewMap
+        v-else
+        :floor-key="selectedMapFloor"
+        :map-color-mode="mapColorMode"
+        :mode-settings="modeSettings"
+        :rules="rules"
+        :report="report"
+        @select-zone="selectMapZone"
+      />
+    </div>
 
     <!-- 單區編輯器模式 -->
     <div v-else-if="!isStandaloneSummary" class="fp-workspace" :class="{ 'inspector-hidden': !showInspector, 'sandbox-wide': mapColorMode === 'PLANNING_SANDBOX' && showInspector }">
@@ -1169,7 +1192,6 @@ export default {
       const rk = this.selectedMapRacks[0]
       if (!rk || !rk.isRack) return null
 
-      // 關閉區（如 7F-D S01~S05、8F-D 關閉段）不計算距離、不畫黃線
       const rule = this.findMatchedRuleForRack({ xCode: rk.xCode, label: rk.rawLabel || rk.label })
       if ((rule?.zone_role || this.currentZoneObj?.defaultRole) === 'CLOSED') {
         return null
@@ -1613,7 +1635,6 @@ export default {
         }
       })
     },
-    // 以 xCode / subXCode 建立 O(1) 快速索引 Map，大幅加速切換樓層／區域
     exceptionsByXMap() {
       const map = new Map()
       const push = (key, ex) => {
@@ -1681,7 +1702,6 @@ export default {
         const rule = this.findMatchedRuleForRack({ xCode, label: rawLabel })
         const xStat = this.computeSegmentStats(xCode, rawLabel, hasSlot)
         const zRole = rule?.zone_role || zoneObj.defaultRole || 'PICK'
-        // 僅在「依行走距離」模式下對全區每一排貨架即時跑動線計算，大幅消除切換樓層等待
         const motion = isWalkMode ? this.calcNodeMotionMetrics(rawGeom, rule) : null
         const modeErrCnt = this.filterRackExceptions({ xCode, label: rawLabel }, this.mapColorMode).length
         const draft = this.sandboxDraftMap[this.getSandboxKeyForRack({ xCode, label: rawLabel })]
@@ -2058,7 +2078,6 @@ export default {
       groups.forEach(list => {
         if (list.length < 2) return
         const avgX = Number((list.reduce((s, w) => s + Number(w.x || 0), 0) / list.length).toFixed(2))
-        // 只對齊 X 座標（水平位置），不要平均 Y 座標（否則上下牆邊的門會飛到中間）
         list.forEach(w => { w.x = avgX })
         alignedPairs++
       })
