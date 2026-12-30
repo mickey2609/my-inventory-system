@@ -10,7 +10,7 @@
     />
 
     <div class="settings-split-grid">
-      <!-- 左側：動線電梯參數 ＋ T1~T4黃金區門檻 ＋ 出發/出貨/集貨節點 ＋ 儲位格數規則 ＋ 月銷與健康度門檻 -->
+      <!-- 左側：動線電梯參數 ＋ T1~T4黃金區門檻 ＋ 撿貨區安全庫存保留參數 ＋ 出發/出貨/集貨節點 ＋ 儲位格數規則 ＋ 月銷與健康度門檻 -->
       <div class="panel-card" style="overflow-y: auto;">
         <div class="panel-head row-between">
           <span>⚙️ 稽核、動線時間與儲位格數參數</span>
@@ -83,7 +83,7 @@
                 <el-input-number v-model="modeSettings.walk_speed_mps" :controls="false" :min="0.3" :max="4.0" :step="0.1" :precision="1" size="mini" style="width: 78px;" />
               </div>
               <div class="motion-field">
-                <span class="mf-lbl">單筆揀貨 (秒/品)：</span>
+                <span class="mf-lbl">單筆撿貨 (秒/品)：</span>
                 <el-input-number v-model="modeSettings.pick_sec_per_item" :controls="false" :min="0" :max="180" :step="1" size="mini" style="width: 78px;" />
               </div>
               <div class="motion-field">
@@ -149,7 +149,56 @@
             </div>
           </div>
 
-          <!-- 📦 應放儲位數精算規則（純 AGV 層架禁前後並放；紙抽/中型層架(格)/小藍格除外） -->
+          <!-- 📦 撿貨區保留天數／固定 PCS 數參數（T1 多 → T4 少） -->
+          <div class="section-box" style="border-color: #a78bfa;">
+            <div class="row-between" style="margin-bottom: 8px;">
+              <span style="color: #c4b5fd; font-weight: bold; font-size: 13px;">
+                📦 撿貨區建議保留量（T1~T4 天數 / PCS）
+              </span>
+              <el-button size="mini" plain @click="resetPickKeepDefaults">↩️ 還原預設</el-button>
+            </div>
+            <div class="tier-cfg-item" style="margin-bottom: 6px;">
+              <span class="tier-pill tier-A" style="width: 96px; text-align: center;">T1 / A級爆品</span>
+              <el-radio-group v-model="modeSettings.pick_keep_mode_t1" size="mini">
+                <el-radio-button label="DAYS">天數</el-radio-button>
+                <el-radio-button label="PCS">PCS</el-radio-button>
+              </el-radio-group>
+              <el-input-number v-model="modeSettings.pick_keep_val_t1" :controls="false" :min="1" :max="999" size="mini" style="width: 68px;" />
+              <span class="text-dim">{{ (modeSettings.pick_keep_mode_t1 || 'DAYS') === 'DAYS' ? '天銷量' : 'PCS' }}</span>
+            </div>
+            <div class="tier-cfg-item" style="margin-bottom: 6px;">
+              <span class="tier-pill tier-B" style="width: 96px; text-align: center;">T2 / B級常銷</span>
+              <el-radio-group v-model="modeSettings.pick_keep_mode_t2" size="mini">
+                <el-radio-button label="DAYS">天數</el-radio-button>
+                <el-radio-button label="PCS">PCS</el-radio-button>
+              </el-radio-group>
+              <el-input-number v-model="modeSettings.pick_keep_val_t2" :controls="false" :min="1" :max="999" size="mini" style="width: 68px;" />
+              <span class="text-dim">{{ (modeSettings.pick_keep_mode_t2 || 'DAYS') === 'DAYS' ? '天銷量' : 'PCS' }}</span>
+            </div>
+            <div class="tier-cfg-item" style="margin-bottom: 6px;">
+              <span class="tier-pill tier-C" style="width: 96px; text-align: center;">T3 / C級慢銷</span>
+              <el-radio-group v-model="modeSettings.pick_keep_mode_t3" size="mini">
+                <el-radio-button label="DAYS">天數</el-radio-button>
+                <el-radio-button label="PCS">PCS</el-radio-button>
+              </el-radio-group>
+              <el-input-number v-model="modeSettings.pick_keep_val_t3" :controls="false" :min="1" :max="999" size="mini" style="width: 68px;" />
+              <span class="text-dim">{{ (modeSettings.pick_keep_mode_t3 || 'DAYS') === 'DAYS' ? '天銷量' : 'PCS' }}</span>
+            </div>
+            <div class="tier-cfg-item">
+              <span class="tier-pill tier-D" style="width: 96px; text-align: center;">T4 / D級滯銷</span>
+              <el-radio-group v-model="modeSettings.pick_keep_mode_t4" size="mini">
+                <el-radio-button label="PCS">PCS</el-radio-button>
+                <el-radio-button label="DAYS">天數</el-radio-button>
+              </el-radio-group>
+              <el-input-number v-model="modeSettings.pick_keep_val_t4" :controls="false" :min="1" :max="99" size="mini" style="width: 68px;" />
+              <span class="text-dim">{{ (modeSettings.pick_keep_mode_t4 || 'PCS') === 'PCS' ? 'PCS（建議 1~3）' : '天銷量' }}</span>
+            </div>
+            <div class="text-dim" style="font-size: 11px; margin-top: 6px; line-height: 1.45;">
+              💡 實務原則：T1 爆品多留天數減少補貨，T2~T4 遞減；D級滯銷品不退純庫區，統一於 T4 撿貨區保留少量 PCS。
+            </div>
+          </div>
+
+          <!-- 📦 應放儲位數精算規則 -->
           <div class="section-box">
             <div class="text-blue font-bold" style="margin-bottom: 8px; font-size: 13px;">
               📦 應放儲位數精算參數（純 AGV 層架禁前後並放）
@@ -185,7 +234,7 @@
           <!-- 🩺 存放健康度（才數使用率）門檻參數設定 -->
           <div class="section-box">
             <div class="text-blue font-bold" style="margin-bottom: 8px; font-size: 13px;">
-              🩺 存放健康度（才數使用率 = 已用才數 ÷ 設定才數上限）
+              🩺 才數健康度（才數使用率 = 已用才數 ÷ 設定才數上限）
             </div>
             <div class="tier-cfg-item" style="margin-bottom: 6px;">
               <span class="health-pill health-low" style="width: 82px; text-align: center;">🟡 偏低</span>
@@ -465,13 +514,24 @@ export default {
       this.modeSettings.elev_sec_3F = 270
       this.modeSettings.elev_sec_2F = 315
       this.modeSettings.elev_sec_1F = 360
-      ElMessage.info('已還原為預設步行速度與電梯秒數（50%等待機率），請記得點擊「儲存所有參數並重算」')
+      ElMessage.info('已還原為預設步行速度與電梯秒數，請記得點擊「儲存所有參數並重算」')
     },
     resetMotionTierDefaults() {
       this.modeSettings.tier_t1_max = 60
       this.modeSettings.tier_t2_max = 120
       this.modeSettings.tier_t3_max = 180
       ElMessage.info('已還原為預設 T1~T4 黃金區分級秒數（60 / 120 / 180），請記得點擊「儲存所有參數並重算」')
+    },
+    resetPickKeepDefaults() {
+      this.modeSettings.pick_keep_mode_t1 = 'DAYS'
+      this.modeSettings.pick_keep_val_t1 = 14
+      this.modeSettings.pick_keep_mode_t2 = 'DAYS'
+      this.modeSettings.pick_keep_val_t2 = 7
+      this.modeSettings.pick_keep_mode_t3 = 'DAYS'
+      this.modeSettings.pick_keep_val_t3 = 3
+      this.modeSettings.pick_keep_mode_t4 = 'PCS'
+      this.modeSettings.pick_keep_val_t4 = 2
+      ElMessage.info('已還原為預設撿貨區保留量（T1:14天 / T2:7天 / T3:3天 / T4:2PCS），請記得儲存')
     },
     selectGroup(idx) {
       this.activeSkuGroupIdx = idx

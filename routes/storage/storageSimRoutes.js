@@ -85,6 +85,28 @@ module.exports = function mountSimRoutes(router, db, h) {
     return t.includes('AGV') || /^A(30|40)/.test(t);
   }
 
+  // 計算 T1~T4 撿貨區建議保留 PCS 數（依設定可切換「按天數」或「固定 PCS」）
+  function calcPickKeepTarget(tier, monthlySales, settings = {}) {
+    const mSales = Math.max(0, Number(monthlySales || 0));
+    const defaults = {
+      A: { mode: 'DAYS', val: 14 },
+      B: { mode: 'DAYS', val: 7 },
+      C: { mode: 'DAYS', val: 3 },
+      D: { mode: 'PCS', val: 2 }
+    };
+    const keyMap = { A: 't1', B: 't2', C: 't3', D: 't4' };
+    const k = keyMap[tier] || 't4';
+    const def = defaults[tier] || defaults.D;
+    const mode = settings[`pick_keep_mode_${k}`] || def.mode;
+    const val = Math.max(1, Number(settings[`pick_keep_val_${k}`] ?? def.val));
+
+    if (mode === 'PCS' || tier === 'D') {
+      return { mode: 'PCS', val, targetPcs: val, desc: `固定保留 ${val} PCS` };
+    }
+    const targetPcs = mSales > 0 ? Math.max(1, Math.ceil((mSales / 30) * val)) : 1;
+    return { mode: 'DAYS', val, targetPcs, desc: `保留 ${val} 天銷量 (約 ${targetPcs} PCS)` };
+  }
+
   // 全樓層通用座標轉換（編輯器區域座標 -> 模擬器全層連通座標）
   function toGlobalFloorCoord(floorKey, zoneId, rx, ry) {
     const z = String(zoneId || '').replace(/-STORAGE$/, '');
@@ -240,7 +262,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                 oneWayM = zoneEntryM + rowIndexOffsetM + aisleDepthM;
               }
               const roundTripM = Number((oneWayM * 2).toFixed(1));
-              // 【3】統一與平面圖相同的算法：往返距離 ÷ 步速 ＋ 跨樓層往返電梯時間(verticalSec * 2) ＋ 停留10秒
               const roundTripSec = Math.round(
                 roundTripM / walkSpeedMps +
                 verticalSec * (f.startsWith('7F') ? 0 : 2) +
@@ -265,17 +286,19 @@ module.exports = function mountSimRoutes(router, db, h) {
             let currentTotalMeters = 0, currentTotalSeconds = 0, totalPickFrequency = 0, hotItemsCount = 0, hotItemsInGoldenZone = 0, closedZoneStockCount = 0, hotInStorageOnlyCount = 0;
             const catFloorSpread = {};
             const tierDistribution = {
-              A: { tier: 'A', label: `A級爆品 (≥${settings.tierA_min})`, skuCount: 0, binCount: 0, totalPcs: 0, totalCf: 0, totalSales: 0, pickFreq: 0, goldenBins: 0 },
-              B: { tier: 'B', label: `B級常銷 (${settings.tierB_min}~${settings.tierA_min - 1})`, skuCount: 0, binCount: 0, totalPcs: 0, totalCf: 0, totalSales: 0, pickFreq: 0, goldenBins: 0 },
-              C: { tier: 'C', label: `C級慢銷 (${settings.tierC_min}~${settings.tierB_min - 1})`, skuCount: 0, binCount: 0, totalPcs: 0, totalCf: 0, totalSales: 0, pickFreq: 0, goldenBins: 0 },
-              D: { tier: 'D', label: `D級滯銷 (0)`, skuCount: 0, binCount: 0, totalPcs: 0, totalCf: 0, totalSales: 0, pickFreq: 0, goldenBins: 0 }
+              A: { tier: 'A', label: `A級爆品 (≥${settings.tierA_min})`, skuCount: 0, binCount: 0, totalPcs: 0, totalCf: 0, totalSales: 0, goldenBins: 0 },
+              B: { tier: 'B', label: `B級常銷 (${settings.tierB_min}~${settings.tierA_min - 1})`, skuCount: 0, binCount: 0, totalPcs: 0, totalCf: 0, totalSales: 0, goldenBins: 0 },
+              C: { tier: 'C', label: `C級慢銷 (${settings.tierC_min}~${settings.tierB_min - 1})`, skuCount: 0, binCount: 0, totalPcs: 0, totalCf: 0, totalSales: 0, goldenBins: 0 },
+              D: { tier: 'D', label: `D級滯銷 (0)`, skuCount: 0, binCount: 0, totalPcs: 0, totalCf: 0, totalSales: 0, goldenBins: 0 }
             };
             const seenSkuTier = new Set();
             const enrichedRecords = records.map(rec => {
               const matchedRule = h.matchRuleForRecord(rec, rules);
               const zoneRole = matchedRule ? matchedRule.zone_role : 'PICK';
               const { roundTripM, roundTripSec, roundTripTimeLabel } = calcRealRoundTripMetrics(rec, matchedRule);
-              const pickFreq = Math.max(1, Number(rec.pick_days_m || 0) || Math.ceil(Number(rec.monthly_sales || 0) / 3));
+              // 移除 Math.max(1, ...) 強制進位，月銷 0 的 D 級即為 0
+              const rawPickDays = Number(rec.pick_days_m || 0);
+              const pickFreq = rawPickDays > 0 ? rawPickDays : Math.ceil(Math.max(0, Number(rec.monthly_sales || 0)) / 3);
               return { ...rec, matchedRule, zoneRole, roundTripM, roundTripSec, roundTripTimeLabel, pickFreq, isGolden: isRealGoldenZone(rec, matchedRule, zoneRole) };
             });
 
@@ -322,17 +345,27 @@ module.exports = function mountSimRoutes(router, db, h) {
             enrichedRecords.forEach(rec => {
               const tier = h.classifySalesTier(rec.monthly_sales, settings), qty = Number(rec.qty || 0), cf = Number(rec.total_cubic_feet || 0);
               if (rec.zoneRole === 'CLOSED') closedZoneStockCount++;
-              if (rec.zoneRole === 'PICK' || rec.zoneRole === 'BOTH') { currentTotalMeters += rec.pickFreq * rec.roundTripM; currentTotalSeconds += rec.pickFreq * rec.roundTripSec; totalPickFrequency += rec.pickFreq; }
-              else if (rec.zoneRole === 'STORAGE' && (tier === 'A' || tier === 'B')) hotInStorageOnlyCount++;
+              if (rec.zoneRole === 'PICK' || rec.zoneRole === 'BOTH') {
+                currentTotalMeters += rec.pickFreq * rec.roundTripM;
+                currentTotalSeconds += rec.pickFreq * rec.roundTripSec;
+                totalPickFrequency += rec.pickFreq;
+              } else if (rec.zoneRole === 'STORAGE' && (tier === 'A' || tier === 'B')) {
+                hotInStorageOnlyCount++;
+              }
               if (tier === 'A' || tier === 'B') { hotItemsCount++; if (rec.isGolden) hotItemsInGoldenZone++; }
               const td = tierDistribution[tier];
-              td.binCount++; td.totalPcs += qty; td.totalCf += cf; td.totalSales += Number(rec.monthly_sales || 0); td.pickFreq += rec.pickFreq; if (rec.isGolden) td.goldenBins++;
+              td.binCount++; td.totalPcs += qty; td.totalCf += cf; td.totalSales += Number(rec.monthly_sales || 0); if (rec.isGolden) td.goldenBins++;
               const skuKey = `${tier}|${rec.sku_id}`; if (!seenSkuTier.has(skuKey)) { seenSkuTier.add(skuKey); td.skuCount++; }
-              if (rec.cat_name && rec.zoneRole !== 'CLOSED') { if (!catFloorSpread[rec.cat_name]) catFloorSpread[rec.cat_name] = new Set(); catFloorSpread[rec.cat_name].add(rec.floor || '未知'); }
+              if (rec.cat_name && String(rec.cat_name).trim().toUpperCase() !== '#N/A' && rec.zoneRole !== 'CLOSED') {
+                if (!catFloorSpread[rec.cat_name]) catFloorSpread[rec.cat_name] = new Set();
+                catFloorSpread[rec.cat_name].add(rec.floor || '未知');
+              }
               const zId = String(rec.zone_id || '').trim() || '未編碼', zName = String(rec.zone_name || '未命名小區').trim();
               const cCode = String(rec.cat_code || '').trim() || zId.slice(0, 2) || '未分類', cName = String(rec.cat_name || cCode).trim();
-              accumulateSkuSlotData(ensureGroupTierBucket(catTierMap, `${cCode}|${cName}`, { catCode: cCode, catName: cName }, tier), rec);
-              accumulateSkuSlotData(ensureGroupTierBucket(zoneTierMap, `${cCode}|${zId}|${zName}`, { catCode: cCode, catName: cName, zoneId: zId, zoneName: zName }, tier), rec);
+              if (cName.toUpperCase() !== '#N/A') {
+                accumulateSkuSlotData(ensureGroupTierBucket(catTierMap, `${cCode}|${cName}`, { catCode: cCode, catName: cName }, tier), rec);
+                accumulateSkuSlotData(ensureGroupTierBucket(zoneTierMap, `${cCode}|${zId}|${zName}`, { catCode: cCode, catName: cName, zoneId: zId, zoneName: zName }, tier), rec);
+              }
             });
 
             const tierOrder = { A: 1, B: 2, C: 3, D: 4 };
@@ -340,33 +373,46 @@ module.exports = function mountSimRoutes(router, db, h) {
             const zoneTierStats = Array.from(zoneTierMap.values()).map(finalizeBucketMetrics).sort((a, b) => a.catCode.localeCompare(b.catCode) || a.zoneId.localeCompare(b.zoneId) || (tierOrder[a.tier] || 9) - (tierOrder[b.tier] || 9));
             Object.values(tierDistribution).forEach(td => { td.totalPcs = Math.round(td.totalPcs); td.totalCf = Number(td.totalCf.toFixed(1)); });
 
+            // 統一三模式步行距離與秒數計算（含電梯時間，修正 savedHours 顯示為 0 的問題）
             const activePickRecords = enrichedRecords.filter(r => r.zoneRole === 'PICK' || r.zoneRole === 'BOTH');
-            const allSlotMetrics = activePickRecords.map(r => ({ m: r.roundTripM, sec: r.roundTripSec })).sort((a, b) => a.m - b.m);
+            const allSlotMetrics = activePickRecords.map(r => ({ m: r.roundTripM, sec: r.roundTripSec })).sort((a, b) => a.sec - b.sec || a.m - b.m);
             const recordsByFreqDesc = [...activePickRecords].sort((a, b) => b.pickFreq - a.pickFreq);
             let pureSalesMeters = 0, pureSalesSeconds = 0;
-            recordsByFreqDesc.forEach((r, idx) => { const slot = allSlotMetrics[idx] || { m: 60, sec: 55 }; pureSalesMeters += r.pickFreq * slot.m; pureSalesSeconds += r.pickFreq * slot.sec; });
-            const hybridMeters = pureSalesMeters * 0.65 + currentTotalMeters * 0.35, hybridSeconds = pureSalesSeconds * 0.65 + currentTotalSeconds * 0.35;
-            const currentKm = Number((currentTotalMeters / 1000).toFixed(1)), pureSalesKm = Number((pureSalesMeters / 1000).toFixed(1)), hybridKm = Number((hybridMeters / 1000).toFixed(1));
-            const currentHours = Number((currentTotalSeconds / 3600).toFixed(1)), pureSalesHours = Number((pureSalesSeconds / 3600).toFixed(1)), hybridHours = Number((hybridSeconds / 3600).toFixed(1));
+            recordsByFreqDesc.forEach((r, idx) => {
+              const slot = allSlotMetrics[idx] || { m: 60, sec: Math.round(60 / walkSpeedMps) };
+              pureSalesMeters += r.pickFreq * slot.m;
+              pureSalesSeconds += r.pickFreq * slot.sec;
+            });
+            const hybridMeters = pureSalesMeters * 0.65 + currentTotalMeters * 0.35;
+            const hybridSeconds = pureSalesSeconds * 0.65 + currentTotalSeconds * 0.35;
+
+            const currentKm = Number((currentTotalMeters / 1000).toFixed(1));
+            const pureSalesKm = Number((pureSalesMeters / 1000).toFixed(1));
+            const hybridKm = Number((hybridMeters / 1000).toFixed(1));
+            const currentHours = Number((currentTotalSeconds / 3600).toFixed(1));
+            const pureSalesHours = Number((pureSalesSeconds / 3600).toFixed(1));
+            const hybridHours = Number((hybridSeconds / 3600).toFixed(1));
+
             const avgCatFloors = Object.values(catFloorSpread).length > 0 ? Object.values(catFloorSpread).reduce((acc, s) => acc + s.size, 0) / Object.values(catFloorSpread).length : 1;
             const currentHotRatio = hotItemsCount > 0 ? Math.round((hotItemsInGoldenZone / hotItemsCount) * 100) : 0;
             const misallocatedHotRatio = Math.max(5, 100 - currentHotRatio);
 
             const modesComparison = [
-              { mode: 'CAT_TRADE', name: '模式 1：大區 + 借採（屬性分區導向）', walkDistanceIndex: currentKm, totalHours: currentHours, walkUnit: 'km / 月', walkSavingPct: 0, savedKm: 0, savedHours: 0, goldenHotPct: currentHotRatio, findEaseScore: Math.min(98, Math.max(78, Math.round(100 - avgCatFloors * 3.5))), moveEffortLevel: '低（維持現有大區骨架）', pros: '同大區商品高度集中，人員看區名就能直覺找貨、盤點最容易', cons: '同大區內的爆品與滯銷品混放，需頻繁從 7F A區跨夾層上下至 2F/3F/4F 走動', recommended: false },
-              { mode: 'SALES_TRADE', name: '模式 2：月銷 + 借採（純熱度動線導向）', walkDistanceIndex: pureSalesKm, totalHours: pureSalesHours, walkUnit: 'km / 月', walkSavingPct: currentTotalMeters > 0 ? Number((((currentTotalMeters - pureSalesMeters) / currentTotalMeters) * 100).toFixed(1)) : 0, savedKm: Number((currentKm - pureSalesKm).toFixed(1)), savedHours: Number(Math.max(0, currentHours - pureSalesHours).toFixed(1)), goldenHotPct: Math.min(98, Math.max(currentHotRatio + 22, 88)), findEaseScore: 64, moveEffortLevel: `高（約 ${Math.min(65, Math.round(misallocatedHotRatio * 0.85))}% 撿貨區儲位需大搬風）`, pros: 'A/B 級爆品全數集中於 7F/6F 撿貨黃金區，每月行走公里數最短', cons: '不同大區商品混雜在一起，失去品類邏輯，極度依賴系統儲位導引', recommended: false },
-              { mode: 'CAT_SALES_TRADE', name: '模式 3：大區 + 月銷 + 借採（黃金平衡模式）', walkDistanceIndex: hybridKm, totalHours: hybridHours, walkUnit: 'km / 月', walkSavingPct: currentTotalMeters > 0 ? Number((((currentTotalMeters - hybridMeters) / currentTotalMeters) * 100).toFixed(1)) : 0, savedKm: Number((currentKm - hybridKm).toFixed(1)), savedHours: Number(Math.max(0, currentHours - hybridHours).toFixed(1)), goldenHotPct: Math.min(92, Math.max(currentHotRatio + 15, 78)), findEaseScore: Math.min(95, Math.max(82, Math.round(98 - avgCatFloors * 3.0))), moveEffortLevel: `中（僅需將遠端 2F~4F 的 A/B 爆品前移約 ${Math.min(35, Math.round(misallocatedHotRatio * 0.45))}%）`, pros: '保留「大區＋借採」找貨直覺，將 D級滯銷品移入「庫區」、爆品集中「撿貨區」前段', cons: '規則設定需同時維護大區、月銷級距與區域用途', recommended: true }
+              { mode: 'CAT_TRADE', name: '模式 1：大區 + 借採（屬性分區導向）', walkDistanceIndex: currentKm, totalHours: currentHours, walkUnit: 'km / 月', walkSavingPct: 0, savedKm: 0, savedHours: 0, goldenHotPct: currentHotRatio, findEaseScore: Math.min(98, Math.max(78, Math.round(100 - avgCatFloors * 3.5))), moveEffortLevel: '低（維持現有大區骨架）', pros: '同大區商品高度集中，人員看區名就能直覺找貨、盤點最容易', cons: '同大區內的爆品與滯銷品混放，需頻繁從 7F A區跨夾層上下至 2F/3F/4F 走動（時間含電梯往返）', recommended: false },
+              { mode: 'SALES_TRADE', name: '模式 2：月銷 + 借採（純熱度動線導向）', walkDistanceIndex: pureSalesKm, totalHours: pureSalesHours, walkUnit: 'km / 月', walkSavingPct: currentTotalMeters > 0 ? Number((((currentTotalMeters - pureSalesMeters) / currentTotalMeters) * 100).toFixed(1)) : 0, savedKm: Number(Math.max(0, currentKm - pureSalesKm).toFixed(1)), savedHours: Number(Math.max(0, currentHours - pureSalesHours).toFixed(1)), goldenHotPct: Math.min(98, Math.max(currentHotRatio + 22, 88)), findEaseScore: 64, moveEffortLevel: `高（約 ${Math.min(65, Math.round(misallocatedHotRatio * 0.85))}% 撿貨區儲位需大調整）`, pros: 'A/B 級爆品全數集中於 7F/6F 撿貨黃金區，每月行走公里數最短', cons: '不同大區商品混雜在一起，失去品類邏輯，極度依賴系統儲位導引', recommended: false },
+              { mode: 'CAT_SALES_TRADE', name: '模式 3：大區 + 月銷 + 借採（黃金平衡模式）', walkDistanceIndex: hybridKm, totalHours: hybridHours, walkUnit: 'km / 月', walkSavingPct: currentTotalMeters > 0 ? Number((((currentTotalMeters - hybridMeters) / currentTotalMeters) * 100).toFixed(1)) : 0, savedKm: Number(Math.max(0, currentKm - hybridKm).toFixed(1)), savedHours: Number(Math.max(0, currentHours - hybridSeconds / 3600).toFixed(1)), goldenHotPct: Math.min(92, Math.max(currentHotRatio + 15, 78)), findEaseScore: Math.min(95, Math.max(82, Math.round(98 - avgCatFloors * 3.0))), moveEffortLevel: `中（僅需將遠端 2F~4F 的 A/B 爆品前移約 ${Math.min(35, Math.round(misallocatedHotRatio * 0.45))}%）`, pros: '保留「大區＋借採」找貨直覺，將 D級滯銷品放 T4、爆品集中「撿貨區」前段', cons: '規則設定需同時維護大區、月銷級距與區域用途', recommended: true }
             ];
 
             const topMoveCandidates = enrichedRecords
               .map(r => {
                 const tier = h.classifySalesTier(r.monthly_sales, settings);
+                const keepPlan = calcPickKeepTarget(tier, r.monthly_sales, settings);
                 let moveReason = '';
                 if (r.zoneRole === 'CLOSED') moveReason = '🚫 位於「關閉中」區域，需立即清空移出';
-                else if (r.zoneRole === 'STORAGE' && (tier === 'A' || tier === 'B')) moveReason = '📦 爆品誤放純「庫區」，建議移入撿貨區減少補貨';
-                else if ((tier === 'A' || tier === 'B') && !r.isGolden) moveReason = '🔥 爆品未放在設定為 A/B 級的黃金撿貨區，建議前移縮短動線';
-                else if ((tier === 'A' || tier === 'B') && r.roundTripM >= 165) moveReason = '🚶 爆品位於遠端低樓層，拉回黃金區可大幅縮短步行';
-                return { ...r, sales_tier: tier, zone_role_label: h.formatZoneRoleLabel(r.zoneRole), moveReason };
+                else if (r.zoneRole === 'STORAGE' && (tier === 'A' || tier === 'B')) moveReason = `📦 爆品誤放純「庫區」，建議優先調整${keepPlan.desc}至撿貨區`;
+                else if ((tier === 'A' || tier === 'B') && !r.isGolden) moveReason = `🔥 爆品未放在黃金撿貨區，建議優先調整${keepPlan.desc}前移縮短動線`;
+                else if ((tier === 'A' || tier === 'B') && r.roundTripM >= 165) moveReason = `🚶 爆品位於遠端低樓層，建議優先調整${keepPlan.desc}拉回黃金區`;
+                return { ...r, sales_tier: tier, zone_role_label: h.formatZoneRoleLabel(r.zoneRole), moveReason, pickKeepDesc: keepPlan.desc };
               })
               .filter(r => r.moveReason !== '')
               .sort((a, b) => (a.zoneRole === 'CLOSED' ? -1 : 1) - (b.zoneRole === 'CLOSED' ? -1 : 1) || Number(b.monthly_sales || 0) - Number(a.monthly_sales || 0))
@@ -540,7 +586,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                     byFloor.get(fl).push(it);
                   });
                   Array.from(byFloor.keys()).sort((a, b) => (floorPriority[a] || 99) - (floorPriority[b] || 99)).forEach(fl => {
-                    orderQueue.push({ orderNo: byFloor.size > 1 ? `${rawOrd.orderNo} [${fl}獨立揀貨單]` : rawOrd.orderNo, parentOrderNo: rawOrd.orderNo, targetFloor: fl, items: byFloor.get(fl) });
+                    orderQueue.push({ orderNo: byFloor.size > 1 ? `${rawOrd.orderNo} [${fl}獨立撿貨單]` : rawOrd.orderNo, parentOrderNo: rawOrd.orderNo, targetFloor: fl, items: byFloor.get(fl) });
                   });
                 });
               }
@@ -845,7 +891,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                   ? { type: 'SMALL', name: '7F-A 小線出貨區 (≤30×21×39cm)', floor: '7F', x: customSmallPackWp ? customSmallPackWp.g.x : 24.0, y: customSmallPackWp ? customSmallPackWp.g.y : 30.0 }
                   : { type: 'LARGE', name: '7F-B 大線出貨區 (>30×21×39cm)', floor: '7F', x: customLargePackWp ? customLargePackWp.g.x : 90.0, y: customLargePackWp ? customLargePackWp.g.y : 41.0 };
 
-                if (ordIdx > 0) pushWalkStep(ordIdx, ord.orderNo, startPt7F, `🔄 返回【7F-B 綠框出發區】領取新揀貨單【${ord.orderNo}】`);
+                if (ordIdx > 0) pushWalkStep(ordIdx, ord.orderNo, startPt7F, `🔄 返回【7F-B 綠框出發區】領取新撿貨單【${ord.orderNo}】`);
                 allSteps.push({ orderIndex: ordIdx, orderNo: ord.orderNo, type: 'START', floor: '7F', from: startPt7F, to: startPt7F, waypoints: [startPt7F], distanceM: 0, durationSec: 0, cumDistanceM, cumDurationSec, label: `🚩 【${ord.orderNo}】從 7F-B 綠框出發（預計送往：${packingLine.name}）` });
 
                 const locatedItems = ord.items.map(it => ({ ...it, loc: locateItemOnMap(it) }));
@@ -878,7 +924,7 @@ module.exports = function mountSimRoutes(router, db, h) {
 
                 items7F.forEach((it, idx) => {
                   const aisleHint = it.loc.aisleName ? ` [${it.loc.aisleName}]` : (it.loc.rowCode ? ` [${it.loc.area}區-${it.loc.rowCode}]` : '');
-                  pushWalkStep(ordIdx, ord.orderNo, it.loc, `📦 [${ord.orderNo}] 7F 揀貨 (${idx + 1}/${items7F.length})${aisleHint}：${it.bin_code}｜${it.sku_name} ×${it.order_qty}${it.isSplit ? ' [拆單補撿]' : ''}${it.isVirtualMoved ? ' [✨虛擬前移]' : ''}`, it, pickSecPerItem);
+                  pushWalkStep(ordIdx, ord.orderNo, it.loc, `📦 [${ord.orderNo}] 7F 撿貨 (${idx + 1}/${items7F.length})${aisleHint}：${it.bin_code}｜${it.sku_name} ×${it.order_qty}${it.isSplit ? ' [拆單補撿]' : ''}${it.isVirtualMoved ? ' [✨虛擬前移]' : ''}`, it, pickSecPerItem);
                 });
 
                 const otherItems = locatedItems.filter(it => it.loc.floor !== '7F');
@@ -914,7 +960,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                   cur = { floor: firstItem.loc.floor, x: elev.xTarget, y: elev.yTarget };
 
                   groupList.forEach((it, idx) => {
-                    pushWalkStep(ordIdx, ord.orderNo, { floor: it.loc.floor, x: it.loc.x, y: it.loc.y }, `📦 [${ord.orderNo}] ${it.loc.floor} 揀貨 (${idx + 1}/${groupList.length})：${it.bin_code}｜${it.sku_name} ×${it.order_qty}${it.isSplit ? ' [拆單補撿]' : ''}`, it, pickSecPerItem);
+                    pushWalkStep(ordIdx, ord.orderNo, { floor: it.loc.floor, x: it.loc.x, y: it.loc.y }, `📦 [${ord.orderNo}] ${it.loc.floor} 撿貨 (${idx + 1}/${groupList.length})：${it.bin_code}｜${it.sku_name} ×${it.order_qty}${it.isSplit ? ' [拆單補撿]' : ''}`, it, pickSecPerItem);
                   });
 
                   pushWalkStep(ordIdx, ord.orderNo, { floor: firstItem.loc.floor, x: elev.xTarget, y: elev.yTarget }, `🚶 [${ord.orderNo}] 返回 ${firstItem.loc.floor} ${elev.elevatorName} 口`);
@@ -966,7 +1012,7 @@ module.exports = function mountSimRoutes(router, db, h) {
     });
   });
 
-  // 10. 黃金區域最佳化配置建議（T1~T4 往返總秒數統一門檻 × A/B/C/D 月銷門檻 × 快照健康度折減 × 平均月銷）
+  // 10. 黃金區域最佳化配置建議（T1~T4 往返總秒數統一門檻 × A/B/C/D 月銷門檻 × 快照健康度折減 × 平均月銷 × 保留天數/PCS）
   router.get('/golden-zone-plan', (req, res) => {
     h.ensureTables(() => {
       h.getModeSettings((settings) => {
@@ -1008,7 +1054,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                   return 'T4';
                 };
 
-                // 1) 依「目標 T 級距 (依單品月銷門檻) | 大區 | 區編 | 材積」分組，確保明細內每品項都符合參數
                 const groupAgg = new Map();
                 let totalInventoryCf = 0;
 
@@ -1079,7 +1124,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                   };
                 }).sort((a, b) => b.avgMonthlySales - a.avgMonthlySales || b.heatDensity - a.heatDensity);
 
-                // 2) 建立 T1 ~ T4 供給端（【1】明確標示「往返」秒數口徑，門檻數字不動）
                 const tierMeta = [
                   { id: 'T1', title: `T1 頂級黃金區（往返 < ${t1Max} 秒｜月銷 ≥ ${tierAMin}）`, priority: 1, elevNote: '7F-B 前段、7F-A 前段、O 區' },
                   { id: 'T2', title: `T2 次級黃金區（往返 ${t1Max}~${t2Max - 1} 秒｜月銷 ${tierBMin}~${tierAMin - 1}）`, priority: 2, elevNote: '7F-B 後段、7F-A 中段、7F-C 前段' },
@@ -1088,7 +1132,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                 ];
                 const tierMap = new Map(tierMeta.map(m => [m.id, { ...m, rawCapCf: 0, capacityCf: 0, usedCf: 0, typeBuckets: new Map() }]));
 
-                // 【2】統一採「往返總秒數」口徑，並依排號細分 7F 前/中/後段
                 const getRuleEstSec = (r) => {
                   const fl = String(r.floor || '7F').trim();
                   const ar = String(r.area || 'B').trim().toUpperCase();
@@ -1096,13 +1139,11 @@ module.exports = function mountSimRoutes(router, db, h) {
                   const elevRoundTrip = fl.startsWith('7F') ? 0 : h.getFloorElevatorSec(fl, settings) * 2;
                   const dwellSec = 10;
 
-                  // 優先使用規則表實際往返秒數（與平面圖一致）
                   if (r.round_trip_sec > 0) return Math.round(r.round_trip_sec);
                   if (r.walk_distance_m > 0) {
                     return Math.round(r.walk_distance_m / walkSpeedMps + elevRoundTrip + dwellSec);
                   }
 
-                  // Fallback：依排號細分 7F 前/中/後段，避免整區概括
                   if (fl.startsWith('7F')) {
                     const mNumMatch = xCode.match(/^M(\d+)/);
                     const mNum = mNumMatch ? parseInt(mNumMatch[1], 10) : -1;
@@ -1110,22 +1151,21 @@ module.exports = function mountSimRoutes(router, db, h) {
                     const nNum = nNumMatch ? parseInt(nNumMatch[1], 10) : -1;
 
                     if (ar === 'A') {
-                      if (xCode.startsWith('O') || (mNum >= 1 && mNum <= 5)) return Math.round(t1Max * 0.92); // T1: O區、M01~M05
-                      if (mNum >= 40 && mNum <= 53) return Math.round(t2Max + (t3Max - t2Max) * 0.25); // T3: M40~M53 遠段
-                      return Math.round(t1Max + (t2Max - t1Max) * 0.45); // T2: 7F-A 中段 AGV
+                      if (xCode.startsWith('O') || (mNum >= 1 && mNum <= 5)) return Math.round(t1Max * 0.92);
+                      if (mNum >= 40 && mNum <= 53) return Math.round(t2Max + (t3Max - t2Max) * 0.25);
+                      return Math.round(t1Max + (t2Max - t1Max) * 0.45);
                     }
                     if (ar === 'B') {
-                      if (nNum >= 52 && nNum <= 75) return Math.round(t1Max + (t2Max - t1Max) * 0.4); // T2: N52~N75 後段
-                      return Math.round(t1Max * 0.75); // T1: 7F-B 前段
+                      if (nNum >= 52 && nNum <= 75) return Math.round(t1Max + (t2Max - t1Max) * 0.4);
+                      return Math.round(t1Max * 0.75);
                     }
                     if (ar === 'C') {
-                      if (nNum >= 15 && nNum <= 22) return Math.round(t2Max + (t3Max - t2Max) * 0.2); // T3: 7F-C 遠段
-                      return Math.round(t1Max + (t2Max - t1Max) * 0.85); // T2: 7F-C 前段
+                      if (nNum >= 15 && nNum <= 22) return Math.round(t2Max + (t3Max - t2Max) * 0.2);
+                      return Math.round(t1Max + (t2Max - t1Max) * 0.85);
                     }
-                    return Math.round(t2Max + (t3Max - t2Max) * 0.5); // T3: 7F-D
+                    return Math.round(t2Max + (t3Max - t2Max) * 0.5);
                   }
 
-                  // 跨樓層 (3F/2F/4F/6F/8F) 維持 T4
                   const estRoundTripM = (fl.startsWith('6F') || fl.startsWith('8F')) ? 480 : 600;
                   return Math.round(estRoundTripM / walkSpeedMps + elevRoundTrip + dwellSec);
                 };
@@ -1164,7 +1204,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                   tb.zonesSet.add(scopeTag);
                 });
 
-                // 3) 優先將該級距商品放進對應 T 級距（T1=A級, T2=B級, T3=C級, T4=D級），放不下才往後溢流
                 const tierOrder = ['T1', 'T2', 'T3', 'T4'];
                 demandGroups.forEach(dg => {
                   let remainCf = dg.totalCf;
@@ -1261,7 +1300,7 @@ module.exports = function mountSimRoutes(router, db, h) {
     });
   });
 
-  // 11. AI 智慧診斷分析模組
+  // 11. AI 智慧診斷分析模組（排除 #N/A 大區統計、明確區分才數健康度與儲格佔用率、爆品改建議保留天數/PCS）
   router.get('/ai-diagnosis', (req, res) => {
     h.ensureTables(() => {
       h.getModeSettings((settings) => {
@@ -1282,12 +1321,17 @@ module.exports = function mountSimRoutes(router, db, h) {
                 const normalizeVol = (v) => { const s = String(v || '').trim(); return s.includes('超大') ? '超大材' : (s.includes('大') ? '大材積' : '小材積'); };
                 const catNameByCode = new Map();
                 h.DEFAULT_CATEGORIES_CATALOG.forEach(c => { if (c.cat_code && c.cat_name) catNameByCode.set(c.cat_code, c.cat_name); });
-                records.forEach(rec => { const cCode = String(rec.cat_code || '').trim() || String(rec.zone_id || '').slice(0, 2), cName = String(rec.cat_name || '').trim(); if (cCode && cName && cName !== cCode) catNameByCode.set(cCode, cName); });
+                records.forEach(rec => {
+                  const cCode = String(rec.cat_code || '').trim() || String(rec.zone_id || '').slice(0, 2);
+                  const cName = String(rec.cat_name || '').trim();
+                  if (cCode && cName && cName !== cCode && cName.toUpperCase() !== '#N/A') catNameByCode.set(cCode, cName);
+                });
 
                 const defFloorByZoneVol = new Map(), defFloorsByCatVol = new Map(), zoneMetaById = new Map();
                 (catDefs || []).forEach(d => {
                   const zId = String(d.zone_id || '').trim(), zName = String(d.zone_name || '').trim(), vol = normalizeVol(d.vol), fl = String(d.floor || '').trim();
                   const cCode = String(d.cat_code || zId.slice(0, 2)).trim(), rawCName = String(d.cat_name || '').trim();
+                  if (rawCName.toUpperCase() === '#N/A') return;
                   const cName = (rawCName && rawCName !== cCode) ? rawCName : (catNameByCode.get(cCode) || cCode);
                   if (cCode && cName && cName !== cCode && !catNameByCode.has(cCode)) catNameByCode.set(cCode, cName);
                   if (zId && !zoneMetaById.has(zId)) zoneMetaById.set(zId, { zoneName: zName, catCode: cCode, catName: cName });
@@ -1304,6 +1348,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                 });
                 (catDefs || []).forEach(d => {
                   const zId = String(d.zone_id || '').trim(), zName = String(d.zone_name || '').trim(), vol = normalizeVol(d.vol), fl = String(d.floor || '').trim(), cCode = String(d.cat_code || zId.slice(0, 2)).trim(), cName = catNameByCode.get(cCode) || String(d.cat_name || '').trim() || cCode;
+                  if (cName.toUpperCase() === '#N/A') return;
                   if (cCode) { const bKey = `${cCode}|${vol}`; if (!bigZoneVolMap[bKey]) bigZoneVolMap[bKey] = { key: bKey, catCode: cCode, catName: cName, volType: vol, definedFloorsSet: new Set(), skuSet: new Set(), pcs: 0, totalCf: 0, mismatchedCf: 0, actualFloors: {} }; if (fl) bigZoneVolMap[bKey].definedFloorsSet.add(fl); }
                   if (zId) { const sKey = `${zId}|${vol}`; if (!smallZoneVolMap[sKey]) smallZoneVolMap[sKey] = { key: sKey, zoneId: zId, zoneName: zName || zId, catCode: cCode, catName: cName, volType: vol, definedFloor: fl || '-', skuSet: new Set(), pcs: 0, totalCf: 0, mismatchedCf: 0, actualFloors: {} }; }
                 });
@@ -1322,6 +1367,10 @@ module.exports = function mountSimRoutes(router, db, h) {
                   if (expectedSmallFloor && expectedSmallFloor !== '自動化' && expectedSmallFloor !== '超商') isFloorMismatch = fl !== expectedSmallFloor;
                   else if (expectedBigSet && expectedBigSet.size > 0) { const validFloors = Array.from(expectedBigSet).filter(x => x !== '自動化' && x !== '超商'); if (validFloors.length > 0 && !validFloors.includes(fl)) isFloorMismatch = true; }
                   if (isFloorMismatch) mislocatedCfTotal += cf;
+
+                  // 統計表排除 #N/A 大區
+                  if (rawCName.toUpperCase() === '#N/A' || cName.toUpperCase() === '#N/A') return;
+
                   const bKey = `${cCode}|${vol}`; if (!bigZoneVolMap[bKey]) bigZoneVolMap[bKey] = { key: bKey, catCode: cCode, catName: cName, volType: vol, definedFloorsSet: new Set(), skuSet: new Set(), pcs: 0, totalCf: 0, mismatchedCf: 0, actualFloors: {} };
                   if (cName && cName !== cCode) bigZoneVolMap[bKey].catName = cName; if (sku) bigZoneVolMap[bKey].skuSet.add(sku); bigZoneVolMap[bKey].pcs += qty; bigZoneVolMap[bKey].totalCf += cf; if (isFloorMismatch) bigZoneVolMap[bKey].mismatchedCf += cf; bigZoneVolMap[bKey].actualFloors[fl] = (bigZoneVolMap[bKey].actualFloors[fl] || 0) + cf;
                   const sKey = `${zId}|${vol}`; if (!smallZoneVolMap[sKey]) smallZoneVolMap[sKey] = { key: sKey, zoneId: zId, zoneName: zName, catCode: cCode, catName: cName, volType: vol, definedFloor: expectedSmallFloor || '-', skuSet: new Set(), pcs: 0, totalCf: 0, mismatchedCf: 0, actualFloors: {} };
@@ -1335,25 +1384,31 @@ module.exports = function mountSimRoutes(router, db, h) {
                 const bigZoneAnalysis = Object.values(bigZoneVolMap).map(b => ({ key: b.key, catCode: b.catCode, catName: b.catName, volType: b.volType, definedFloors: b.definedFloorsSet.size > 0 ? sortFloors(Array.from(b.definedFloorsSet)).join('、') : '-', skuCount: b.skuSet.size, pcs: Math.round(b.pcs), totalCf: Number(b.totalCf.toFixed(1)), mismatchedCf: Number(b.mismatchedCf.toFixed(1)), mainActualFloor: Object.entries(b.actualFloors).sort((a, b) => b[1] - a[1])[0]?.[0] || '-' })).sort((a, b) => (bigTotalCfByCat[b.catCode] || 0) - (bigTotalCfByCat[a.catCode] || 0) || a.catCode.localeCompare(b.catCode) || VOL_ORDER.indexOf(a.volType) - VOL_ORDER.indexOf(b.volType));
                 const smallZoneAnalysis = Object.values(smallZoneVolMap).map(s => ({ key: s.key, zoneId: s.zoneId, zoneName: s.zoneName, catCode: s.catCode, catName: s.catName, volType: s.volType, definedFloors: s.definedFloor || '-', skuCount: s.skuSet.size, pcs: Math.round(s.pcs), totalCf: Number(s.totalCf.toFixed(1)), mismatchedCf: Number(s.mismatchedCf.toFixed(1)), mainActualFloor: Object.entries(s.actualFloors).sort((a, b) => b[1] - a[1])[0]?.[0] || '-' })).sort((a, b) => b.mismatchedCf - a.mismatchedCf || b.totalCf - a.totalCf || a.zoneId.localeCompare(b.zoneId) || VOL_ORDER.indexOf(a.volType) - VOL_ORDER.indexOf(b.volType));
 
+                const t1Keep = calcPickKeepTarget('A', 60, settings);
+                const t2Keep = calcPickKeepTarget('B', 30, settings);
                 const topMismatchSmall = smallZoneAnalysis.filter(s => s.mismatchedCf > 50).slice(0, 8);
                 const crowdedFloors = floorSummary.filter(f => f.gridUsagePct >= 85 || f.cfUsagePct >= 60);
                 let aiReportText = '', engineUsed = '地端智慧診斷引擎';
                 const apiKey = process.env.GEMINI_API_KEY || '';
                 if (apiKey) {
                   try {
-                    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: `你是台灣大型電商物流中心（80倉）的資深倉儲動線與儲位規劃顧問。請根據以下數據用繁體中文給出三段式診斷建議：\n- 各樓層現況：${JSON.stringify(floorSummary)}\n- 大區×材積前10大：${JSON.stringify(bigZoneAnalysis.filter(x => x.totalCf > 0).slice(0, 10))}\n- 小區×材積跨層錯位前8大：${JSON.stringify(topMismatchSmall)}\n- 關閉區殘留：${closedZoneCount} 筆；爆品誤放純庫區：${hotInStorageCount} 筆。` }] }], generationConfig: { temperature: 0.3, maxOutputTokens: 1024 } }) });
+                    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: `你是台灣大型電商物流中心（80倉）的資深倉儲動線與儲位規劃顧問。請用純文字（不要使用 ### 或 ** 等 Markdown 符號）分三段給出診斷建議：\n- 各樓層現況（區分才數健康度 vs 儲格佔用率）：${JSON.stringify(floorSummary)}\n- 大區×材積前10大：${JSON.stringify(bigZoneAnalysis.filter(x => x.totalCf > 0).slice(0, 10))}\n- 小區×材積跨層錯位前8大：${JSON.stringify(topMismatchSmall)}\n- 關閉區殘留：${closedZoneCount} 筆；爆品誤放純庫區：${hotInStorageCount} 筆（依實務不需全移，只需補移保留量：A級 ${t1Keep.mode === 'DAYS' ? t1Keep.val + '天銷量' : t1Keep.val + 'PCS'}、B級 ${t2Keep.mode === 'DAYS' ? t2Keep.val + '天銷量' : t2Keep.val + 'PCS'} 下來撿貨區，其餘留庫區當備貨）。` }] }], generationConfig: { temperature: 0.3, maxOutputTokens: 1024 } }) });
                     const data = await resp.json(), candidateText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
                     if (candidateText) { aiReportText = candidateText; engineUsed = 'Gemini 3.5 Flash-Lite 雲端智慧引擎'; }
                   } catch (aiErr) { console.warn('Gemini AI 儲位診斷呼叫失敗:', aiErr.message); }
                 }
                 if (!aiReportText) {
-                  const lines = [`### 1. 各樓層容量與瓶頸預警`];
-                  if (crowdedFloors.length > 0) crowdedFloors.forEach(cf => lines.push(`- **${cf.floor} 警戒**：儲格佔用率 **${cf.gridUsagePct}%**（${cf.usedBins}/${cf.planGrids} 格），才數使用率 ${cf.cfUsagePct}%。`));
-                  else lines.push(`- 目前各樓層儲格佔用率皆在安全水位內，**7F** 承載全庫主力庫存。`);
-                  lines.push(`\n### 2. 「小區 × 材積」複合條件跨層錯位診斷`);
-                  if (topMismatchSmall.length > 0) { lines.push(`- 全庫共有 **${Number(mislocatedCfTotal.toFixed(1)).toLocaleString()} 才** 跨層錯位，優先建議調撥：`); topMismatchSmall.slice(0, 5).forEach((sz, i) => lines.push(`  ${i + 1}. **${sz.zoneId}（${sz.zoneName}）×【${sz.volType}】**：應放 **${sz.definedFloors}**，目前 **${sz.mismatchedCf.toLocaleString()} 才** 在 **${sz.mainActualFloor}**。`)); }
+                  const lines = [`1. 各樓層容量與瓶頸預警（區分才數健康度與儲格佔用率）`];
+                  if (crowdedFloors.length > 0) crowdedFloors.forEach(cf => lines.push(`- ${cf.floor} 警戒：儲格佔用率 ${cf.gridUsagePct}%（${cf.usedBins}/${cf.planGrids} 格），才數使用率 ${cf.cfUsagePct}%。`));
+                  else lines.push(`- 目前各樓層儲格佔用率皆在安全水位內，7F 承載全庫主力庫存。`);
+                  lines.push(`\n2. 「小區 × 材積」複合條件跨層錯位診斷`);
+                  if (topMismatchSmall.length > 0) { lines.push(`- 全庫共有 ${Number(mislocatedCfTotal.toFixed(1)).toLocaleString()} 才 跨層錯位，優先建議調撥：`); topMismatchSmall.slice(0, 5).forEach((sz, i) => lines.push(`  ${i + 1}. ${sz.zoneId}（${sz.zoneName}）×【${sz.volType}】：應放 ${sz.definedFloors}，目前 ${sz.mismatchedCf.toLocaleString()} 才 在 ${sz.mainActualFloor}。`)); }
                   else lines.push(`- 各「小區 × 材積」組合擺放樓層與類別定義高度吻合。`);
-                  lines.push(`\n### 3. 立即執行行動建議`, `- **關閉區清理**：目前有 **${closedZoneCount} 筆** 位於「關閉中」區段。`, `- **爆品前移**：有 **${hotInStorageCount} 筆** A/B 級熱銷品誤放純「庫區」。`);
+                  lines.push(
+                    `\n3. 立即執行行動建議`,
+                    `- 關閉區清理：目前有 ${closedZoneCount} 筆 位於「關閉中」區段。`,
+                    `- 爆品補移（純庫區）：有 ${hotInStorageCount} 筆 A/B 級熱銷品誤放純庫區。不需將全部庫存移入撿貨區，只需依參數補移（A級 ${t1Keep.mode === 'DAYS' ? t1Keep.val + '天銷量' : t1Keep.val + 'PCS'}、B級 ${t2Keep.mode === 'DAYS' ? t2Keep.val + '天銷量' : t2Keep.val + 'PCS'}）至撿貨區即可。`
+                  );
                   aiReportText = lines.join('\n');
                 }
                 res.json({ success: true, hasData: true, engineUsed, generatedAt: new Date().toLocaleString('zh-TW', { hour12: false }), kpis: { totalUsedCf: Number(floorSummary.reduce((s, f) => s + f.usedCf, 0).toFixed(1)), mislocatedCfTotal: Number(mislocatedCfTotal.toFixed(1)), closedZoneCount, hotInStorageCount }, floorSummary, bigZoneAnalysis, smallZoneAnalysis, aiReportText });

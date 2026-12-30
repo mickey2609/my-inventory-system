@@ -74,7 +74,6 @@ module.exports = function mountAuditRoutes(router, db, h) {
         h.loadAuditRecordsWithSales((err, records) => {
           if (err) return res.status(500).json({ success: false, message: err.message });
 
-          // 建立「儲位|商品ID -> Set(庫齡)」統計，判斷是否同儲位同品項混放不同庫齡
           const binSkuAges = new Map();
           (records || []).forEach(rec => {
             const b = String(rec.bin_code || '').trim().toUpperCase();
@@ -167,14 +166,13 @@ module.exports = function mountAuditRoutes(router, db, h) {
     });
   });
 
-  // 5.8 平面圖「規劃模擬模式」需求彙總 API（計算各大區/小區的實際才數 + FIFO 庫齡分格真實需求才數）
+  // 5.8 平面圖「規劃模擬模式」需求彙總 API
   router.get('/planning-demand', (req, res) => {
     h.ensureTables(() => {
       h.getUnitCfCatalog((unitCfCatalog) => {
         h.loadAuditRecordsWithSales((err, records) => {
           if (err) return res.status(500).json({ success: false, message: err.message });
 
-          // 先按「大區|小區|商品ID|庫齡」聚合單一庫齡批次的總才數
           const batchMap = new Map();
           (records || []).forEach(rec => {
             const cCode = String(rec.cat_code || '').trim() || '未分類';
@@ -212,16 +210,12 @@ module.exports = function mountAuditRoutes(router, db, h) {
             b.floors[fl] = (b.floors[fl] || 0) + cf;
           });
 
-          // 彙整為「大區層級 (CAT)」與「小區層級 (ZONE)」的需求清單
           const catAgg = new Map();
           const zoneAgg = new Map();
 
           batchMap.forEach(b => {
-            // 依材積估算標準單格才數上限（小材積 7.1 才、大材積 31.3 才、超大材 45.5 才）
             const refGridCf = b.vol_type.includes('超大') ? 45.5 : (b.vol_type.includes('大') ? 31.3 : 7.1);
-            // 同商品不同庫齡不得混放同格，因此每個庫齡批次至少佔用 1 格（Math.ceil(cf / refGridCf)）
             const requiredSlots = b.cf > 0 ? Math.max(1, Math.ceil(b.cf / refGridCf)) : 1;
-            // FIFO 規劃建議預留空間（含 15% 緩衝）
             const fifoPlanningCf = Number(Math.max(b.cf * 1.15, requiredSlots * refGridCf * 0.65).toFixed(1));
 
             const cKey = b.cat_code;
@@ -316,14 +310,16 @@ module.exports = function mountAuditRoutes(router, db, h) {
     });
   });
 
-  // 6. 依據順位計算準確率（優先命中記憶體快取 ＋ 新增 FIFO 庫齡混放偵測 ＋ 各座各層 PCS/SKU 統計）
+  // 6. 依據順位計算準確率（口徑 B：總筆數為分母，但獨立列出免稽核筆數與「未稽核明細 unAudited」）
   router.get('/audit/report', (req, res) => {
     const force = req.query.force === '1' || req.query.force === 'true';
+    const isExportAll = req.query.export === '1' || req.query.export === 'true';
+
     h.ensureTables(() => {
       h.getModeSettings((settings) => {
         const activeMode = req.query.mode || settings.mode || 'CAT_TRADE';
 
-        if (!force) {
+        if (!force && !isExportAll) {
           const cached = h.getCachedReport(activeMode);
           if (cached) {
             return res.json(cached);
@@ -398,7 +394,7 @@ module.exports = function mountAuditRoutes(router, db, h) {
                     hasData: false,
                     activeMode,
                     settings,
-                    summary: { total: 0, audited: 0, passed: 0, failed: 0, fifoMixedBins: 0, accuracyPct: 0 },
+                    summary: { total: 0, audited: 0, unAuditedCount: 0, passed: 0, auditedPassed: 0, failed: 0, fifoMixedBins: 0, accuracyPct: 0, accuracyFormulaNote: '口徑 B：總筆數為分母（含未設規則免稽核筆數視同合格）' },
                     byTrade: [],
                     byFloor: [],
                     byCategory: [],
@@ -406,13 +402,13 @@ module.exports = function mountAuditRoutes(router, db, h) {
                     byZoneRole: [],
                     byXRow: {},
                     bySlot: {},
-                    exceptions: []
+                    exceptions: [],
+                    unAudited: []
                   };
-                  h.setCachedReport(activeMode, emptyPayload);
+                  if (!isExportAll) h.setCachedReport(activeMode, emptyPayload);
                   return res.json(emptyPayload);
                 }
 
-                // 預先建立「儲位|商品ID -> Map(庫齡 -> 總PCS)」偵測同儲位同商品不同庫齡混放（FIFO 風險）
                 const binSkuAgeQtyMap = new Map();
                 records.forEach(rec => {
                   const b = String(rec.bin_code || '').trim().toUpperCase();
@@ -430,7 +426,7 @@ module.exports = function mountAuditRoutes(router, db, h) {
                   if (ageMap.size > 1) fifoMixedBinSet.add(k);
                 });
 
-                let audited = 0, passed = 0, failed = 0;
+                let audited = 0, unAuditedCount = 0, passed = 0, auditedPassed = 0, failed = 0;
                 const tradeStats = {};
                 const floorStats = {};
                 const catStats = {};
@@ -451,6 +447,7 @@ module.exports = function mountAuditRoutes(router, db, h) {
                 const byXRowSkuSets = {};
                 const bySlotSkuSets = {};
                 const exceptions = [];
+                const unAudited = [];
 
                 const targetTokenMap = {};
                 const tierTargetMap = {};
@@ -602,6 +599,34 @@ module.exports = function mountAuditRoutes(router, db, h) {
                         }
                       }
                     }
+
+                    if (isOk) auditedPassed++;
+                  } else {
+                    unAuditedCount++;
+                    // 收集未稽核明細供查詢原因（畫面預設上限 5000 筆，匯出全部時不限制）
+                    if (isExportAll || unAudited.length < 5000) {
+                      const unAuditReason = !matchedRule
+                        ? '找不到對應啟用規則（未建規則）'
+                        : '有配對規則，但借/採、專區/大區、材積、月銷皆設為「不限」';
+                      unAudited.push({
+                        sku_id: cleanSku,
+                        sku_name: rec.sku_name || '',
+                        trade_type: rec.trade_type || '',
+                        floor: rec.floor || '',
+                        area: rec.area || '',
+                        bin_code: cleanBin,
+                        cat_code: rec.cat_code || '',
+                        cat_name: rec.cat_name || '',
+                        zone_id: rec.zone_id || '',
+                        zone_name: rec.zone_name || '',
+                        qty: recQty,
+                        total_cubic_feet: Number(recTotalCf.toFixed(2)),
+                        monthly_sales: Number(rec.monthly_sales || 0),
+                        sales_tier: salesTier,
+                        matched_rule_name: matchedRule ? (matchedRule.zone_name || `${matchedRule.x_start}~${matchedRule.x_end}`) : '-',
+                        un_audit_reason: unAuditReason
+                      });
+                    }
                   }
 
                   const parsed = h.parseBinCode(rec.bin_code);
@@ -609,7 +634,7 @@ module.exports = function mountAuditRoutes(router, db, h) {
                   if (isOk) passed++;
                   else {
                     failed++;
-                    if (exceptions.length < 5000) {
+                    if (isExportAll || exceptions.length < 5000) {
                       const idealSpec = h.classifyRackSpecByCubicFeet(recTotalCf);
 
                       let targetObjs = [];
@@ -799,10 +824,13 @@ module.exports = function mountAuditRoutes(router, db, h) {
                   floorStats[fKey].total++;
                   if (isOk) floorStats[fKey].passed++; else floorStats[fKey].failed++;
 
-                  const cKey = rec.cat_name || '未分類';
-                  if (!catStats[cKey]) catStats[cKey] = { label: cKey, total: 0, passed: 0, failed: 0 };
-                  catStats[cKey].total++;
-                  if (isOk) catStats[cKey].passed++; else catStats[cKey].failed++;
+                  // 【11】統計表排除 #N/A 大區（明細仍保留可查）
+                  const cKey = String(rec.cat_name || '未分類').trim();
+                  if (cKey && cKey.toUpperCase() !== '#N/A') {
+                    if (!catStats[cKey]) catStats[cKey] = { label: cKey, total: 0, passed: 0, failed: 0 };
+                    catStats[cKey].total++;
+                    if (isOk) catStats[cKey].passed++; else catStats[cKey].failed++;
+                  }
 
                   tierStats[salesTier].total++;
                   if (isOk) tierStats[salesTier].passed++; else tierStats[salesTier].failed++;
@@ -813,7 +841,6 @@ module.exports = function mountAuditRoutes(router, db, h) {
                   }
                 });
 
-                // 將不重複 SKU Set 轉為陣列供前端做分區/分層精準去重對帳
                 Object.entries(byXRowSkuSets).forEach(([k, sets]) => {
                   byXRow[k].skus = Array.from(sets.all);
                   byXRow[k].layerSkus = {};
@@ -854,10 +881,13 @@ module.exports = function mountAuditRoutes(router, db, h) {
                   summary: {
                     total: totalCount,
                     audited,
+                    unAuditedCount,
                     passed,
+                    auditedPassed,
                     failed,
                     fifoMixedBins: fifoMixedBinSet.size,
-                    accuracyPct: totalCount > 0 ? Number(((passed / totalCount) * 100).toFixed(2)) : 0
+                    accuracyPct: totalCount > 0 ? Number(((passed / totalCount) * 100).toFixed(2)) : 0,
+                    accuracyFormulaNote: `口徑 B：總筆數 ${totalCount.toLocaleString()} 為分母（合格 ${passed.toLocaleString()} 含未設規則免稽核 ${unAuditedCount.toLocaleString()} 筆視同合格）`
                   },
                   byTrade: toArr(tradeStats),
                   byFloor: toArr(floorStats),
@@ -866,10 +896,11 @@ module.exports = function mountAuditRoutes(router, db, h) {
                   byZoneRole,
                   byXRow,
                   bySlot,
-                  exceptions
+                  exceptions,
+                  unAudited
                 };
 
-                h.setCachedReport(activeMode, reportPayload);
+                if (!isExportAll) h.setCachedReport(activeMode, reportPayload);
                 res.json(reportPayload);
               }, force);
             });
@@ -877,5 +908,30 @@ module.exports = function mountAuditRoutes(router, db, h) {
         });
       });
     });
+  });
+
+  // 6.5 匯出全部未稽核明細 CSV（不受 5,000 筆畫面顯示限制）
+  router.get('/audit/export-unaudited', (req, res) => {
+    req.query.export = '1';
+    const origJson = res.json.bind(res);
+    res.json = (payload) => {
+      if (!payload || !payload.success) return origJson(payload);
+      const rows = payload.unAudited || [];
+      const headers = ['未稽核原因', '樓層', '區域', '儲位', '商品ID', '商品名稱', '借/採', '大區碼', '大區名', '小區碼', '小區名', '數量(PCS)', '總才數', '月銷量', '銷量級距', '配對規則名稱'];
+      const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const csvLines = [headers.join(',')];
+      rows.forEach(r => {
+        csvLines.push([
+          esc(r.un_audit_reason), esc(r.floor), esc(r.area), esc(r.bin_code),
+          esc(r.sku_id), esc(r.sku_name), esc(r.trade_type), esc(r.cat_code),
+          esc(r.cat_name), esc(r.zone_id), esc(r.zone_name), r.qty,
+          r.total_cubic_feet, r.monthly_sales, esc(r.sales_tier), esc(r.matched_rule_name)
+        ].join(','));
+      });
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="unaudited_records_all.csv"');
+      res.send('\uFEFF' + csvLines.join('\n'));
+    };
+    router.handle({ ...req, url: '/audit/report', path: '/audit/report' }, res, () => {});
   });
 };
