@@ -374,7 +374,7 @@ module.exports = function mountSimRoutes(router, db, h) {
     });
   });
 
-  // 9. 模擬多筆訂單購買（全樓層：先確認商品位置 → 依手繪主路線 order 排序 → 再挑對應電梯 → 全樓層走手繪路網）
+  // 9. 模擬多筆訂單購買
   router.post('/simulate-order', (req, res) => {
     h.ensureTables(() => {
       h.getModeSettings((settings) => {
@@ -618,7 +618,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                 return { floor: fl, area: zKey, x: idx * 60 + 28.0, y: 12.0 };
               };
 
-              // ===== 建立「全樓層」手繪路網索引與最短路徑圖論引擎 =====
               const floorGraphCache = new Map();
               const getFloorRouteEngine = (fl) => {
                 if (floorGraphCache.has(fl)) return floorGraphCache.get(fl);
@@ -861,7 +860,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                   });
                 }
 
-                // 7F 排序：優先依手繪主路線累積里程
                 const engine7F = getFloorRouteEngine('7F');
                 const items7F = locatedItems
                   .filter(it => it.loc.floor === '7F')
@@ -878,7 +876,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                   pushWalkStep(ordIdx, ord.orderNo, it.loc, `📦 [${ord.orderNo}] 7F 揀貨 (${idx + 1}/${items7F.length})${aisleHint}：${it.bin_code}｜${it.sku_name} ×${it.order_qty}${it.isSplit ? ' [拆單補撿]' : ''}${it.isVirtualMoved ? ' [✨虛擬前移]' : ''}`, it, pickSecPerItem);
                 });
 
-                // 跨樓層：只依 floor 分組（杜絕 8F→7F→8F 來回跳）
                 const otherItems = locatedItems.filter(it => it.loc.floor !== '7F');
                 const floorGroupMap = new Map();
                 otherItems.forEach(it => {
@@ -888,7 +885,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                 });
 
                 floorGroupMap.forEach((groupList, flKey) => {
-                  // 關鍵修正：先依手繪主路線順序排序商品，再依第 1 順位商品決定要搭哪一座電梯
                   const flEngine = getFloorRouteEngine(flKey);
                   groupList.forEach(it => { it.routeProgress = flEngine.getRouteProgress(it.loc); });
                   groupList.sort((a, b) => {
@@ -965,7 +961,7 @@ module.exports = function mountSimRoutes(router, db, h) {
     });
   });
 
-  // 10. 黃金區域最佳化配置建議（T1~T4 嚴格對應 A/B/C/D 月銷門檻 ＋ 儲位類型快照健康度 ＋ 平均月銷）
+  // 10. 黃金區域最佳化配置建議（T1~T4 往返總秒數統一門檻 × A/B/C/D 月銷門檻 × 快照健康度折減 × 平均月銷）
   router.get('/golden-zone-plan', (req, res) => {
     h.ensureTables(() => {
       h.getModeSettings((settings) => {
@@ -1087,26 +1083,33 @@ module.exports = function mountSimRoutes(router, db, h) {
                 ];
                 const tierMap = new Map(tierMeta.map(m => [m.id, { ...m, rawCapCf: 0, capacityCf: 0, usedCf: 0, typeBuckets: new Map() }]));
 
-                // 對齊圖五：T1 不含 7F-C；T2 包含 7F-A 的 AGV 層架
+                // 統一採「往返總秒數」口徑（與平面圖 calcNodeMotionMetrics 一致）
                 const getRuleEstSec = (r) => {
                   const fl = String(r.floor || '7F').trim();
                   const ar = String(r.area || 'B').trim().toUpperCase();
                   const st = String(r.storage_type || '').trim();
-                  const elev = h.getFloorElevatorSec(fl, settings) * (fl.startsWith('7F') ? 0 : 2);
-                  if (r.round_trip_sec > 0) return r.round_trip_sec;
-                  if (r.walk_distance_m > 0) return Math.round(r.walk_distance_m / walkSpeedMps + elev);
+                  const elevRoundTrip = fl.startsWith('7F') ? 0 : h.getFloorElevatorSec(fl, settings) * 2;
+                  const dwellSec = 10; // 與平面圖預設出貨停留時間一致
+
+                  if (r.round_trip_sec > 0) return Math.round(r.round_trip_sec);
+                  if (r.walk_distance_m > 0) {
+                    return Math.round(r.walk_distance_m / walkSpeedMps + elevRoundTrip + dwellSec);
+                  }
 
                   if (fl.startsWith('7F')) {
                     if (ar === 'B') return Math.round(t1Max * 0.7); // T1
                     if (ar === 'A') {
-                      if (st.includes('AGV')) return Math.round(t1Max + (t2Max - t1Max) * 0.45); // T2 AGV層架
-                      return Math.round(t1Max + (t2Max - t1Max) * 0.65); // T2
+                      return st.includes('AGV')
+                        ? Math.round(t1Max + (t2Max - t1Max) * 0.45) // T2 AGV層架
+                        : Math.round(t1Max + (t2Max - t1Max) * 0.65);
                     }
                     if (ar === 'C') return Math.round(t1Max + (t2Max - t1Max) * 0.85); // T2（不進 T1）
                     return Math.round(t2Max + (t3Max - t2Max) * 0.5); // 7F-D 進 T3
                   }
-                  const baseDist = (fl.startsWith('6F') || fl.startsWith('8F')) ? 140 : 190;
-                  return Math.round(baseDist / walkSpeedMps + elev);
+
+                  // 跨樓層 (6F/8F/4F/3F/2F) 採貼近平面圖實測的往返距離估算 + 電梯往返時間，確保正確歸入 T4
+                  const estRoundTripM = (fl.startsWith('6F') || fl.startsWith('8F')) ? 480 : 600;
+                  return Math.round(estRoundTripM / walkSpeedMps + elevRoundTrip + dwellSec);
                 };
 
                 rules.forEach(r => {
