@@ -22,6 +22,7 @@
       <div class="kpi-box">
         <div class="kpi-lbl">🔥 爆品誤放純庫區</div>
         <div class="kpi-num text-green">{{ (aiReport.kpis?.hotInStorageCount || 0).toLocaleString() }} 筆</div>
+        <div class="text-dim" style="font-size: 10px; margin-top: 2px;">僅統計純庫區(STORAGE)之A/B級；只需補移保留天數量</div>
       </div>
     </div>
 
@@ -38,7 +39,7 @@
     </div>
 
     <div class="panel-card" style="flex-shrink: 0; max-height: 270px;">
-      <div class="panel-head">🏢 各樓層建立總才數、儲格佔用率與實際存放總覽</div>
+      <div class="panel-head">🏢 各樓層「儲格佔用率」與「才數健康度（才數使用率）」總覽（儲格依明細即時去重）</div>
       <div class="table-scroll">
         <table class="dark-table">
           <thead>
@@ -46,12 +47,12 @@
               <th>樓層</th>
               <th>建立總儲格數</th>
               <th>建立總才數</th>
-              <th>目前已用儲位</th>
+              <th>目前已用儲格</th>
               <th>儲格佔用率</th>
               <th>存放品項數 (SKU)</th>
               <th>存放 PCS 數</th>
               <th>實際存放總才數</th>
-              <th>才數使用率</th>
+              <th>才數使用率(滿度)</th>
             </tr>
           </thead>
           <tbody>
@@ -81,20 +82,10 @@
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
           <span>🗂️ 類別定義複合條件分析：</span>
           <div class="sub-tabs">
-            <button
-              type="button"
-              class="sub-tab-btn"
-              :class="{ active: aiZoneView === 'BIG' }"
-              @click="aiZoneView = 'BIG'"
-            >
+            <button type="button" class="sub-tab-btn" :class="{ active: aiZoneView === 'BIG' }" @click="aiZoneView = 'BIG'">
               📦 大區 × 材積 ({{ filteredBigZones.length }} 組)
             </button>
-            <button
-              type="button"
-              class="sub-tab-btn"
-              :class="{ active: aiZoneView === 'SMALL' }"
-              @click="aiZoneView = 'SMALL'"
-            >
+            <button type="button" class="sub-tab-btn" :class="{ active: aiZoneView === 'SMALL' }" @click="aiZoneView = 'SMALL'">
               🔎 小區 × 材積 ({{ filteredSmallZones.length }} 組)
             </button>
           </div>
@@ -107,16 +98,8 @@
             <el-option label="大材積" value="大材積" />
             <el-option label="超大材" value="超大材" />
           </el-select>
-          <el-checkbox v-model="aiOnlyHasStock" size="mini" border>
-            僅顯示有庫存
-          </el-checkbox>
-          <el-input
-            v-model="aiZoneKeyword"
-            size="mini"
-            placeholder="搜尋大區編/大區名/區編/區名/樓層..."
-            style="width: 215px;"
-            clearable
-          />
+          <el-checkbox v-model="aiOnlyHasStock" size="mini" border>僅顯示有庫存</el-checkbox>
+          <el-input v-model="aiZoneKeyword" size="mini" placeholder="搜尋大區編/大區名/區編/區名/樓層..." style="width: 215px;" clearable />
         </div>
       </div>
 
@@ -124,15 +107,8 @@
         <table class="dark-table">
           <thead>
             <tr>
-              <th>大區編</th>
-              <th>大區名</th>
-              <th>材積判斷</th>
-              <th>類別定義設定樓層</th>
-              <th>實際主力樓層</th>
-              <th>品項數 (SKU)</th>
-              <th>存放 PCS 數</th>
-              <th>存放總才數</th>
-              <th>跨樓層錯位才數</th>
+              <th>大區編</th><th>大區名</th><th>材積判斷</th><th>類別定義設定樓層</th><th>實際主力樓層</th>
+              <th>品項數 (SKU)</th><th>存放 PCS 數</th><th>存放總才數</th><th>跨樓層錯位才數</th>
             </tr>
           </thead>
           <tbody>
@@ -145,9 +121,7 @@
               <td>{{ bz.skuCount.toLocaleString() }}</td>
               <td>{{ bz.pcs.toLocaleString() }}</td>
               <td class="text-green font-bold">{{ bz.totalCf.toLocaleString() }} 才</td>
-              <td :class="bz.mismatchedCf > 0 ? 'text-red font-bold' : 'text-dim'">
-                {{ bz.mismatchedCf > 0 ? bz.mismatchedCf.toLocaleString() + ' 才' : '0' }}
-              </td>
+              <td :class="bz.mismatchedCf > 0 ? 'text-red font-bold' : 'text-dim'">{{ bz.mismatchedCf > 0 ? bz.mismatchedCf.toLocaleString() + ' 才' : '0' }}</td>
             </tr>
           </tbody>
         </table>
@@ -157,16 +131,8 @@
         <table class="dark-table">
           <thead>
             <tr>
-              <th>區編 (小區)</th>
-              <th>區名</th>
-              <th>所屬大區</th>
-              <th>材積判斷</th>
-              <th>類別定義設定樓層</th>
-              <th>實際主力樓層</th>
-              <th>品項數 (SKU)</th>
-              <th>存放 PCS 數</th>
-              <th>存放總才數</th>
-              <th>跨樓層錯位才數</th>
+              <th>區編 (小區)</th><th>區名</th><th>所屬大區</th><th>材積判斷</th><th>類別定義設定樓層</th>
+              <th>實際主力樓層</th><th>品項數 (SKU)</th><th>存放 PCS 數</th><th>存放總才數</th><th>跨樓層錯位才數</th>
             </tr>
           </thead>
           <tbody>
@@ -180,9 +146,7 @@
               <td>{{ sz.skuCount.toLocaleString() }}</td>
               <td>{{ sz.pcs.toLocaleString() }}</td>
               <td class="text-green font-bold">{{ sz.totalCf.toLocaleString() }} 才</td>
-              <td :class="sz.mismatchedCf > 0 ? 'text-red font-bold' : 'text-dim'">
-                {{ sz.mismatchedCf > 0 ? sz.mismatchedCf.toLocaleString() + ' 才' : '0' }}
-              </td>
+              <td :class="sz.mismatchedCf > 0 ? 'text-red font-bold' : 'text-dim'">{{ sz.mismatchedCf > 0 ? sz.mismatchedCf.toLocaleString() + ' 才' : '0' }}</td>
             </tr>
           </tbody>
         </table>
@@ -247,48 +211,18 @@ export default {
 .highlight-kpi { border-color: #38bdf8; background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%); }
 .kpi-lbl { font-size: 12px; color: #94a3b8; margin-bottom: 4px; }
 .kpi-num { font-size: 22px; font-weight: 800; }
-
 .panel-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
 .panel-head { background: #0f172a; padding: 7px 12px; font-size: 13px; font-weight: bold; border-bottom: 1px solid #334155; flex-shrink: 0; }
 .row-between { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
 .sub-tabs { display: inline-flex; background: #0f172a; padding: 3px; border-radius: 6px; border: 1px solid #334155; gap: 4px; }
 .sub-tab-btn { background: transparent; border: none; color: #cbd5e1; font-size: 12px; font-weight: bold; padding: 5px 11px; border-radius: 5px; cursor: pointer; }
 .sub-tab-btn.active { background: #2563eb; color: #ffffff; }
-
 .table-scroll { flex: 1; overflow: auto; }
 .dark-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.dark-table th {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  background: #0f172a;
-  color: #cbd5e1;
-  padding: 8px 6px;
-  border-bottom: 1px solid #475569;
-  border-right: 1px solid #334155;
-  white-space: nowrap;
-}
+.dark-table th { position: sticky; top: 0; z-index: 10; background: #0f172a; color: #cbd5e1; padding: 8px 6px; border-bottom: 1px solid #475569; border-right: 1px solid #334155; white-space: nowrap; }
 .dark-table td { padding: 6px 8px; border-bottom: 1px solid #334155; border-right: 1px solid #334155; text-align: center; }
 .dark-table tbody tr:hover td { background: rgba(56, 189, 248, 0.08); }
 .text-left { text-align: left !important; }
-
-.vol-pill {
-  display: inline-block;
-  background: rgba(45, 212, 191, 0.16);
-  border: 1px solid rgba(45, 212, 191, 0.4);
-  color: #5eead4;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 11px;
-  font-weight: bold;
-  white-space: nowrap;
-}
-
-.text-blue { color: #38bdf8; }
-.text-purple { color: #c084fc; }
-.text-green { color: #4ade80; }
-.text-yellow { color: #facc15; }
-.text-red { color: #f87171; }
-.text-dim { color: #94a3b8; }
-.font-bold { font-weight: bold; }
+.vol-pill { display: inline-block; background: rgba(45, 212, 191, 0.16); border: 1px solid rgba(45, 212, 191, 0.4); color: #5eead4; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: bold; white-space: nowrap; }
+.text-blue { color: #38bdf8; } .text-purple { color: #c084fc; } .text-green { color: #4ade80; } .text-yellow { color: #facc15; } .text-red { color: #f87171; } .text-dim { color: #94a3b8; } .font-bold { font-weight: bold; }
 </style>

@@ -1012,7 +1012,7 @@ module.exports = function mountSimRoutes(router, db, h) {
     });
   });
 
-  // 10. 黃金區域最佳化配置建議（T1~T4 往返總秒數統一門檻 × A/B/C/D 月銷門檻 × 快照健康度折減 × 平均月銷 × 保留天數/PCS）
+  // 10. 黃金區域最佳化配置建議（排除純庫區 STORAGE，僅統計撿貨區，並回傳 T1~T4 需求才數與缺口）
   router.get('/golden-zone-plan', (req, res) => {
     h.ensureTables(() => {
       h.getModeSettings((settings) => {
@@ -1170,8 +1170,9 @@ module.exports = function mountSimRoutes(router, db, h) {
                   return Math.round(estRoundTripM / walkSpeedMps + elevRoundTrip + dwellSec);
                 };
 
+                // 只統計「撿貨區 (PICK / BOTH)」，排除 CLOSED、1F 以及純庫區 STORAGE
                 rules.forEach(r => {
-                  if (r.zone_role === 'CLOSED' || String(r.floor).startsWith('1F')) return;
+                  if (r.zone_role === 'CLOSED' || r.zone_role === 'STORAGE' || String(r.floor).startsWith('1F')) return;
                   const estSec = getRuleEstSec(r);
                   const tierId = estSec < t1Max ? 'T1' : (estSec < t2Max ? 'T2' : (estSec < t3Max ? 'T3' : 'T4'));
                   const tBucket = tierMap.get(tierId);
@@ -1270,6 +1271,13 @@ module.exports = function mountSimRoutes(router, db, h) {
                     };
                   }).sort((a, b) => b.capacityCf - a.capacityCf);
 
+                  const tierDemandCf = Math.round(
+                    demandGroups
+                      .filter(dg => dg.itemTier === t.id)
+                      .reduce((s, dg) => s + Number(dg.totalCf || 0), 0)
+                  );
+                  const surplusCf = Math.round(t.capacityCf - tierDemandCf);
+
                   return {
                     id: t.id,
                     title: t.title,
@@ -1278,6 +1286,9 @@ module.exports = function mountSimRoutes(router, db, h) {
                     rawCapacityCf: Math.round(t.rawCapCf),
                     capacityCf: Math.round(t.capacityCf),
                     usedCf: Math.round(t.usedCf),
+                    demandCf: tierDemandCf,
+                    surplusCf,
+                    isShortage: surplusCf < 0,
                     utilizationPct: t.capacityCf > 0 ? Math.min(100, Math.round((t.usedCf / t.capacityCf) * 100)) : 0,
                     storageTypes
                   };

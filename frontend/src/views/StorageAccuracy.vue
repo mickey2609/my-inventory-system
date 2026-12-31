@@ -21,13 +21,13 @@
         >
           <el-option label="📊 準確率儀表板與異常清單" value="dashboard" />
           <el-option label="🤖 AI 儲位健檢（大區/小區分析）" value="ai_diagnosis" />
-          <el-option label="🧠 三模式揀貨動線與找貨分析" value="sim_MODES" />
+          <el-option label="🧠 三模式撿貨動線評估" value="sim_MODES" />
           <el-option label="🗺️ 樓層儲位平面配置圖" value="floorplan" />
           <el-option v-if="isSysAdmin" :label="`⚙️ 儲位規則總表 (${rules.length} 條)`" value="rules" />
           <el-option v-if="isSysAdmin" label="🛠️ 參數設定（出發/出貨/電梯/格數）" value="settings" />
           <el-option label="🎬 模擬下單＋動態路線" value="sim_ROUTE" />
-          <el-option label="🗺️ 黃金區域配置建議" value="sim_GOLDEN" />
-          <el-option label="📊 銷量級距與移庫表" value="sim_STATS" />
+          <el-option label="🌟 黃金區域配置建議" value="sim_GOLDEN" />
+          <el-option label="📈 銷量級距與優先調整表" value="sim_STATS" />
         </el-select>
       </div>
 
@@ -98,10 +98,7 @@ export default {
         username: '',
         role: ''
       },
-
-      // 各樓層各分區（撿貨區／庫區獨立）防異動鎖定狀態表：{ '6F-B': true, '6F-B-STORAGE': false, ... }
       zoneLocks: {},
-
       modeSettings: {
         mode: 'CAT_TRADE',
         tierA_min: 50,
@@ -110,6 +107,14 @@ export default {
         health_low_max: 40,
         health_tight_min: 85,
         health_overload_min: 100,
+        pick_keep_mode_t1: 'DAYS',
+        pick_keep_val_t1: 14,
+        pick_keep_mode_t2: 'DAYS',
+        pick_keep_val_t2: 7,
+        pick_keep_mode_t3: 'DAYS',
+        pick_keep_val_t3: 3,
+        pick_keep_mode_t4: 'PCS',
+        pick_keep_val_t4: 2,
         sku_groups: [
           { name: '商品ID溫度區', skus: [] },
           { name: '商品ID貴重區', skus: [] },
@@ -117,24 +122,20 @@ export default {
           { name: '商品ID清倉區', skus: [] }
         ]
       },
-
       lookupOptions: Object.freeze({
         skus: [],
         zones: [],
         categories: []
       }),
-
       unitCfCatalog: Object.freeze({
         exactMap: {},
         floorTypeMap: {},
         globalTypeMap: {}
       }),
-
       rules: Object.freeze([]),
-
       report: Object.freeze({
         hasData: false,
-        summary: { total: 0, audited: 0, passed: 0, failed: 0, fifoMixedBins: 0, accuracyPct: 0 },
+        summary: { total: 0, audited: 0, unAuditedCount: 0, passed: 0, auditedPassed: 0, failed: 0, fifoMixedBins: 0, accuracyPct: 0, accuracyFormulaNote: '' },
         byTrade: [],
         byFloor: [],
         byCategory: [],
@@ -142,9 +143,9 @@ export default {
         byZoneRole: [],
         byXRow: {},
         bySlot: {},
-        exceptions: []
+        exceptions: [],
+        unAudited: []
       }),
-
       aiLoading: false,
       aiReport: Object.freeze({
         hasData: false,
