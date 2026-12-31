@@ -430,20 +430,44 @@ module.exports = function mountSimRoutes(router, db, h) {
               { mode: 'CAT_SALES_TRADE', name: '模式 3：大區 + 月銷 + 借採（黃金平衡模式）', walkDistanceIndex: hybridKm, totalHours: hybridHours, walkUnit: 'km / 月', walkSavingPct: currentTotalMeters > 0 ? Number((((currentTotalMeters - hybridMeters) / currentTotalMeters) * 100).toFixed(1)) : 0, savedKm: Number(Math.max(0, currentKm - hybridKm).toFixed(1)), savedHours: Number(Math.max(0, currentHours - hybridSeconds / 3600).toFixed(1)), goldenHotPct: Math.min(92, Math.max(currentHotRatio + 15, 78)), findEaseScore: Math.min(95, Math.max(82, Math.round(98 - avgCatFloors * 3.0))), moveEffortLevel: `中（僅需將遠端 2F~4F 的 A/B 爆品前移約 ${Math.min(35, Math.round(misallocatedHotRatio * 0.45))}%）`, pros: '保留「大區＋借採」找貨直覺，將 D級滯銷品放 T4、爆品集中「撿貨區」前段', cons: '規則設定需同時維護大區、月銷級距與區域用途', recommended: true }
             ];
 
-            const topMoveCandidates = enrichedRecords
+            // 先找出已經在黃金撿貨區（PICK/BOTH）有儲位的 SKU，避免將其純庫區備庫誤報為「未放撿貨區」
+            const skuHasGoldenPick = new Set();
+            enrichedRecords.forEach(r => {
+              if ((r.zoneRole === 'PICK' || r.zoneRole === 'BOTH') && r.isGolden && r.sku_id) {
+                skuHasGoldenPick.add(String(r.sku_id).trim());
+              }
+            });
+
+            const sortedCandidates = enrichedRecords
               .map(r => {
                 const tier = h.classifySalesTier(r.monthly_sales, settings);
                 const keepPlan = calcPickKeepTarget(tier, r.monthly_sales, settings);
+                const skuId = String(r.sku_id || '').trim();
                 let moveReason = '';
-                if (r.zoneRole === 'CLOSED') moveReason = '🚫 位於「關閉中」區域，需立即清空移出';
-                else if (r.zoneRole === 'STORAGE' && (tier === 'A' || tier === 'B')) moveReason = `📦 爆品誤放純「庫區」，建議優先調整${keepPlan.desc}至撿貨區`;
-                else if ((tier === 'A' || tier === 'B') && !r.isGolden) moveReason = `🔥 爆品未放在黃金撿貨區，建議優先調整${keepPlan.desc}前移縮短動線`;
-                else if ((tier === 'A' || tier === 'B') && r.roundTripM >= 165) moveReason = `🚶 爆品位於遠端低樓層，建議優先調整${keepPlan.desc}拉回黃金區`;
+                if (r.zoneRole === 'CLOSED') {
+                  moveReason = '🚫 位於「關閉中」區域，需立即清空移出';
+                } else if (r.zoneRole === 'STORAGE' && (tier === 'A' || tier === 'B') && !skuHasGoldenPick.has(skuId)) {
+                  moveReason = `📦 爆品誤放純「庫區」（黃金撿貨區無儲位），建議優先調整${keepPlan.desc}至撿貨區`;
+                } else if ((tier === 'A' || tier === 'B') && !r.isGolden && r.zoneRole !== 'STORAGE') {
+                  moveReason = `🔥 爆品未放在黃金撿貨區，建議優先調整${keepPlan.desc}前移縮短動線`;
+                } else if ((tier === 'A' || tier === 'B') && r.roundTripM >= 165 && r.zoneRole !== 'STORAGE') {
+                  moveReason = `🚶 爆品位於遠端低樓層，建議優先調整${keepPlan.desc}拉回黃金區`;
+                }
                 return { ...r, sales_tier: tier, zone_role_label: h.formatZoneRoleLabel(r.zoneRole), moveReason, pickKeepDesc: keepPlan.desc };
               })
               .filter(r => r.moveReason !== '')
-              .sort((a, b) => (a.zoneRole === 'CLOSED' ? -1 : 1) - (b.zoneRole === 'CLOSED' ? -1 : 1) || Number(b.monthly_sales || 0) - Number(a.monthly_sales || 0))
-              .slice(0, 15);
+              .sort((a, b) => (a.zoneRole === 'CLOSED' ? -1 : 1) - (b.zoneRole === 'CLOSED' ? -1 : 1) || Number(b.monthly_sales || 0) - Number(a.monthly_sales || 0));
+
+            // 依商品ID去重：每款商品只保留最急需調整的一筆，避免同一款商品霸佔 Top 15
+            const seenMoveSku = new Set();
+            const topMoveCandidates = [];
+            for (const item of sortedCandidates) {
+              const skuKey = String(item.sku_id || '').trim();
+              if (!skuKey || seenMoveSku.has(skuKey)) continue;
+              seenMoveSku.add(skuKey);
+              topMoveCandidates.push(item);
+              if (topMoveCandidates.length >= 15) break;
+            }
 
             res.json({ success: true, hasData: true, settings, totalRecords: records.length, closedZoneStockCount, hotInStorageOnlyCount, totalPickFrequency, tierDistribution: Object.values(tierDistribution), categoryTierStats, zoneTierStats, modesComparison, topMoveCandidates });
           });

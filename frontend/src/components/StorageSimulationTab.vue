@@ -7,35 +7,25 @@
     </div>
 
     <template v-else>
-      <!-- 三模式評估面板（在 sim_MODES 時預設展開，其餘分頁可收合） -->
-      <div class="modes-compact-wrapper">
-        <div class="modes-compact-header" :class="{ 'is-collapsed': !isModesExpanded }">
+      <!-- 僅在 subView === 'MODES' 時顯示三模式評估面板，避免與其他分頁重複 -->
+      <div v-if="subView === 'MODES'" class="modes-compact-wrapper">
+        <div class="modes-compact-header">
           <div class="mch-left">
             <span class="mch-title">🧠 三模式撿貨動線評估</span>
             <span class="mch-sub">（時間含跨樓層電梯往返固定秒數，非純步行時間）</span>
           </div>
           <div class="mch-actions">
             <el-button
-              v-if="isModesExpanded"
               size="mini"
               type="text"
               @click="showModeDetails = !showModeDetails"
             >
               {{ showModeDetails ? '▲ 收合優缺點' : '▼ 展開優缺點' }}
             </el-button>
-            <el-button
-              v-if="subView !== 'MODES'"
-              size="mini"
-              type="primary"
-              plain
-              @click="showModesPanel = !showModesPanel"
-            >
-              {{ showModesPanel ? '▲ 收合模式評估' : '▼ 展開模式評估' }}
-            </el-button>
           </div>
         </div>
 
-        <div v-show="isModesExpanded" class="sim-modes-grid">
+        <div class="sim-modes-grid">
           <div
             v-for="m in simData.modesComparison"
             :key="m.mode"
@@ -82,7 +72,6 @@
               </div>
             </div>
 
-            <!-- 修正：移除 || subView === 'MODES'，讓收合/展開按鈕可正常運作 -->
             <div v-if="showModeDetails" class="sim-desc-box">
               <div><strong>📦 調整成本：</strong><span class="text-yellow">{{ m.moveEffortLevel }}</span></div>
               <div><strong class="text-green">✅ 優勢：</strong>{{ m.pros }}</div>
@@ -178,7 +167,7 @@
         </div>
       </div>
 
-      <!-- 非 MODES 模式時顯示原本的 PickRouteSimulator -->
+      <!-- 非 MODES 模式時顯示 PickRouteSimulator -->
       <PickRouteSimulator v-else :simData="simData" :subView="subView" />
     </template>
   </div>
@@ -201,7 +190,6 @@ export default {
   data() {
     return {
       simLoading: false,
-      showModesPanel: false,
       showModeDetails: true,
       monthlyHoursPerHead: 168,
       simData: {
@@ -213,9 +201,6 @@ export default {
     }
   },
   computed: {
-    isModesExpanded() {
-      return this.subView === 'MODES' || this.showModesPanel
-    },
     comparisonRows() {
       const list = this.simData.modesComparison || []
       if (list.length === 0) return []
@@ -261,7 +246,6 @@ export default {
 .empty-guide-card { background: #1e293b; border: 1px dashed #475569; border-radius: 8px; padding: 40px 20px; text-align: center; color: #cbd5e1; }
 .modes-compact-wrapper { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 8px 12px; flex-shrink: 0; }
 .modes-compact-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-.modes-compact-header.is-collapsed { margin-bottom: 0; }
 .mch-actions { display: flex; align-items: center; gap: 8px; }
 .mch-title { font-size: 13.5px; font-weight: bold; color: #f8fafc; }
 .mch-sub { font-size: 11px; color: #94a3b8; margin-left: 6px; }

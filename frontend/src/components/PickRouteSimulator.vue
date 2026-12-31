@@ -451,6 +451,32 @@
 
     <!-- ==================== 視角 3：月銷量級距與優先移庫建議表 ==================== -->
     <div v-else class="stats-workspace">
+      <!-- 1. 優先移庫建議移到最上方，免下滑即可直接檢視 -->
+      <div class="panel-card">
+        <div class="panel-head">🚀 優先移庫建議：關閉中殘留庫存 / 庫區爆品 / 遠端爆品（已依商品ID去重｜Top 15）</div>
+        <div class="table-scroll" style="max-height: 320px;">
+          <table class="dark-table">
+            <thead>
+              <tr><th>商品ID</th><th>商品名稱</th><th>月銷量</th><th>目前樓層/儲位</th><th>目前用途</th><th>往返距離</th><th>往返時間</th><th>優先處置建議</th></tr>
+            </thead>
+            <tbody>
+              <tr v-if="!simData.topMoveCandidates || simData.topMoveCandidates.length === 0"><td colspan="8" class="empty-td">🎉 目前無關閉中殘留庫存或急需前移的爆品！</td></tr>
+              <tr v-for="(c, i) in simData.topMoveCandidates" :key="c.sku_id + '-' + i">
+                <td class="text-blue font-bold clickable-sku" @click="$copySkuId(c.sku_id)">{{ c.sku_id }}</td>
+                <td class="text-left clickable-prod-name" @click="$openProductWeb(c.sku_id)">{{ c.sku_name }}</td>
+                <td class="text-yellow font-bold">{{ c.monthly_sales }}</td>
+                <td class="text-red font-bold">{{ c.floor }} / {{ c.bin_code }}</td>
+                <td><span class="role-pill" :class="`role-${c.zoneRole}`">{{ c.zone_role_label }}</span></td>
+                <td class="text-yellow font-bold">{{ c.roundTripM }} m</td>
+                <td class="text-blue font-bold">{{ c.roundTripTimeLabel || '-' }}</td>
+                <td class="text-left text-green">{{ c.moveReason }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 2. 現況 80 庫月銷量級距與黃金區位佔比分析 -->
       <div class="panel-card">
         <div class="panel-head">📊 現況 80 庫月銷量級距與黃金區位佔比分析</div>
         <div class="table-scroll">
@@ -475,6 +501,7 @@
         </div>
       </div>
 
+      <!-- 3. 類別 × 銷量級距精算 -->
       <div class="panel-card">
         <div class="panel-head" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
@@ -513,30 +540,6 @@
                 <td class="text-blue font-bold">{{ row.sharedSmallSlots.toLocaleString() }}</td>
                 <td class="text-green font-bold">{{ row.heavySlots.toLocaleString() }}</td>
                 <td style="font-size: 13px;"><strong class="text-orange">{{ row.totalRecommendedSlots.toLocaleString() }} 格</strong></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="panel-card">
-        <div class="panel-head">🚀 優先移庫建議：關閉中殘留庫存 / 庫區爆品 / 遠端爆品（Top 15）</div>
-        <div class="table-scroll">
-          <table class="dark-table">
-            <thead>
-              <tr><th>商品ID</th><th>商品名稱</th><th>月銷量</th><th>目前樓層/儲位</th><th>目前用途</th><th>往返距離</th><th>往返時間</th><th>優先處置建議</th></tr>
-            </thead>
-            <tbody>
-              <tr v-if="!simData.topMoveCandidates || simData.topMoveCandidates.length === 0"><td colspan="8" class="empty-td">🎉 目前無關閉中殘留庫存或急需前移的爆品！</td></tr>
-              <tr v-for="(c, i) in simData.topMoveCandidates" :key="i">
-                <td class="text-blue font-bold clickable-sku" @click="$copySkuId(c.sku_id)">{{ c.sku_id }}</td>
-                <td class="text-left clickable-prod-name" @click="$openProductWeb(c.sku_id)">{{ c.sku_name }}</td>
-                <td class="text-yellow font-bold">{{ c.monthly_sales }}</td>
-                <td class="text-red font-bold">{{ c.floor }} / {{ c.bin_code }}</td>
-                <td><span class="role-pill" :class="`role-${c.zoneRole}`">{{ c.zone_role_label }}</span></td>
-                <td class="text-yellow font-bold">{{ c.roundTripM }} m</td>
-                <td class="text-blue font-bold">{{ c.roundTripTimeLabel || '-' }}</td>
-                <td class="text-left text-green">{{ c.moveReason }}</td>
               </tr>
             </tbody>
           </table>
