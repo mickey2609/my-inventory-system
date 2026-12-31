@@ -273,7 +273,7 @@
           :total="filteredRules.length"
           :current-page="rulePage"
           :page-size="rulePageSize"
-          :page-sizes="[30, 50, 100]"
+          :page-sizes="[50, 100, 200, 500]"
           @current-change="val => rulePage = val"
           @size-change="val => { rulePageSize = val; rulePage = 1; }"
         />
@@ -967,7 +967,7 @@ export default {
       ruleRoleFilter: [],
       ruleKeyword: '',
       rulePage: 1,
-      rulePageSize: 30,
+      rulePageSize: 500,
       selectedRuleIds: [],
 
       floorOptions: ['1F', '2F東', '2F西', '3F', '4F', '6F', '7F', '8F'],

@@ -335,8 +335,12 @@
 
           <div v-if="zp.storageTypes && zp.storageTypes.length" class="gz-cat-list" style="gap: 8px; margin-top: 6px;">
             <div v-for="st in zp.storageTypes" :key="`${zp.id}-${st.locType}`" class="gz-type-block">
-              <div class="gz-type-head">
-                <span class="text-blue font-bold">🗄️ {{ st.locType }}（健康度 {{ st.healthPct }}%）</span>
+              <div
+                class="gz-type-head gz-clickable"
+                title="點擊檢視此儲位類型底下全部大區與小區明細"
+                @click="openGoldenTypeModal(zp, st)"
+              >
+                <span class="text-blue font-bold">🗄️ {{ st.locType }}（健康度 {{ st.healthPct }}%）▸</span>
                 <span class="text-yellow">{{ st.usedCf.toLocaleString() }} / {{ st.capacityCf.toLocaleString() }} 才</span>
               </div>
               <div class="text-dim" style="font-size: 10.5px; margin-bottom: 4px;">涵蓋：{{ st.zoneScope || '-' }}</div>
@@ -353,6 +357,47 @@
           <div v-else class="text-dim" style="font-size: 12px;">（此級距無符合篩選之儲位類型）</div>
         </div>
       </div>
+
+      <!-- 儲位類型 -> 全部大區明細（含小區多選篩選）彈窗 -->
+      <el-dialog v-model="goldenTypeModal.visible" :title="`${goldenTypeModal.title} — 所有大區與小區明細`" width="920px" append-to-body class="dark-dialog">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; flex-wrap: wrap;">
+          <el-select
+            v-model="goldenTypeModal.selectedZones"
+            multiple
+            collapse-tags
+            filterable
+            clearable
+            size="small"
+            placeholder="篩選小區（可多勾選，留空為全部）..."
+            style="width: 340px;"
+          >
+            <el-option
+              v-for="zOpt in goldenTypeZoneOptions"
+              :key="zOpt.zoneId"
+              :label="`${zOpt.zoneId} - ${zOpt.zoneName}`"
+              :value="zOpt.zoneId"
+            />
+          </el-select>
+          <span class="text-dim" style="font-size: 12px;">
+            共 <strong class="text-blue">{{ filteredGoldenTypeRows.length }}</strong> 筆小區配置
+          </span>
+        </div>
+        <el-table :data="filteredGoldenTypeRows" border size="small" max-height="55vh" class="dark-el-table">
+          <el-table-column prop="catLabel" label="大區" min-width="140" sortable />
+          <el-table-column prop="zoneId" label="小區編" width="85" align="center" sortable />
+          <el-table-column prop="zoneName" label="小區名稱" min-width="130" />
+          <el-table-column prop="volType" label="材積" width="76" align="center" />
+          <el-table-column prop="dominantTrade" label="借/採" width="64" align="center" />
+          <el-table-column prop="skuCount" label="SKU數" width="68" align="center" sortable />
+          <el-table-column prop="allocatedCf" label="配置才數" width="88" align="right" sortable />
+          <el-table-column prop="avgMonthlySales" label="平均月銷" width="88" align="right" sortable />
+          <el-table-column label="商品明細" width="90" align="center">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="openGoldenItemsModal(row)">查看商品</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-dialog>
 
       <!-- 大區 -> 小區 彈窗（深色底白字） -->
       <el-dialog v-model="goldenCatModal.visible" :title="`${goldenCatModal.title} — 小區清單`" width="780px" append-to-body class="dark-dialog">
@@ -372,10 +417,16 @@
         </el-table>
       </el-dialog>
 
-      <!-- 小區 -> 商品明細 彈窗（深色底白字） -->
-      <el-dialog v-model="goldenItemsModal.visible" :title="`${goldenItemsModal.title} — 商品明細`" width="920px" append-to-body class="dark-dialog">
-        <div style="display: flex; justify-content: space-between; margin-bottom: 8px; gap: 8px;">
-          <el-input v-model="goldenItemsModal.keyword" size="small" clearable placeholder="搜尋商品ID、名稱或儲位..." style="max-width: 300px;" />
+      <!-- 小區 -> 商品明細 彈窗（深色底白字，含撿貨區／庫區篩選） -->
+      <el-dialog v-model="goldenItemsModal.visible" :title="`${goldenItemsModal.title} — 商品明細`" width="960px" append-to-body class="dark-dialog">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px; flex-wrap: wrap;">
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <el-input v-model="goldenItemsModal.keyword" size="small" clearable placeholder="搜尋商品ID、名稱或儲位..." style="width: 240px;" />
+            <el-checkbox-group v-model="goldenItemsModal.roleFilter" size="small">
+              <el-checkbox label="PICK">🛒 撿貨區</el-checkbox>
+              <el-checkbox label="STORAGE">📦 庫區</el-checkbox>
+            </el-checkbox-group>
+          </div>
           <el-button size="small" type="success" @click="exportGoldenItemsCsv">📥 匯出 CSV</el-button>
         </div>
         <el-table :data="filteredGoldenItems" border size="small" max-height="55vh" class="dark-el-table">
@@ -383,6 +434,13 @@
           <el-table-column prop="sku_name" label="商品名稱" min-width="220" show-overflow-tooltip />
           <el-table-column prop="floor" label="樓層" width="65" align="center" />
           <el-table-column prop="bin_code" label="目前儲位" width="110" align="center" />
+          <el-table-column label="用途" width="76" align="center">
+            <template #default="{ row }">
+              <span :class="row._role === 'STORAGE' ? 'text-blue' : 'text-green'">
+                {{ row._role === 'STORAGE' ? '庫區' : '撿貨區' }}
+              </span>
+            </template>
+          </el-table-column>
           <el-table-column prop="qty" label="庫存數" width="75" align="right" />
           <el-table-column prop="total_cf" label="總才數" width="80" align="right" />
           <el-table-column prop="monthly_sales" label="月銷量" width="80" align="right" />
@@ -408,7 +466,7 @@
                 <td class="text-yellow font-bold">{{ (t.totalPcs || 0).toLocaleString() }}</td>
                 <td class="text-green font-bold">{{ (t.totalCf || 0).toLocaleString() }}</td>
                 <td class="text-yellow font-bold">{{ Math.round(t.totalSales).toLocaleString() }}</td>
-                <td class="text-blue font-bold">{{ Math.round(t.pickFreq).toLocaleString() }}</td>
+                <td class="text-blue font-bold">{{ Math.round(t.pickFreq || 0).toLocaleString() }}</td>
                 <td class="text-green font-bold">{{ t.goldenBins.toLocaleString() }}</td>
                 <td class="font-bold">{{ t.binCount > 0 ? ((t.goldenBins / t.binCount) * 100).toFixed(1) : 0 }}%</td>
               </tr>
@@ -567,8 +625,9 @@ export default {
       goldenLoading: false,
       goldenFilterLocType: '',
       goldenData: { hasData: false, totalInventoryCf: 0, totalCategoriesCount: 0, storageTypeList: [], zonePlans: [] },
+      goldenTypeModal: { visible: false, title: '', allRows: [], selectedZones: [] },
       goldenCatModal: { visible: false, title: '', subZones: [] },
-      goldenItemsModal: { visible: false, title: '', keyword: '', items: [] }
+      goldenItemsModal: { visible: false, title: '', keyword: '', roleFilter: ['PICK', 'STORAGE'], items: [] }
     }
   },
   watch: {
@@ -586,14 +645,38 @@ export default {
         storageTypes: (zp.storageTypes || []).filter(st => st.locType === this.goldenFilterLocType)
       }))
     },
+    goldenTypeZoneOptions() {
+      const map = new Map()
+      ;(this.goldenTypeModal.allRows || []).forEach(r => {
+        if (r.zoneId && !map.has(r.zoneId)) map.set(r.zoneId, { zoneId: r.zoneId, zoneName: r.zoneName })
+      })
+      return Array.from(map.values()).sort((a, b) => a.zoneId.localeCompare(b.zoneId))
+    },
+    filteredGoldenTypeRows() {
+      const sel = this.goldenTypeModal.selectedZones || []
+      const rows = this.goldenTypeModal.allRows || []
+      return sel.length === 0 ? rows : rows.filter(r => sel.includes(r.zoneId))
+    },
     filteredGoldenItems() {
       const kw = (this.goldenItemsModal.keyword || '').trim().toLowerCase()
-      const list = this.goldenItemsModal.items || []
-      return !kw ? list : list.filter(it =>
-        String(it.sku_id || '').toLowerCase().includes(kw) ||
-        String(it.sku_name || '').toLowerCase().includes(kw) ||
-        String(it.bin_code || '').toLowerCase().includes(kw)
-      )
+      const roles = this.goldenItemsModal.roleFilter || ['PICK', 'STORAGE']
+      const list = (this.goldenItemsModal.items || []).map(it => {
+        const layerMatch = String(it.bin_code || '').trim().toUpperCase().match(/([A-Z])$/)
+        const layer = layerMatch ? layerMatch[1] : 'A'
+        const inferredRole = (it.zone_role === 'STORAGE' || it.zone_role === 'PICK')
+          ? it.zone_role
+          : (['C', 'D', 'E', 'F', 'G'].includes(layer) ? 'STORAGE' : 'PICK')
+        return { ...it, _role: inferredRole }
+      })
+      return list.filter(it => {
+        if (!roles.includes(it._role)) return false
+        if (!kw) return true
+        return (
+          String(it.sku_id || '').toLowerCase().includes(kw) ||
+          String(it.sku_name || '').toLowerCase().includes(kw) ||
+          String(it.bin_code || '').toLowerCase().includes(kw)
+        )
+      })
     },
     selectedMarkerObj() {
       return this.selectedMarkerSeq === null ? null : (this.floorPickMarkers.find(p => p.seq === this.selectedMarkerSeq) || null)
@@ -845,6 +928,20 @@ export default {
   mounted() { this.fetchLookupSkus(); this.fetchEditorSettings() },
   beforeUnmount() { this.stopTimer() },
   methods: {
+    openGoldenTypeModal(zp, st) {
+      const allRows = []
+      ;(st.categories || []).forEach(cat => {
+        ;(cat.subZones || []).forEach(sz => {
+          allRows.push({ ...sz, catLabel: cat.label })
+        })
+      })
+      this.goldenTypeModal = {
+        visible: true,
+        title: `${zp.id}｜${st.locType}`,
+        allRows,
+        selectedZones: []
+      }
+    },
     openGoldenCatModal(zp, st, cat) {
       this.goldenCatModal = {
         visible: true,
@@ -857,13 +954,15 @@ export default {
         visible: true,
         title: `${subZone.zoneId} - ${subZone.zoneName}`,
         keyword: '',
+        roleFilter: ['PICK', 'STORAGE'],
         items: subZone.items || []
       }
     },
     exportGoldenItemsCsv() {
-      const headers = ['商品ID', '商品名稱', '樓層', '目前儲位', '庫存數', '總才數', '月銷量', '庫齡(天)']
+      const headers = ['商品ID', '商品名稱', '樓層', '目前儲位', '用途', '庫存數', '總才數', '月銷量', '庫齡(天)']
       const rows = this.filteredGoldenItems.map(r => [
-        r.sku_id, `"${String(r.sku_name || '').replace(/"/g, '""')}"`, r.floor, r.bin_code, r.qty, r.total_cf, r.monthly_sales, r.age
+        r.sku_id, `"${String(r.sku_name || '').replace(/"/g, '""')}"`, r.floor, r.bin_code,
+        r._role === 'STORAGE' ? '庫區' : '撿貨區', r.qty, r.total_cf, r.monthly_sales, r.age
       ].join(','))
       const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n')
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
@@ -1117,9 +1216,9 @@ export default {
 .gz-progress-fill { height: 100%; background: #4ade80; }
 .gz-cat-list { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; }
 .gz-type-block { background: rgba(15, 23, 42, 0.85); border: 1px solid #334155; border-radius: 6px; padding: 7px 9px; }
-.gz-type-head { display: flex; justify-content: space-between; font-size: 11.5px; margin-bottom: 2px; }
+.gz-type-head { display: flex; justify-content: space-between; font-size: 11.5px; margin-bottom: 2px; padding: 2px 4px; border-radius: 4px; }
 .gz-cat-item { background: #0f172a; padding: 5px 8px; border-radius: 4px; border: 1px solid #334155; font-size: 11px; }
-.gz-clickable { cursor: pointer; transition: border-color 0.15s ease; margin-top: 4px; }
+.gz-clickable { cursor: pointer; transition: border-color 0.15s ease, background 0.15s ease; margin-top: 4px; }
 .gz-clickable:hover { border-color: #38bdf8; background: rgba(56, 189, 248, 0.12); }
 .gz-cat-head { display: flex; justify-content: space-between; }
 .gz-sub-zones { color: #94a3b8; margin-top: 2px; }

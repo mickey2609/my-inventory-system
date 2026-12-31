@@ -9,26 +9,22 @@
       @change="handleCsvUpload"
     />
 
-    <!-- 頂部緊湊單行控制列 -->
+    <!-- 頂部緊湊控制列（全部展開按鈕列，不用下拉） -->
     <div class="header-card compact-header">
       <div class="header-left">
         <span class="page-title">📍 80庫稽核</span>
-        <el-select
-          :model-value="currentNavKey"
-          size="mini"
-          style="width: 265px;"
-          @change="onNavSelectChange"
-        >
-          <el-option label="📊 準確率儀表板與異常清單" value="dashboard" />
-          <el-option label="🤖 AI 儲位健檢（大區/小區分析）" value="ai_diagnosis" />
-          <el-option label="🧠 三模式撿貨動線評估" value="sim_MODES" />
-          <el-option label="🗺️ 樓層儲位平面配置圖" value="floorplan" />
-          <el-option v-if="isSysAdmin" :label="`⚙️ 儲位規則總表 (${rules.length} 條)`" value="rules" />
-          <el-option v-if="isSysAdmin" label="🛠️ 參數設定（出發/出貨/電梯/格數）" value="settings" />
-          <el-option label="🎬 模擬下單＋動態路線" value="sim_ROUTE" />
-          <el-option label="🌟 黃金區域配置建議" value="sim_GOLDEN" />
-          <el-option label="📈 銷量級距與優先調整表" value="sim_STATS" />
-        </el-select>
+        <div class="nav-tabs-bar">
+          <button
+            v-for="item in navOptions"
+            :key="item.value"
+            type="button"
+            class="nav-tab-btn"
+            :class="{ active: currentNavKey === item.value }"
+            @click="onNavSelectChange(item.value)"
+          >
+            {{ item.label }}
+          </button>
+        </div>
       </div>
 
       <div class="header-right">
@@ -165,6 +161,24 @@ export default {
     }
   },
   computed: {
+    navOptions() {
+      const list = [
+        { label: '📊 準確率儀表板', value: 'dashboard' },
+        { label: '🤖 AI 儲位健檢', value: 'ai_diagnosis' },
+        { label: '🧠 三模式動線評估', value: 'sim_MODES' },
+        { label: '🗺️ 平面配置圖', value: 'floorplan' }
+      ]
+      if (this.isSysAdmin) {
+        list.push({ label: `⚙️ 儲位規則 (${this.rules.length})`, value: 'rules' })
+        list.push({ label: '🛠️ 參數設定', value: 'settings' })
+      }
+      list.push(
+        { label: '🎬 模擬下單路線', value: 'sim_ROUTE' },
+        { label: '🌟 黃金區域配置', value: 'sim_GOLDEN' },
+        { label: '📈 銷量級距與移庫表', value: 'sim_STATS' }
+      )
+      return list
+    },
     currentNavKey() {
       if (this.activeTab === 'simulation') return `sim_${this.simSubView}`
       return this.activeTab
@@ -611,6 +625,35 @@ export default {
 }
 .header-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .page-title { font-size: 14.5px; font-weight: bold; color: #38bdf8; white-space: nowrap; }
+
+.nav-tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.nav-tab-btn {
+  background: #0f172a;
+  color: #cbd5e1;
+  border: 1px solid #334155;
+  border-radius: 5px;
+  padding: 4px 9px;
+  font-size: 12px;
+  font-weight: bold;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+.nav-tab-btn:hover {
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+.nav-tab-btn.active {
+  background: #2563eb;
+  border-color: #60a5fa;
+  color: #ffffff;
+}
+
 .header-right { display: flex; align-items: center; gap: 8px; }
 .upload-status-pill {
   background: rgba(250, 204, 21, 0.15);

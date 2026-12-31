@@ -82,7 +82,8 @@
               </div>
             </div>
 
-            <div v-if="showModeDetails || subView === 'MODES'" class="sim-desc-box">
+            <!-- 修正：移除 || subView === 'MODES'，讓收合/展開按鈕可正常運作 -->
+            <div v-if="showModeDetails" class="sim-desc-box">
               <div><strong>📦 調整成本：</strong><span class="text-yellow">{{ m.moveEffortLevel }}</span></div>
               <div><strong class="text-green">✅ 優勢：</strong>{{ m.pros }}</div>
               <div><strong class="text-red">⚠️ 限制：</strong>{{ m.cons }}</div>
@@ -91,8 +92,94 @@
         </div>
       </div>
 
-      <!-- 當 subView === 'MODES' 時不重複渲染下方的銷量級距與優先調整表 -->
-      <PickRouteSimulator v-if="subView !== 'MODES'" :simData="simData" :subView="subView" />
+      <!-- 當 subView === 'MODES' 時顯示決策比較儀表板（橫向對照表 + 長條圖 + 人力工時換算） -->
+      <div v-if="subView === 'MODES'" class="decision-dashboard">
+        <!-- 1. 省時與正職人力換算 -->
+        <div class="panel-card">
+          <div class="panel-head row-between">
+            <span>👥 效益試算：節省工時與正職人力換算（以基準月工時 {{ monthlyHoursPerHead }} 小時／人計算）</span>
+            <div style="display: flex; align-items: center; gap: 6px; font-size: 12px;">
+              <span class="text-dim">單人月工時：</span>
+              <el-input-number v-model="monthlyHoursPerHead" :min="80" :max="240" :step="8" size="mini" style="width: 90px;" />
+              <span class="text-dim">h/月</span>
+            </div>
+          </div>
+          <div class="impact-cards-grid">
+            <div v-for="m in comparisonRows" :key="m.mode" class="impact-card" :class="{ 'impact-best': m.recommended }">
+              <div class="ic-title">{{ m.shortName }}</div>
+              <div class="ic-stats">
+                <div class="ic-stat">
+                  <span class="ic-lbl">月省總工時</span>
+                  <strong :class="m.savedHours > 0 ? 'text-green' : 'text-dim'">
+                    {{ m.savedHours > 0 ? `-${m.savedHours.toLocaleString()} h` : '基準' }}
+                  </strong>
+                </div>
+                <div class="ic-stat">
+                  <span class="ic-lbl">日均省下 (÷22天)</span>
+                  <strong :class="m.savedPerDay > 0 ? 'text-blue' : 'text-dim'">
+                    {{ m.savedPerDay > 0 ? `${m.savedPerDay} h/天` : '-' }}
+                  </strong>
+                </div>
+                <div class="ic-stat">
+                  <span class="ic-lbl">約省下人力</span>
+                  <strong :class="m.savedHeads > 0 ? 'text-yellow' : 'text-dim'">
+                    {{ m.savedHeads > 0 ? `≈ ${m.savedHeads} 人` : '-' }}
+                  </strong>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. 橫向指標對照表 + 長條圖 -->
+        <div class="panel-card">
+          <div class="panel-head">📊 三模式關鍵指標橫向對照表</div>
+          <div class="table-scroll">
+            <table class="dark-table">
+              <thead>
+                <tr>
+                  <th style="width: 220px;">模式名稱</th>
+                  <th style="width: 140px;">月步行里程 (km)</th>
+                  <th style="width: 180px;">里程相對比較</th>
+                  <th style="width: 140px;">預估總工時 (含電梯)</th>
+                  <th style="width: 100px;">里程省幅</th>
+                  <th style="width: 100px;">工時省幅</th>
+                  <th style="width: 100px;">黃金爆品率</th>
+                  <th style="width: 100px;">找貨直覺度</th>
+                  <th>調整成本評估</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="m in comparisonRows" :key="m.mode" :class="{ 'row-active': activeMode === m.mode }">
+                  <td class="text-left font-bold">
+                    {{ m.name }}
+                    <span v-if="m.recommended" class="rec-badge" style="margin-left: 4px;">推薦</span>
+                  </td>
+                  <td class="text-blue font-bold">{{ m.walkDistanceIndex.toLocaleString() }} km</td>
+                  <td>
+                    <div class="bar-track">
+                      <div class="bar-fill" :class="m.recommended ? 'bg-green' : 'bg-blue'" :style="{ width: m.kmBarPct + '%' }"></div>
+                    </div>
+                  </td>
+                  <td class="font-bold">{{ (m.totalHours || 0).toLocaleString() }} h</td>
+                  <td :class="m.walkSavingPct > 0 ? 'text-green font-bold' : 'text-dim'">
+                    {{ m.walkSavingPct > 0 ? `▼ ${m.walkSavingPct}%` : '-' }}
+                  </td>
+                  <td :class="m.hourSavingPct > 0 ? 'text-green font-bold' : 'text-dim'">
+                    {{ m.hourSavingPct > 0 ? `▼ ${m.hourSavingPct}%` : '-' }}
+                  </td>
+                  <td class="text-yellow font-bold">{{ m.goldenHotPct }}%</td>
+                  <td class="text-purple font-bold">{{ m.findEaseScore }} 分</td>
+                  <td class="text-left" style="font-size: 11.5px;">{{ m.moveEffortLevel }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- 非 MODES 模式時顯示原本的 PickRouteSimulator -->
+      <PickRouteSimulator v-else :simData="simData" :subView="subView" />
     </template>
   </div>
 </template>
@@ -115,7 +202,8 @@ export default {
     return {
       simLoading: false,
       showModesPanel: false,
-      showModeDetails: false,
+      showModeDetails: true,
+      monthlyHoursPerHead: 168,
       simData: {
         hasData: false,
         tierDistribution: [],
@@ -127,6 +215,24 @@ export default {
   computed: {
     isModesExpanded() {
       return this.subView === 'MODES' || this.showModesPanel
+    },
+    comparisonRows() {
+      const list = this.simData.modesComparison || []
+      if (list.length === 0) return []
+      const maxKm = Math.max(...list.map(m => Number(m.walkDistanceIndex || 0)), 1)
+      const baseHours = Number(list[0]?.totalHours || 0)
+      return list.map(m => {
+        const savedH = Number(m.savedHours || 0)
+        const km = Number(m.walkDistanceIndex || 0)
+        return {
+          ...m,
+          shortName: String(m.name || '').split('（')[0],
+          kmBarPct: Math.max(8, Math.round((km / maxKm) * 100)),
+          hourSavingPct: baseHours > 0 && savedH > 0 ? Number(((savedH / baseHours) * 100).toFixed(1)) : 0,
+          savedPerDay: savedH > 0 ? Number((savedH / 22).toFixed(1)) : 0,
+          savedHeads: savedH > 0 ? Number((savedH / Math.max(1, this.monthlyHoursPerHead)).toFixed(1)) : 0
+        }
+      })
     }
   },
   mounted() {
@@ -174,5 +280,29 @@ export default {
 .sm-val { font-size: 14px; font-weight: 800; }
 .sm-sub { font-size: 10px; }
 .sim-desc-box { font-size: 11.5px; color: #cbd5e1; line-height: 1.5; border-top: 1px solid #1e293b; padding-top: 6px; }
-.text-blue { color: #38bdf8; } .text-purple { color: #c084fc; } .text-green { color: #4ade80; } .text-yellow { color: #facc15; } .text-red { color: #f87171; } .text-dim { color: #94a3b8; }
+
+.decision-dashboard { display: flex; flex-direction: column; gap: 10px; }
+.panel-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; overflow: hidden; }
+.panel-head { background: #0f172a; padding: 8px 12px; font-size: 13px; font-weight: bold; border-bottom: 1px solid #334155; color: #f8fafc; }
+.row-between { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.impact-cards-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 10px 12px; }
+.impact-card { background: #0f172a; border: 1px solid #334155; border-radius: 6px; padding: 10px 12px; }
+.impact-card.impact-best { border-color: #4ade80; background: linear-gradient(180deg, rgba(74, 222, 128, 0.08) 0%, #0f172a 70%); }
+.ic-title { font-size: 12.5px; font-weight: bold; color: #cbd5e1; margin-bottom: 8px; }
+.ic-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ic-stat { display: flex; flex-direction: column; gap: 2px; }
+.ic-lbl { font-size: 10.5px; color: #94a3b8; }
+.ic-stat strong { font-size: 15px; }
+
+.table-scroll { overflow-x: auto; }
+.dark-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.dark-table th { background: #0f172a; color: #cbd5e1; padding: 8px 8px; border-bottom: 1px solid #475569; border-right: 1px solid #334155; white-space: nowrap; }
+.dark-table td { padding: 8px 8px; border-bottom: 1px solid #334155; border-right: 1px solid #334155; text-align: center; color: #e2e8f0; }
+.dark-table tr.row-active td { background: rgba(56, 189, 248, 0.1); }
+.text-left { text-align: left !important; }
+.bar-track { width: 100%; height: 10px; background: #0f172a; border-radius: 5px; overflow: hidden; border: 1px solid #334155; }
+.bar-fill { height: 100%; border-radius: 5px; }
+.bg-green { background: #4ade80; }
+.bg-blue { background: #38bdf8; }
+.text-blue { color: #38bdf8; } .text-purple { color: #c084fc; } .text-green { color: #4ade80; } .text-yellow { color: #facc15; } .text-red { color: #f87171; } .text-dim { color: #94a3b8; } .font-bold { font-weight: bold; }
 </style>
