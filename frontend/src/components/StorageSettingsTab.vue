@@ -18,7 +18,15 @@
           :class="{ active: activeSubTab === 'PARAMS' }"
           @click="activeSubTab = 'PARAMS'"
         >
-          ⚙️ 參數設定（動線 / T1~T4 / 保留量 / 格數）
+          ⚙️ 參數設定（動線 / T1~T4 / 保留量 / 格寬方向）
+        </button>
+        <button
+          type="button"
+          class="sub-tab-btn"
+          :class="{ active: activeSubTab === 'WAYPOINTS' }"
+          @click="activeSubTab = 'WAYPOINTS'"
+        >
+          📍 關鍵座標節點 ({{ (modeSettings.waypoint_nodes || []).length }})
         </button>
         <button
           type="button"
@@ -32,53 +40,9 @@
       <el-button size="mini" type="success" @click="$emit('save')">💾 儲存所有參數並重算</el-button>
     </div>
 
-    <!-- 分頁 1：參數設定（橫向多欄，不用長捲動） -->
-    <div v-show="activeSubTab === 'PARAMS'" class="params-grid-3">
-      <!-- 欄位 1：出發/出貨點位 ＋ 步行速度與電梯時間 -->
-      <div class="params-col">
-        <div class="section-box" style="border-color: #4ade80; flex: 1; display: flex; flex-direction: column; min-height: 0;">
-          <div class="row-between" style="margin-bottom: 8px;">
-            <span class="text-green font-bold" style="font-size: 13px;">
-              🚩 撿貨出發地 ＆ 🏁 出貨區 ({{ (modeSettings.waypoint_nodes || []).length }})
-            </span>
-            <el-button size="mini" type="primary" plain icon="el-icon-plus" @click="addWaypointNode">
-              新增
-            </el-button>
-          </div>
-          <div style="margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px;">
-            <span>動線口徑：</span>
-            <el-radio-group v-model="modeSettings.route_calc_mode" size="mini">
-              <el-radio-button label="TRIP">出發➔儲位➔出貨</el-radio-button>
-              <el-radio-button label="LOOP">含返回一圈</el-radio-button>
-            </el-radio-group>
-          </div>
-          <div class="wp-list-scroll" style="flex: 1; max-height: none;">
-            <div v-for="(wp, wIdx) in (modeSettings.waypoint_nodes || [])" :key="wp.id || wIdx" class="wp-item-card">
-              <div class="row-between" style="margin-bottom: 5px; gap: 4px;">
-                <el-select v-model="wp.type" size="mini" style="width: 118px;">
-                  <el-option label="🚩 出發地" value="START" />
-                  <el-option label="🏁 小線出貨" value="PACK_SMALL" />
-                  <el-option label="📦 大線出貨" value="PACK_LARGE" />
-                  <el-option label="📥 集貨場地" value="STAGING" />
-                  <el-option label="🛗 電梯點位" value="ELEVATOR" />
-                </el-select>
-                <el-input v-model="wp.name" size="mini" placeholder="名稱" style="flex: 1;" />
-                <button type="button" class="del-rule-btn" @click="removeWaypointNode(wIdx)">刪除</button>
-              </div>
-              <div style="display: grid; grid-template-columns: 1.2fr 0.9fr 0.9fr 0.9fr; gap: 5px;">
-                <el-select v-model="wp.zoneId" size="mini" placeholder="分區" @change="onWaypointZoneChange(wp)">
-                  <el-option v-for="z in allZoneOptions" :key="z.zoneId" :label="z.label" :value="z.zoneId" />
-                </el-select>
-                <el-input-number v-model="wp.x" :controls="false" :min="0" :max="250" :precision="1" size="mini" title="X(m)" style="width: 100%;" />
-                <el-input-number v-model="wp.y" :controls="false" :min="0" :max="250" :precision="1" size="mini" title="Y(m)" style="width: 100%;" />
-                <el-input-number v-model="wp.dwellSec" :controls="false" :min="0" :max="600" size="mini" title="停留秒數" style="width: 100%;" />
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 欄位 2：步速/電梯 ＋ 黃金區門檻 ＋ 撿貨區保留量 -->
+    <!-- 分頁 1：參數設定（2 欄寬敞版，不用長捲動） -->
+    <div v-show="activeSubTab === 'PARAMS'" class="params-grid-2">
+      <!-- 欄位 1：步速/電梯 ＋ 黃金區門檻 ＋ 撿貨區保留量 -->
       <div class="params-col">
         <div class="section-box" style="border-color: #38bdf8;">
           <div class="row-between" style="margin-bottom: 8px;">
@@ -86,15 +50,15 @@
             <el-button size="mini" plain @click="resetMotionDefaults">↩️ 還原</el-button>
           </div>
           <div class="motion-grid-2">
-            <div class="motion-field"><span class="mf-lbl">步速 (m/s)：</span><el-input-number v-model="modeSettings.walk_speed_mps" :controls="false" :min="0.3" :max="4.0" :step="0.1" :precision="1" size="mini" style="width: 70px;" /></div>
-            <div class="motion-field"><span class="mf-lbl">單筆撿貨 (秒)：</span><el-input-number v-model="modeSettings.pick_sec_per_item" :controls="false" :min="0" :max="180" size="mini" style="width: 70px;" /></div>
-            <div class="motion-field"><span class="mf-lbl">7F 電梯 (秒)：</span><el-input-number v-model="modeSettings.elev_sec_7F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 70px;" /></div>
-            <div class="motion-field"><span class="mf-lbl">6F 單趟 (秒)：</span><el-input-number v-model="modeSettings.elev_sec_6F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 70px;" /></div>
-            <div class="motion-field"><span class="mf-lbl">8F 單趟 (秒)：</span><el-input-number v-model="modeSettings.elev_sec_8F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 70px;" /></div>
-            <div class="motion-field"><span class="mf-lbl">4F 單趟 (秒)：</span><el-input-number v-model="modeSettings.elev_sec_4F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 70px;" /></div>
-            <div class="motion-field"><span class="mf-lbl">3F 單趟 (秒)：</span><el-input-number v-model="modeSettings.elev_sec_3F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 70px;" /></div>
-            <div class="motion-field"><span class="mf-lbl">2F 單趟 (秒)：</span><el-input-number v-model="modeSettings.elev_sec_2F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 70px;" /></div>
-            <div class="motion-field"><span class="mf-lbl">1F 單趟 (秒)：</span><el-input-number v-model="modeSettings.elev_sec_1F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 70px;" /></div>
+            <div class="motion-field"><span class="mf-lbl">步速 (m/s)：</span><el-input-number v-model="modeSettings.walk_speed_mps" :controls="false" :min="0.3" :max="4.0" :step="0.1" :precision="1" size="mini" style="width: 78px;" /></div>
+            <div class="motion-field"><span class="mf-lbl">單筆撿貨 (秒)：</span><el-input-number v-model="modeSettings.pick_sec_per_item" :controls="false" :min="0" :max="180" size="mini" style="width: 78px;" /></div>
+            <div class="motion-field"><span class="mf-lbl">7F 電梯 (秒)：</span><el-input-number v-model="modeSettings.elev_sec_7F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 78px;" /></div>
+            <div class="motion-field"><span class="mf-lbl">6F 單趟 (秒)：</span><el-input-number v-model="modeSettings.elev_sec_6F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 78px;" /></div>
+            <div class="motion-field"><span class="mf-lbl">8F 單趟 (秒)：</span><el-input-number v-model="modeSettings.elev_sec_8F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 78px;" /></div>
+            <div class="motion-field"><span class="mf-lbl">4F 單趟 (秒)：</span><el-input-number v-model="modeSettings.elev_sec_4F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 78px;" /></div>
+            <div class="motion-field"><span class="mf-lbl">3F 單趟 (秒)：</span><el-input-number v-model="modeSettings.elev_sec_3F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 78px;" /></div>
+            <div class="motion-field"><span class="mf-lbl">2F 單趟 (秒)：</span><el-input-number v-model="modeSettings.elev_sec_2F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 78px;" /></div>
+            <div class="motion-field"><span class="mf-lbl">1F 單趟 (秒)：</span><el-input-number v-model="modeSettings.elev_sec_1F" :controls="false" :min="0" :max="600" :step="5" size="mini" style="width: 78px;" /></div>
           </div>
         </div>
 
@@ -104,25 +68,25 @@
             <el-button size="mini" plain @click="resetMotionTierDefaults">↩️ 還原</el-button>
           </div>
           <div class="tier-cfg-item" style="margin-bottom: 6px;">
-            <span class="tier-pill tier-A" style="width: 90px; text-align: center;">T1 頂級黃金</span>
+            <span class="tier-pill tier-A" style="width: 96px; text-align: center;">T1 頂級黃金</span>
             <span>往返 &lt;</span>
-            <el-input-number v-model="modeSettings.tier_t1_max" :controls="false" :min="10" :max="1800" :step="5" size="mini" style="width: 72px;" />
+            <el-input-number v-model="modeSettings.tier_t1_max" :controls="false" :min="10" :max="1800" :step="5" size="mini" style="width: 78px;" />
             <span class="text-dim">秒</span>
           </div>
           <div class="tier-cfg-item" style="margin-bottom: 6px;">
-            <span class="tier-pill tier-B" style="width: 90px; text-align: center;">T2 次級黃金</span>
+            <span class="tier-pill tier-B" style="width: 96px; text-align: center;">T2 次級黃金</span>
             <span><strong>{{ modeSettings.tier_t1_max ?? 60 }}</strong> ~</span>
-            <el-input-number v-model="modeSettings.tier_t2_max" :controls="false" :min="20" :max="2400" :step="5" size="mini" style="width: 72px;" />
+            <el-input-number v-model="modeSettings.tier_t2_max" :controls="false" :min="20" :max="2400" :step="5" size="mini" style="width: 78px;" />
             <span class="text-dim">秒</span>
           </div>
           <div class="tier-cfg-item" style="margin-bottom: 6px;">
-            <span class="tier-pill tier-C" style="width: 90px; text-align: center;">T3 一般區</span>
+            <span class="tier-pill tier-C" style="width: 96px; text-align: center;">T3 一般區</span>
             <span><strong>{{ modeSettings.tier_t2_max ?? 120 }}</strong> ~</span>
-            <el-input-number v-model="modeSettings.tier_t3_max" :controls="false" :min="30" :max="3600" :step="5" size="mini" style="width: 72px;" />
+            <el-input-number v-model="modeSettings.tier_t3_max" :controls="false" :min="30" :max="3600" :step="5" size="mini" style="width: 78px;" />
             <span class="text-dim">秒</span>
           </div>
           <div class="tier-cfg-item">
-            <span class="tier-pill tier-D" style="width: 90px; text-align: center;">T4 遠端區</span>
+            <span class="tier-pill tier-D" style="width: 96px; text-align: center;">T4 遠端區</span>
             <span class="text-dim">≥ <strong>{{ modeSettings.tier_t3_max ?? 180 }}</strong> 秒</span>
           </div>
         </div>
@@ -133,52 +97,82 @@
             <el-button size="mini" plain @click="resetPickKeepDefaults">↩️ 還原</el-button>
           </div>
           <div class="tier-cfg-item" style="margin-bottom: 6px;">
-            <span class="tier-pill tier-A" style="width: 82px; text-align: center;">T1 / A級</span>
+            <span class="tier-pill tier-A" style="width: 88px; text-align: center;">T1 / A級</span>
             <el-radio-group v-model="modeSettings.pick_keep_mode_t1" size="mini">
               <el-radio-button label="DAYS">天</el-radio-button>
               <el-radio-button label="PCS">PCS</el-radio-button>
             </el-radio-group>
-            <el-input-number v-model="modeSettings.pick_keep_val_t1" :controls="false" :min="1" :max="999" size="mini" style="width: 60px;" />
+            <el-input-number v-model="modeSettings.pick_keep_val_t1" :controls="false" :min="1" :max="999" size="mini" style="width: 68px;" />
           </div>
           <div class="tier-cfg-item" style="margin-bottom: 6px;">
-            <span class="tier-pill tier-B" style="width: 82px; text-align: center;">T2 / B級</span>
+            <span class="tier-pill tier-B" style="width: 88px; text-align: center;">T2 / B級</span>
             <el-radio-group v-model="modeSettings.pick_keep_mode_t2" size="mini">
               <el-radio-button label="DAYS">天</el-radio-button>
               <el-radio-button label="PCS">PCS</el-radio-button>
             </el-radio-group>
-            <el-input-number v-model="modeSettings.pick_keep_val_t2" :controls="false" :min="1" :max="999" size="mini" style="width: 60px;" />
+            <el-input-number v-model="modeSettings.pick_keep_val_t2" :controls="false" :min="1" :max="999" size="mini" style="width: 68px;" />
           </div>
           <div class="tier-cfg-item" style="margin-bottom: 6px;">
-            <span class="tier-pill tier-C" style="width: 82px; text-align: center;">T3 / C級</span>
+            <span class="tier-pill tier-C" style="width: 88px; text-align: center;">T3 / C級</span>
             <el-radio-group v-model="modeSettings.pick_keep_mode_t3" size="mini">
               <el-radio-button label="DAYS">天</el-radio-button>
               <el-radio-button label="PCS">PCS</el-radio-button>
             </el-radio-group>
-            <el-input-number v-model="modeSettings.pick_keep_val_t3" :controls="false" :min="1" :max="999" size="mini" style="width: 60px;" />
+            <el-input-number v-model="modeSettings.pick_keep_val_t3" :controls="false" :min="1" :max="999" size="mini" style="width: 68px;" />
           </div>
           <div class="tier-cfg-item">
-            <span class="tier-pill tier-D" style="width: 82px; text-align: center;">T4 / D級</span>
+            <span class="tier-pill tier-D" style="width: 88px; text-align: center;">T4 / D級</span>
             <el-radio-group v-model="modeSettings.pick_keep_mode_t4" size="mini">
               <el-radio-button label="PCS">PCS</el-radio-button>
               <el-radio-button label="DAYS">天</el-radio-button>
             </el-radio-group>
-            <el-input-number v-model="modeSettings.pick_keep_val_t4" :controls="false" :min="1" :max="99" size="mini" style="width: 60px;" />
+            <el-input-number v-model="modeSettings.pick_keep_val_t4" :controls="false" :min="1" :max="99" size="mini" style="width: 68px;" />
           </div>
         </div>
       </div>
 
-      <!-- 欄位 3：儲位格數精算 ＋ 才數健康度 ＋ 月銷量級距門檻 -->
+      <!-- 欄位 2：單格寬度與座號遞增方向 ＋ 儲位格數精算 ＋ 才數健康度 ＋ 月銷量級距門檻 -->
       <div class="params-col">
+        <div class="section-box" style="border-color: #2dd4bf;">
+          <div class="row-between" style="margin-bottom: 8px;">
+            <span style="color: #5eead4; font-weight: bold; font-size: 13px;">📏 單格寬度 (cm) 與座號遞增方向</span>
+            <el-button size="mini" plain @click="resetSlotWidthDefaults">↩️ 還原</el-button>
+          </div>
+          <div style="margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px;">
+            <span class="mf-lbl">座號遞增方向 (001→052)：</span>
+            <el-select v-model="modeSettings.slot_numbering_dir" size="mini" style="width: 155px;">
+              <el-option label="由東向西 (E→W)" value="E_TO_W" />
+              <el-option label="由西向東 (W→E)" value="W_TO_E" />
+              <el-option label="由北向南 (N→S)" value="N_TO_S" />
+              <el-option label="由南向北 (S→N)" value="S_TO_N" />
+            </el-select>
+          </div>
+          <div class="motion-grid-2">
+            <div v-for="st in slotWidthTypes" :key="st" class="motion-field">
+              <span class="mf-lbl">{{ st }}：</span>
+              <el-input-number
+                v-model="modeSettings.slot_width_cm_map[st]"
+                :controls="false"
+                :min="10"
+                :max="500"
+                :step="5"
+                size="mini"
+                style="width: 72px;"
+              />
+            </div>
+          </div>
+        </div>
+
         <div class="section-box">
           <div class="text-blue font-bold" style="margin-bottom: 8px; font-size: 13px;">📦 應放儲位數精算參數</div>
           <el-checkbox v-model="modeSettings.agv_single_sku_per_slot" size="mini" style="margin-bottom: 8px;">
             <strong>純 AGV 層架「1 格限放 1 品」</strong>
           </el-checkbox>
           <div class="motion-grid-2">
-            <div class="motion-field"><span class="mf-lbl">AGV 基準(才)：</span><el-input-number v-model="modeSettings.agv_slot_cf" :controls="false" :min="0.5" :max="30" :step="0.5" :precision="1" size="mini" style="width: 68px;" /></div>
-            <div class="motion-field"><span class="mf-lbl">紙抽/小格(才)：</span><el-input-number v-model="modeSettings.drawer_slot_cf" :controls="false" :min="0.2" :max="10" :step="0.2" :precision="1" size="mini" style="width: 68px;" /></div>
-            <div class="motion-field"><span class="mf-lbl">重型架(才)：</span><el-input-number v-model="modeSettings.heavy_slot_cf" :controls="false" :min="5" :max="100" :precision="1" size="mini" style="width: 68px;" /></div>
-            <div class="motion-field"><span class="mf-lbl">安全係數(%)：</span><el-input-number v-model="modeSettings.slot_fill_rate_pct" :controls="false" :min="30" :max="100" :step="5" size="mini" style="width: 68px;" /></div>
+            <div class="motion-field"><span class="mf-lbl">AGV 基準(才)：</span><el-input-number v-model="modeSettings.agv_slot_cf" :controls="false" :min="0.5" :max="30" :step="0.5" :precision="1" size="mini" style="width: 72px;" /></div>
+            <div class="motion-field"><span class="mf-lbl">紙抽/小格(才)：</span><el-input-number v-model="modeSettings.drawer_slot_cf" :controls="false" :min="0.2" :max="10" :step="0.2" :precision="1" size="mini" style="width: 72px;" /></div>
+            <div class="motion-field"><span class="mf-lbl">重型架(才)：</span><el-input-number v-model="modeSettings.heavy_slot_cf" :controls="false" :min="5" :max="100" :precision="1" size="mini" style="width: 72px;" /></div>
+            <div class="motion-field"><span class="mf-lbl">安全係數(%)：</span><el-input-number v-model="modeSettings.slot_fill_rate_pct" :controls="false" :min="30" :max="100" :step="5" size="mini" style="width: 72px;" /></div>
           </div>
         </div>
 
@@ -187,7 +181,7 @@
           <div class="tier-cfg-item" style="margin-bottom: 6px;">
             <span class="health-pill health-low" style="width: 76px; text-align: center;">🟡 偏低</span>
             <span>&lt;</span>
-            <el-input-number v-model="modeSettings.health_low_max" :controls="false" :min="1" :max="Math.max(2, Number(modeSettings.health_tight_min || 85) - 1)" size="mini" style="width: 68px;" />
+            <el-input-number v-model="modeSettings.health_low_max" :controls="false" :min="1" :max="Math.max(2, Number(modeSettings.health_tight_min || 85) - 1)" size="mini" style="width: 72px;" />
             <span class="text-dim">%</span>
           </div>
           <div class="tier-cfg-item" style="margin-bottom: 6px;">
@@ -197,7 +191,7 @@
           <div class="tier-cfg-item" style="margin-bottom: 6px;">
             <span class="health-pill health-tight" style="width: 76px; text-align: center;">🟠 緊繃</span>
             <span>≥</span>
-            <el-input-number v-model="modeSettings.health_tight_min" :controls="false" :min="Math.min(99, Number(modeSettings.health_low_max || 40) + 1)" :max="100" size="mini" style="width: 68px;" />
+            <el-input-number v-model="modeSettings.health_tight_min" :controls="false" :min="Math.min(99, Number(modeSettings.health_low_max || 40) + 1)" :max="100" size="mini" style="width: 72px;" />
             <span class="text-dim">% ~ 100%</span>
           </div>
           <div class="tier-cfg-item">
@@ -211,19 +205,19 @@
           <div class="tier-cfg-item" style="margin-bottom: 6px;">
             <span class="tier-pill tier-A" style="width: 78px; text-align: center;">A級爆品</span>
             <span>≥</span>
-            <el-input-number v-model="modeSettings.tierA_min" :controls="false" :min="2" size="mini" style="width: 68px;" />
+            <el-input-number v-model="modeSettings.tierA_min" :controls="false" :min="2" size="mini" style="width: 72px;" />
             <span class="text-dim">件/月</span>
           </div>
           <div class="tier-cfg-item" style="margin-bottom: 6px;">
             <span class="tier-pill tier-B" style="width: 78px; text-align: center;">B級常銷</span>
             <span>≥</span>
-            <el-input-number v-model="modeSettings.tierB_min" :controls="false" :min="1" size="mini" style="width: 68px;" />
+            <el-input-number v-model="modeSettings.tierB_min" :controls="false" :min="1" size="mini" style="width: 72px;" />
             <span class="text-dim">~ {{ modeSettings.tierA_min - 1 }}</span>
           </div>
           <div class="tier-cfg-item" style="margin-bottom: 6px;">
             <span class="tier-pill tier-C" style="width: 78px; text-align: center;">C級慢銷</span>
             <span>≥</span>
-            <el-input-number v-model="modeSettings.tierC_min" :controls="false" :min="1" size="mini" style="width: 68px;" />
+            <el-input-number v-model="modeSettings.tierC_min" :controls="false" :min="1" size="mini" style="width: 72px;" />
             <span class="text-dim">~ {{ modeSettings.tierB_min - 1 }}</span>
           </div>
           <div class="tier-cfg-item">
@@ -234,7 +228,97 @@
       </div>
     </div>
 
-    <!-- 分頁 2：商品ID**區 專區管理（整頁寬敞操作） -->
+    <!-- 分頁 2：關鍵座標節點（獨立寬敞分頁，含清楚欄位單位與跨區傳送點） -->
+    <div v-show="activeSubTab === 'WAYPOINTS'" class="panel-card" style="flex: 1; min-height: 0;">
+      <div class="panel-head row-between">
+        <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+          <span>📍 關鍵座標節點管理（共 {{ (modeSettings.waypoint_nodes || []).length }} 個點位）</span>
+          <el-radio-group v-model="modeSettings.route_calc_mode" size="mini">
+            <el-radio-button label="TRIP">出發➔儲位➔出貨</el-radio-button>
+            <el-radio-button label="LOOP">含返回出發地一圈</el-radio-button>
+          </el-radio-group>
+        </div>
+        <div style="display: flex; gap: 8px; align-items: center;">
+          <el-select v-model="wpTypeFilter" size="mini" style="width: 135px;">
+            <el-option label="全部類型" value="ALL" />
+            <el-option label="🚩 出發地" value="START" />
+            <el-option label="🏁 小線出貨" value="PACK_SMALL" />
+            <el-option label="📦 大線出貨" value="PACK_LARGE" />
+            <el-option label="📥 集貨場地" value="STAGING" />
+            <el-option label="🛗 電梯點位" value="ELEVATOR" />
+            <el-option label="🚪 跨區傳送點" value="PORTAL" />
+          </el-select>
+          <el-input v-model="wpKeyword" size="mini" placeholder="搜尋點位名稱/分區..." style="width: 170px;" clearable />
+          <el-button size="mini" type="primary" icon="el-icon-plus" @click="addWaypointNode">新增節點</el-button>
+        </div>
+      </div>
+
+      <div class="table-scroll">
+        <table class="dark-table">
+          <thead>
+            <tr>
+              <th style="width: 55px;">序號</th>
+              <th style="width: 150px;">點位類型</th>
+              <th>點位名稱</th>
+              <th style="width: 160px;">所屬分區</th>
+              <th style="width: 120px;">X 座標 (m)</th>
+              <th style="width: 120px;">Y 座標 (m)</th>
+              <th style="width: 130px;">停留作業 (秒)</th>
+              <th style="width: 75px;">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="filteredWaypoints.length === 0">
+              <td colspan="8" class="empty-td">目前沒有符合篩選條件的關鍵座標節點</td>
+            </tr>
+            <tr v-for="(wp, wIdx) in filteredWaypoints" :key="wp.id || wIdx">
+              <td>{{ wIdx + 1 }}</td>
+              <td>
+                <el-select v-model="wp.type" size="mini" style="width: 132px;">
+                  <el-option label="🚩 出發地" value="START" />
+                  <el-option label="🏁 小線出貨" value="PACK_SMALL" />
+                  <el-option label="📦 大線出貨" value="PACK_LARGE" />
+                  <el-option label="📥 集貨場地" value="STAGING" />
+                  <el-option label="🛗 電梯點位" value="ELEVATOR" />
+                  <el-option label="🚪 跨區傳送點" value="PORTAL" />
+                </el-select>
+              </td>
+              <td>
+                <el-input v-model="wp.name" size="mini" placeholder="請輸入點位名稱" />
+              </td>
+              <td>
+                <el-select v-model="wp.zoneId" size="mini" placeholder="分區" style="width: 100%;" @change="onWaypointZoneChange(wp)">
+                  <el-option v-for="z in allZoneOptions" :key="z.zoneId" :label="z.label" :value="z.zoneId" />
+                </el-select>
+              </td>
+              <td>
+                <div class="unit-input-wrap">
+                  <el-input-number v-model="wp.x" :controls="false" :min="0" :max="250" :precision="1" size="mini" style="width: 72px;" />
+                  <span class="unit-tag">m</span>
+                </div>
+              </td>
+              <td>
+                <div class="unit-input-wrap">
+                  <el-input-number v-model="wp.y" :controls="false" :min="0" :max="250" :precision="1" size="mini" style="width: 72px;" />
+                  <span class="unit-tag">m</span>
+                </div>
+              </td>
+              <td>
+                <div class="unit-input-wrap">
+                  <el-input-number v-model="wp.dwellSec" :controls="false" :min="0" :max="600" size="mini" style="width: 72px;" />
+                  <span class="unit-tag">秒</span>
+                </div>
+              </td>
+              <td>
+                <button type="button" class="del-rule-btn" @click="removeWaypointByObj(wp)">刪除</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- 分頁 3：商品ID**區 專區管理（整頁寬敞操作） -->
     <div v-show="activeSubTab === 'SKU_GROUPS'" class="panel-card" style="flex: 1; min-height: 0;">
       <div class="panel-head row-between">
         <span>🏷️ 第二順位｜「商品ID**區」專區管理（共 {{ (modeSettings.sku_groups || []).length }} 區）</span>
@@ -336,6 +420,17 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
 import { FLOOR_MODULES } from '../utils/floorLayoutData.js'
 
+const DEFAULT_SLOT_WIDTH_CM_MAP = {
+  'AGV層架': 90,
+  'AGV層架-紙抽': 45,
+  '重型層架': 120,
+  '重型層架-低': 120,
+  '中型層架(格)': 60,
+  '小藍格': 30,
+  '落地儲位': 120,
+  '鐵櫃': 90
+}
+
 export default {
   name: 'StorageSettingsTab',
   props: {
@@ -348,7 +443,28 @@ export default {
       activeSubTab: 'PARAMS',
       activeSkuGroupIdx: 0,
       batchPasteText: '',
-      skuFilterKeyword: ''
+      skuFilterKeyword: '',
+      wpTypeFilter: 'ALL',
+      wpKeyword: '',
+      slotWidthTypes: Object.keys(DEFAULT_SLOT_WIDTH_CM_MAP)
+    }
+  },
+  watch: {
+    modeSettings: {
+      immediate: true,
+      handler(ms) {
+        if (!ms) return
+        if (!ms.slot_numbering_dir) ms.slot_numbering_dir = 'E_TO_W'
+        if (!ms.slot_width_cm_map || typeof ms.slot_width_cm_map !== 'object') {
+          ms.slot_width_cm_map = { ...DEFAULT_SLOT_WIDTH_CM_MAP }
+        } else {
+          Object.entries(DEFAULT_SLOT_WIDTH_CM_MAP).forEach(([k, v]) => {
+            if (ms.slot_width_cm_map[k] === undefined || ms.slot_width_cm_map[k] === null) {
+              ms.slot_width_cm_map[k] = v
+            }
+          })
+        }
+      }
     }
   },
   computed: {
@@ -362,6 +478,17 @@ export default {
         })
       })
       return list
+    },
+    filteredWaypoints() {
+      const list = this.modeSettings.waypoint_nodes || []
+      const kw = (this.wpKeyword || '').trim().toLowerCase()
+      return list.filter(wp => {
+        const okType = this.wpTypeFilter === 'ALL' || wp.type === this.wpTypeFilter
+        const okKw = !kw ||
+          String(wp.name || '').toLowerCase().includes(kw) ||
+          String(wp.zoneId || '').toLowerCase().includes(kw)
+        return okType && okKw
+      })
     },
     currentSkuGroup() {
       const list = this.modeSettings.sku_groups || []
@@ -384,11 +511,14 @@ export default {
     addWaypointNode() {
       if (!Array.isArray(this.modeSettings.waypoint_nodes)) this.modeSettings.waypoint_nodes = []
       this.modeSettings.waypoint_nodes.push({
-        id: `wp_${Date.now()}`, type: 'STAGING', name: `集貨場地 #${this.modeSettings.waypoint_nodes.length + 1}`,
+        id: `wp_${Date.now()}`, type: 'PORTAL', name: `跨區傳送點 #${this.modeSettings.waypoint_nodes.length + 1}`,
         floor: '7F', zoneId: '7F-B', x: 30.0, y: 30.0, dwellSec: 10
       })
     },
-    removeWaypointNode(idx) { this.modeSettings.waypoint_nodes.splice(idx, 1) },
+    removeWaypointByObj(wp) {
+      const idx = (this.modeSettings.waypoint_nodes || []).indexOf(wp)
+      if (idx !== -1) this.modeSettings.waypoint_nodes.splice(idx, 1)
+    },
     onWaypointZoneChange(wp) {
       const found = this.allZoneOptions.find(z => z.zoneId === wp.zoneId)
       if (found) wp.floor = found.floor
@@ -409,6 +539,11 @@ export default {
       this.modeSettings.pick_keep_mode_t3 = 'DAYS'; this.modeSettings.pick_keep_val_t3 = 3
       this.modeSettings.pick_keep_mode_t4 = 'PCS'; this.modeSettings.pick_keep_val_t4 = 2
       ElMessage.info('已還原為預設撿貨區保留量（T1:14天 / T2:7天 / T3:3天 / T4:2PCS），請記得儲存')
+    },
+    resetSlotWidthDefaults() {
+      this.modeSettings.slot_numbering_dir = 'E_TO_W'
+      this.modeSettings.slot_width_cm_map = { ...DEFAULT_SLOT_WIDTH_CM_MAP }
+      ElMessage.info('已還原為預設單格寬度與由東向西 (E→W) 遞增，請記得儲存')
     },
     selectGroup(idx) { this.activeSkuGroupIdx = idx; this.skuFilterKeyword = '' },
     getSkuNameById(skuId) { return this.skuNameMap.get(skuId) || '（尚未在目前庫存檔中，儲存後仍會自動套用稽核）' },
@@ -489,21 +624,19 @@ export default {
 <style scoped>
 .tab-content { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
 .settings-top-bar { display: flex; justify-content: space-between; align-items: center; background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 6px 12px; flex-shrink: 0; }
-.sub-tabs { display: inline-flex; background: #0f172a; padding: 3px; border-radius: 6px; border: 1px solid #334155; gap: 4px; }
+.sub-tabs { display: inline-flex; background: #0f172a; padding: 3px; border-radius: 6px; border: 1px solid #334155; gap: 4px; flex-wrap: wrap; }
 .sub-tab-btn { background: transparent; border: none; color: #cbd5e1; font-size: 12.5px; font-weight: bold; padding: 5px 14px; border-radius: 5px; cursor: pointer; }
 .sub-tab-btn.active { background: #2563eb; color: #ffffff; }
 
-.params-grid-3 { flex: 1; min-height: 0; display: grid; grid-template-columns: 1.2fr 1fr 0.95fr; gap: 10px; overflow: hidden; }
+.params-grid-2 { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; overflow: hidden; }
 .params-col { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; }
 
 .panel-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
 .panel-head { background: #0f172a; padding: 7px 12px; font-size: 13px; font-weight: bold; border-bottom: 1px solid #334155; flex-shrink: 0; }
 .row-between { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
 .section-box { background: #0f172a; border: 1px solid #334155; border-radius: 6px; padding: 10px 12px; }
-.wp-list-scroll { overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
-.wp-item-card { background: #1e293b; border: 1px solid #334155; border-radius: 5px; padding: 6px 8px; }
-.motion-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
-.motion-field { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 11.5px; color: #e2e8f0; }
+.motion-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 14px; }
+.motion-field { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 12px; color: #e2e8f0; }
 .mf-lbl { white-space: nowrap; }
 .tier-cfg-item { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #f8fafc; flex-wrap: wrap; }
 .health-pill { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: bold; white-space: nowrap; }
@@ -511,6 +644,9 @@ export default {
 .health-low { background: rgba(56, 189, 248, 0.16); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4); }
 .health-tight { background: rgba(250, 204, 21, 0.18); color: #facc15; border: 1px solid rgba(250, 204, 21, 0.45); }
 .health-overload { background: rgba(239, 68, 68, 0.22); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.5); }
+
+.unit-input-wrap { display: inline-flex; align-items: center; gap: 4px; justify-content: center; }
+.unit-tag { font-size: 11px; color: #94a3b8; font-weight: bold; min-width: 14px; text-align: left; }
 
 .sku-group-workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 210px 1fr; }
 .sku-group-list { background: #0f172a; border-right: 1px solid #334155; padding: 8px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }

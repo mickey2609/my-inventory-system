@@ -1,5 +1,42 @@
 // routes/storage/storageSimRoutes.js
 module.exports = function mountSimRoutes(router, db, h) {
+  const DEFAULT_SLOT_WIDTH_CM_MAP = {
+    'AGV層架': 90,
+    'AGV層架-紙抽': 45,
+    '重型層架': 120,
+    '重型層架-低': 120,
+    '中型層架(格)': 60,
+    '小藍格': 30,
+    '落地儲位': 120,
+    '鐵櫃': 90
+  };
+
+  function getSlotWidthM(storageType, settings = {}) {
+    const map = (settings && settings.slot_width_cm_map && typeof settings.slot_width_cm_map === 'object')
+      ? settings.slot_width_cm_map
+      : DEFAULT_SLOT_WIDTH_CM_MAP;
+    const t = String(storageType || '').trim();
+    const cm = Number(map[t] || DEFAULT_SLOT_WIDTH_CM_MAP[t] || 0);
+    return cm > 0 ? cm / 100 : 0;
+  }
+
+  function calcAisleDepthM(parsed, matchedRule, effectiveRackLenM, settings = {}, storageType = '') {
+    let aisleDepthM = effectiveRackLenM * 0.4;
+    if (!parsed) return aisleDepthM;
+    const yStart = matchedRule ? Math.max(1, parseInt(matchedRule.y_start || '1', 10)) : 1;
+    const yEnd = matchedRule ? Math.max(yStart + 1, parseInt(matchedRule.y_end || '60', 10)) : 60;
+    const dir = String(settings.slot_numbering_dir || 'E_TO_W');
+    const isReverse = dir === 'W_TO_E' || dir === 'S_TO_N';
+    const slotW = getSlotWidthM(storageType || (matchedRule ? matchedRule.storage_type : ''), settings);
+
+    if (slotW > 0) {
+      const idx = isReverse ? Math.max(0, yEnd - parsed.y) : Math.max(0, parsed.y - yStart);
+      return Math.min(effectiveRackLenM, Math.max(0, (idx + 0.5) * slotW));
+    }
+    const ratio = Math.min(1, Math.max(0, (parsed.y - yStart) / Math.max(1, yEnd - yStart)));
+    return (isReverse ? (1 - ratio) : ratio) * effectiveRackLenM;
+  }
+
   const FLOORPLAN_RACK_COORDS = (() => {
     const map = {};
     const reg = (fl, xCode, x, y, w, hVal, zoneOffsetY = 0, zoneOffsetElev = 0) => {
@@ -25,7 +62,6 @@ module.exports = function mountSimRoutes(router, db, h) {
     });
 
     reg('7F', 'O01', 53.0, 57.5, 12.0, 1.05, 0, 0);
-
     reg('7F', 'N70', 1.0, 12.6, 11.0, 1.05, 0, 0);
     for (let n = 55; n <= 69; n++) reg('7F', `N${n}`, 1.0, 16.9 + (69 - n) * 2.8, 27.5, 1.05, 0, 0);
     for (let n = 35; n <= 53; n++) reg('7F', `N${n}`, 1.0, 4.9 + (53 - n) * 2.9, 59.0, 1.05, 60, 0);
@@ -85,7 +121,6 @@ module.exports = function mountSimRoutes(router, db, h) {
     return t.includes('AGV') || /^A(30|40)/.test(t);
   }
 
-  // 計算 T1~T4 撿貨區建議保留 PCS 數（依設定可切換「按天數」或「固定 PCS」）
   function calcPickKeepTarget(tier, monthlySales, settings = {}) {
     const mSales = Math.max(0, Number(monthlySales || 0));
     const defaults = {
@@ -107,7 +142,6 @@ module.exports = function mountSimRoutes(router, db, h) {
     return { mode: 'DAYS', val, targetPcs, desc: `保留 ${val} 天銷量 (約 ${targetPcs} PCS)` };
   }
 
-  // 全樓層通用座標轉換（編輯器區域座標 -> 模擬器全層連通座標）
   function toGlobalFloorCoord(floorKey, zoneId, rx, ry) {
     const z = String(zoneId || '').replace(/-STORAGE$/, '');
     const x = Number(rx || 0), y = Number(ry || 0);
@@ -238,12 +272,7 @@ module.exports = function mountSimRoutes(router, db, h) {
 
               const hasCustomLen = matchedRule && matchedRule.rack_length_m > 0 && matchedRule.rack_length_m !== 20;
               const effectiveRackLenM = hasCustomLen ? matchedRule.rack_length_m : (fp ? fp.len : 20);
-              let aisleDepthM = effectiveRackLenM * 0.4;
-              if (parsed) {
-                const yStart = matchedRule ? Math.max(1, parseInt(matchedRule.y_start || '1', 10)) : 1;
-                const yEnd = matchedRule ? Math.max(yStart + 1, parseInt(matchedRule.y_end || '60', 10)) : 60;
-                aisleDepthM = Math.min(1, Math.max(0, (parsed.y - yStart) / Math.max(1, yEnd - yStart))) * effectiveRackLenM;
-              }
+              const aisleDepthM = calcAisleDepthM(parsed, matchedRule, effectiveRackLenM, settings, rec.storage_type);
               let oneWayM = 65;
               if (fp) {
                 if (f.startsWith('7F')) oneWayM = Math.abs(86.0 - (fp.x + fp.w)) + Math.abs(30.0 - (fp.zoneOffsetY + fp.y)) + aisleDepthM;
@@ -296,7 +325,6 @@ module.exports = function mountSimRoutes(router, db, h) {
               const matchedRule = h.matchRuleForRecord(rec, rules);
               const zoneRole = matchedRule ? matchedRule.zone_role : 'PICK';
               const { roundTripM, roundTripSec, roundTripTimeLabel } = calcRealRoundTripMetrics(rec, matchedRule);
-              // 移除 Math.max(1, ...) 強制進位，月銷 0 的 D 級即為 0
               const rawPickDays = Number(rec.pick_days_m || 0);
               const pickFreq = rawPickDays > 0 ? rawPickDays : Math.ceil(Math.max(0, Number(rec.monthly_sales || 0)) / 3);
               return { ...rec, matchedRule, zoneRole, roundTripM, roundTripSec, roundTripTimeLabel, pickFreq, isGolden: isRealGoldenZone(rec, matchedRule, zoneRole) };
@@ -373,7 +401,6 @@ module.exports = function mountSimRoutes(router, db, h) {
             const zoneTierStats = Array.from(zoneTierMap.values()).map(finalizeBucketMetrics).sort((a, b) => a.catCode.localeCompare(b.catCode) || a.zoneId.localeCompare(b.zoneId) || (tierOrder[a.tier] || 9) - (tierOrder[b.tier] || 9));
             Object.values(tierDistribution).forEach(td => { td.totalPcs = Math.round(td.totalPcs); td.totalCf = Number(td.totalCf.toFixed(1)); });
 
-            // 統一三模式步行距離與秒數計算（含電梯時間，修正 savedHours 顯示為 0 的問題）
             const activePickRecords = enrichedRecords.filter(r => r.zoneRole === 'PICK' || r.zoneRole === 'BOTH');
             const allSlotMetrics = activePickRecords.map(r => ({ m: r.roundTripM, sec: r.roundTripSec })).sort((a, b) => a.sec - b.sec || a.m - b.m);
             const recordsByFreqDesc = [...activePickRecords].sort((a, b) => b.pickFreq - a.pickFreq);
@@ -1081,45 +1108,21 @@ module.exports = function mountSimRoutes(router, db, h) {
                   const g = groupAgg.get(key);
                   if (sku) {
                     g.skuSet.add(sku);
-                    if (!g.skuSalesMap.has(sku) || sales > g.skuSalesMap.get(sku)) {
-                      g.skuSalesMap.set(sku, sales);
-                    }
+                    if (!g.skuSalesMap.has(sku) || sales > g.skuSalesMap.get(sku)) g.skuSalesMap.set(sku, sales);
                   }
-                  g.binCount++;
-                  g.totalCf += cf;
+                  g.binCount++; g.totalCf += cf;
                   if (trade === '借') g.borrowCf += cf;
                   if (trade === '採') g.buyCf += cf;
-                  g.items.push({
-                    sku_id: sku,
-                    sku_name: rec.sku_name || '',
-                    floor: rec.floor || '',
-                    bin_code: rec.bin_code || '',
-                    qty: Number(rec.qty || 0),
-                    total_cf: Number(cf.toFixed(2)),
-                    monthly_sales: Math.round(sales),
-                    age: Number(rec.age || 0),
-                    trade_type: trade
-                  });
+                  g.items.push({ sku_id: sku, sku_name: rec.sku_name || '', floor: rec.floor || '', bin_code: rec.bin_code || '', qty: Number(rec.qty || 0), total_cf: Number(cf.toFixed(2)), monthly_sales: Math.round(sales), age: Number(rec.age || 0), trade_type: trade });
                 });
 
                 const demandGroups = Array.from(groupAgg.values()).map(g => {
                   const skuSalesArr = Array.from(g.skuSalesMap.values());
-                  const avgSales = skuSalesArr.length > 0
-                    ? Math.round(skuSalesArr.reduce((s, v) => s + v, 0) / skuSalesArr.length)
-                    : 0;
+                  const avgSales = skuSalesArr.length > 0 ? Math.round(skuSalesArr.reduce((s, v) => s + v, 0) / skuSalesArr.length) : 0;
                   return {
-                    itemTier: g.itemTier,
-                    catCode: g.catCode,
-                    catName: g.catName,
-                    zoneId: g.zoneId,
-                    zoneName: g.zoneName,
-                    volType: g.volType,
-                    skuCount: g.skuSet.size,
-                    binCount: g.binCount,
-                    totalCf: Number(g.totalCf.toFixed(1)),
-                    avgMonthlySales: avgSales,
-                    heatDensity: Number((avgSales / Math.max(1, g.totalCf)).toFixed(2)),
-                    dominantTrade: g.borrowCf >= g.buyCf ? '借' : '採',
+                    itemTier: g.itemTier, catCode: g.catCode, catName: g.catName, zoneId: g.zoneId, zoneName: g.zoneName, volType: g.volType,
+                    skuCount: g.skuSet.size, binCount: g.binCount, totalCf: Number(g.totalCf.toFixed(1)), avgMonthlySales: avgSales,
+                    heatDensity: Number((avgSales / Math.max(1, g.totalCf)).toFixed(2)), dominantTrade: g.borrowCf >= g.buyCf ? '借' : '採',
                     items: g.items.sort((a, b) => b.monthly_sales - a.monthly_sales).slice(0, 200)
                   };
                 }).sort((a, b) => b.avgMonthlySales - a.avgMonthlySales || b.heatDensity - a.heatDensity);
@@ -1133,106 +1136,48 @@ module.exports = function mountSimRoutes(router, db, h) {
                 const tierMap = new Map(tierMeta.map(m => [m.id, { ...m, rawCapCf: 0, capacityCf: 0, usedCf: 0, typeBuckets: new Map() }]));
 
                 const getRuleEstSec = (r) => {
-                  const fl = String(r.floor || '7F').trim();
-                  const ar = String(r.area || 'B').trim().toUpperCase();
-                  const xCode = String(r.x_start || '').trim().toUpperCase();
+                  const fl = String(r.floor || '7F').trim(), ar = String(r.area || 'B').trim().toUpperCase(), xCode = String(r.x_start || '').trim().toUpperCase();
                   const elevRoundTrip = fl.startsWith('7F') ? 0 : h.getFloorElevatorSec(fl, settings) * 2;
-                  const dwellSec = 10;
-
                   if (r.round_trip_sec > 0) return Math.round(r.round_trip_sec);
-                  if (r.walk_distance_m > 0) {
-                    return Math.round(r.walk_distance_m / walkSpeedMps + elevRoundTrip + dwellSec);
-                  }
-
+                  if (r.walk_distance_m > 0) return Math.round(r.walk_distance_m / walkSpeedMps + elevRoundTrip + 10);
                   if (fl.startsWith('7F')) {
-                    const mNumMatch = xCode.match(/^M(\d+)/);
-                    const mNum = mNumMatch ? parseInt(mNumMatch[1], 10) : -1;
-                    const nNumMatch = xCode.match(/^N(\d+)/);
-                    const nNum = nNumMatch ? parseInt(nNumMatch[1], 10) : -1;
-
-                    if (ar === 'A') {
-                      if (xCode.startsWith('O') || (mNum >= 1 && mNum <= 5)) return Math.round(t1Max * 0.92);
-                      if (mNum >= 40 && mNum <= 53) return Math.round(t2Max + (t3Max - t2Max) * 0.25);
-                      return Math.round(t1Max + (t2Max - t1Max) * 0.45);
-                    }
-                    if (ar === 'B') {
-                      if (nNum >= 52 && nNum <= 75) return Math.round(t1Max + (t2Max - t1Max) * 0.4);
-                      return Math.round(t1Max * 0.75);
-                    }
-                    if (ar === 'C') {
-                      if (nNum >= 15 && nNum <= 22) return Math.round(t2Max + (t3Max - t2Max) * 0.2);
-                      return Math.round(t1Max + (t2Max - t1Max) * 0.85);
-                    }
+                    const mNum = (xCode.match(/^M(\d+)/) || [])[1] ? parseInt((xCode.match(/^M(\d+)/))[1], 10) : -1;
+                    const nNum = (xCode.match(/^N(\d+)/) || [])[1] ? parseInt((xCode.match(/^N(\d+)/))[1], 10) : -1;
+                    if (ar === 'A') return (xCode.startsWith('O') || (mNum >= 1 && mNum <= 5)) ? Math.round(t1Max * 0.92) : ((mNum >= 40 && mNum <= 53) ? Math.round(t2Max + (t3Max - t2Max) * 0.25) : Math.round(t1Max + (t2Max - t1Max) * 0.45));
+                    if (ar === 'B') return (nNum >= 52 && nNum <= 75) ? Math.round(t1Max + (t2Max - t1Max) * 0.4) : Math.round(t1Max * 0.75);
+                    if (ar === 'C') return (nNum >= 15 && nNum <= 22) ? Math.round(t2Max + (t3Max - t2Max) * 0.2) : Math.round(t1Max + (t2Max - t1Max) * 0.85);
                     return Math.round(t2Max + (t3Max - t2Max) * 0.5);
                   }
-
-                  const estRoundTripM = (fl.startsWith('6F') || fl.startsWith('8F')) ? 480 : 600;
-                  return Math.round(estRoundTripM / walkSpeedMps + elevRoundTrip + dwellSec);
+                  return Math.round(((fl.startsWith('6F') || fl.startsWith('8F')) ? 480 : 600) / walkSpeedMps + elevRoundTrip + 10);
                 };
 
-                // 只統計「撿貨區 (PICK / BOTH)」，排除 CLOSED、1F 以及純庫區 STORAGE
                 rules.forEach(r => {
                   if (r.zone_role === 'CLOSED' || r.zone_role === 'STORAGE' || String(r.floor).startsWith('1F')) return;
                   const estSec = getRuleEstSec(r);
                   const tierId = estSec < t1Max ? 'T1' : (estSec < t2Max ? 'T2' : (estSec < t3Max ? 'T3' : 'T4'));
                   const tBucket = tierMap.get(tierId);
-
                   const rawCap = h.computeRuleMaxCubicFeet(r, unitCfCatalog);
                   if (rawCap <= 0) return;
-                  const lt = String(r.storage_type || '未分類').trim();
-                  const healthPct = getHealthPct(lt);
-                  const effCap = rawCap * (healthPct / 100);
-
-                  tBucket.rawCapCf += rawCap;
-                  tBucket.capacityCf += effCap;
-
+                  const lt = String(r.storage_type || '未分類').trim(), healthPct = getHealthPct(lt), effCap = rawCap * (healthPct / 100);
+                  tBucket.rawCapCf += rawCap; tBucket.capacityCf += effCap;
                   if (!tBucket.typeBuckets.has(lt)) {
-                    tBucket.typeBuckets.set(lt, {
-                      locType: lt,
-                      healthPct,
-                      rawCapCf: 0,
-                      capacityCf: 0,
-                      usedCf: 0,
-                      zonesSet: new Set(),
-                      allowedVols: (lt.includes('重型') || lt.includes('落地')) ? ['大材積', '超大材', '小材積'] : ['小材積'],
-                      assignedGroups: []
-                    });
+                    tBucket.typeBuckets.set(lt, { locType: lt, healthPct, rawCapCf: 0, capacityCf: 0, usedCf: 0, zonesSet: new Set(), allowedVols: (lt.includes('重型') || lt.includes('落地')) ? ['大材積', '超大材', '小材積'] : ['小材積'], assignedGroups: [] });
                   }
                   const tb = tBucket.typeBuckets.get(lt);
-                  tb.rawCapCf += rawCap;
-                  tb.capacityCf += effCap;
-                  const scopeTag = `${r.floor}-${r.area || ''}${r.x_start ? `(${r.x_start})` : ''}`;
-                  tb.zonesSet.add(scopeTag);
+                  tb.rawCapCf += rawCap; tb.capacityCf += effCap; tb.zonesSet.add(`${r.floor}-${r.area || ''}${r.x_start ? `(${r.x_start})` : ''}`);
                 });
 
                 const tierOrder = ['T1', 'T2', 'T3', 'T4'];
                 demandGroups.forEach(dg => {
                   let remainCf = dg.totalCf;
-                  const startIdx = Math.max(0, tierOrder.indexOf(dg.itemTier));
-                  for (let i = startIdx; i < tierOrder.length; i++) {
-                    if (remainCf <= 0.5) break;
+                  for (let i = Math.max(0, tierOrder.indexOf(dg.itemTier)); i < tierOrder.length && remainCf > 0.5; i++) {
                     const tBucket = tierMap.get(tierOrder[i]);
                     for (const tb of tBucket.typeBuckets.values()) {
-                      if (remainCf <= 0.5) break;
-                      if (!tb.allowedVols.includes(dg.volType)) continue;
-                      const avail = tb.capacityCf - tb.usedCf;
-                      if (avail <= 5) continue;
+                      if (remainCf <= 0.5 || !tb.allowedVols.includes(dg.volType)) continue;
+                      const avail = tb.capacityCf - tb.usedCf; if (avail <= 5) continue;
                       const alloc = Math.min(remainCf, avail);
-                      tb.usedCf += alloc;
-                      tBucket.usedCf += alloc;
-                      remainCf -= alloc;
-                      tb.assignedGroups.push({
-                        catCode: dg.catCode,
-                        catName: dg.catName,
-                        zoneId: dg.zoneId,
-                        zoneName: dg.zoneName,
-                        volType: dg.volType,
-                        skuCount: dg.skuCount,
-                        avgMonthlySales: dg.avgMonthlySales,
-                        dominantTrade: dg.dominantTrade,
-                        allocatedCf: Number(alloc.toFixed(1)),
-                        items: dg.items
-                      });
+                      tb.usedCf += alloc; tBucket.usedCf += alloc; remainCf -= alloc;
+                      tb.assignedGroups.push({ catCode: dg.catCode, catName: dg.catName, zoneId: dg.zoneId, zoneName: dg.zoneName, volType: dg.volType, skuCount: dg.skuCount, avgMonthlySales: dg.avgMonthlySales, dominantTrade: dg.dominantTrade, allocatedCf: Number(alloc.toFixed(1)), items: dg.items });
                     }
                   }
                 });
@@ -1247,62 +1192,17 @@ module.exports = function mountSimRoutes(router, db, h) {
                       const cKey = `${ag.catCode}-${ag.catName}`;
                       if (!catMap.has(cKey)) catMap.set(cKey, { label: cKey, cf: 0, salesAcc: 0, skuAcc: 0, subZones: [] });
                       const c = catMap.get(cKey);
-                      c.cf = Number((c.cf + ag.allocatedCf).toFixed(1));
-                      c.salesAcc += ag.avgMonthlySales * Math.max(1, ag.skuCount);
-                      c.skuAcc += Math.max(1, ag.skuCount);
-                      c.subZones.push(ag);
+                      c.cf = Number((c.cf + ag.allocatedCf).toFixed(1)); c.salesAcc += ag.avgMonthlySales * Math.max(1, ag.skuCount); c.skuAcc += Math.max(1, ag.skuCount); c.subZones.push(ag);
                     });
-                    return {
-                      locType: tb.locType,
-                      healthPct: tb.healthPct,
-                      rawCapCf: Math.round(tb.rawCapCf),
-                      capacityCf: Math.round(tb.capacityCf),
-                      usedCf: Math.round(tb.usedCf),
-                      utilizationPct: tb.capacityCf > 0 ? Math.min(100, Math.round((tb.usedCf / tb.capacityCf) * 100)) : 0,
-                      zoneScope: Array.from(tb.zonesSet).slice(0, 8).join('、'),
-                      categories: Array.from(catMap.values())
-                        .map(c => ({
-                          label: c.label,
-                          cf: c.cf,
-                          avgSales: c.skuAcc > 0 ? Math.round(c.salesAcc / c.skuAcc) : 0,
-                          subZones: c.subZones
-                        }))
-                        .sort((a, b) => b.avgSales - a.avgSales)
-                    };
+                    return { locType: tb.locType, healthPct: tb.healthPct, rawCapCf: Math.round(tb.rawCapCf), capacityCf: Math.round(tb.capacityCf), usedCf: Math.round(tb.usedCf), utilizationPct: tb.capacityCf > 0 ? Math.min(100, Math.round((tb.usedCf / tb.capacityCf) * 100)) : 0, zoneScope: Array.from(tb.zonesSet).slice(0, 8).join('、'), categories: Array.from(catMap.values()).map(c => ({ label: c.label, cf: c.cf, avgSales: c.skuAcc > 0 ? Math.round(c.salesAcc / c.skuAcc) : 0, subZones: c.subZones })).sort((a, b) => b.avgSales - a.avgSales) };
                   }).sort((a, b) => b.capacityCf - a.capacityCf);
 
-                  const tierDemandCf = Math.round(
-                    demandGroups
-                      .filter(dg => dg.itemTier === t.id)
-                      .reduce((s, dg) => s + Number(dg.totalCf || 0), 0)
-                  );
+                  const tierDemandCf = Math.round(demandGroups.filter(dg => dg.itemTier === t.id).reduce((s, dg) => s + Number(dg.totalCf || 0), 0));
                   const surplusCf = Math.round(t.capacityCf - tierDemandCf);
-
-                  return {
-                    id: t.id,
-                    title: t.title,
-                    priority: t.priority,
-                    elevatorNote: t.elevNote,
-                    rawCapacityCf: Math.round(t.rawCapCf),
-                    capacityCf: Math.round(t.capacityCf),
-                    usedCf: Math.round(t.usedCf),
-                    demandCf: tierDemandCf,
-                    surplusCf,
-                    isShortage: surplusCf < 0,
-                    utilizationPct: t.capacityCf > 0 ? Math.min(100, Math.round((t.usedCf / t.capacityCf) * 100)) : 0,
-                    storageTypes
-                  };
+                  return { id: t.id, title: t.title, priority: t.priority, elevatorNote: t.elevNote, rawCapacityCf: Math.round(t.rawCapCf), capacityCf: Math.round(t.capacityCf), usedCf: Math.round(t.usedCf), demandCf: tierDemandCf, surplusCf, isShortage: surplusCf < 0, utilizationPct: t.capacityCf > 0 ? Math.min(100, Math.round((t.usedCf / t.capacityCf) * 100)) : 0, storageTypes };
                 });
 
-                res.json({
-                  success: true,
-                  hasData: true,
-                  totalInventoryCf: Number(totalInventoryCf.toFixed(1)),
-                  totalCategoriesCount: demandGroups.length,
-                  storageTypeList: Array.from(allStorageTypes).sort(),
-                  healthMap,
-                  zonePlans
-                });
+                res.json({ success: true, hasData: true, totalInventoryCf: Number(totalInventoryCf.toFixed(1)), totalCategoriesCount: demandGroups.length, storageTypeList: Array.from(allStorageTypes).sort(), healthMap, zonePlans });
               });
             });
           });
@@ -1311,7 +1211,7 @@ module.exports = function mountSimRoutes(router, db, h) {
     });
   });
 
-  // 11. AI 智慧診斷分析模組（排除 #N/A 大區統計、明確區分才數健康度與儲格佔用率、爆品改建議保留天數/PCS）
+  // 11. AI 智慧診斷分析模組
   router.get('/ai-diagnosis', (req, res) => {
     h.ensureTables(() => {
       h.getModeSettings((settings) => {
@@ -1357,12 +1257,6 @@ module.exports = function mountSimRoutes(router, db, h) {
                   if (!floorCapMap[fl]) floorCapMap[fl] = { floor: fl, planGrids: 0, planCf: 0, usedBins: new Set(), skuSet: new Set(), pcs: 0, usedCf: 0 };
                   floorCapMap[fl].planGrids += Number(m.grid_count || 0); floorCapMap[fl].planCf += Number(m.cubic_feet || 0);
                 });
-                (catDefs || []).forEach(d => {
-                  const zId = String(d.zone_id || '').trim(), zName = String(d.zone_name || '').trim(), vol = normalizeVol(d.vol), fl = String(d.floor || '').trim(), cCode = String(d.cat_code || zId.slice(0, 2)).trim(), cName = catNameByCode.get(cCode) || String(d.cat_name || '').trim() || cCode;
-                  if (cName.toUpperCase() === '#N/A') return;
-                  if (cCode) { const bKey = `${cCode}|${vol}`; if (!bigZoneVolMap[bKey]) bigZoneVolMap[bKey] = { key: bKey, catCode: cCode, catName: cName, volType: vol, definedFloorsSet: new Set(), skuSet: new Set(), pcs: 0, totalCf: 0, mismatchedCf: 0, actualFloors: {} }; if (fl) bigZoneVolMap[bKey].definedFloorsSet.add(fl); }
-                  if (zId) { const sKey = `${zId}|${vol}`; if (!smallZoneVolMap[sKey]) smallZoneVolMap[sKey] = { key: sKey, zoneId: zId, zoneName: zName || zId, catCode: cCode, catName: cName, volType: vol, definedFloor: fl || '-', skuSet: new Set(), pcs: 0, totalCf: 0, mismatchedCf: 0, actualFloors: {} }; }
-                });
 
                 records.forEach(rec => {
                   const fl = String(rec.floor || '未知').trim(), bin = String(rec.bin_code || '').trim(), sku = String(rec.sku_id || '').trim(), qty = Number(rec.qty || 0), cf = Number(rec.total_cubic_feet || 0), vol = normalizeVol(rec.volume_type || rec.vol_type);
@@ -1378,10 +1272,7 @@ module.exports = function mountSimRoutes(router, db, h) {
                   if (expectedSmallFloor && expectedSmallFloor !== '自動化' && expectedSmallFloor !== '超商') isFloorMismatch = fl !== expectedSmallFloor;
                   else if (expectedBigSet && expectedBigSet.size > 0) { const validFloors = Array.from(expectedBigSet).filter(x => x !== '自動化' && x !== '超商'); if (validFloors.length > 0 && !validFloors.includes(fl)) isFloorMismatch = true; }
                   if (isFloorMismatch) mislocatedCfTotal += cf;
-
-                  // 統計表排除 #N/A 大區
                   if (rawCName.toUpperCase() === '#N/A' || cName.toUpperCase() === '#N/A') return;
-
                   const bKey = `${cCode}|${vol}`; if (!bigZoneVolMap[bKey]) bigZoneVolMap[bKey] = { key: bKey, catCode: cCode, catName: cName, volType: vol, definedFloorsSet: new Set(), skuSet: new Set(), pcs: 0, totalCf: 0, mismatchedCf: 0, actualFloors: {} };
                   if (cName && cName !== cCode) bigZoneVolMap[bKey].catName = cName; if (sku) bigZoneVolMap[bKey].skuSet.add(sku); bigZoneVolMap[bKey].pcs += qty; bigZoneVolMap[bKey].totalCf += cf; if (isFloorMismatch) bigZoneVolMap[bKey].mismatchedCf += cf; bigZoneVolMap[bKey].actualFloors[fl] = (bigZoneVolMap[bKey].actualFloors[fl] || 0) + cf;
                   const sKey = `${zId}|${vol}`; if (!smallZoneVolMap[sKey]) smallZoneVolMap[sKey] = { key: sKey, zoneId: zId, zoneName: zName, catCode: cCode, catName: cName, volType: vol, definedFloor: expectedSmallFloor || '-', skuSet: new Set(), pcs: 0, totalCf: 0, mismatchedCf: 0, actualFloors: {} };
@@ -1399,30 +1290,14 @@ module.exports = function mountSimRoutes(router, db, h) {
                 const t2Keep = calcPickKeepTarget('B', 30, settings);
                 const topMismatchSmall = smallZoneAnalysis.filter(s => s.mismatchedCf > 50).slice(0, 8);
                 const crowdedFloors = floorSummary.filter(f => f.gridUsagePct >= 85 || f.cfUsagePct >= 60);
-                let aiReportText = '', engineUsed = '地端智慧診斷引擎';
-                const apiKey = process.env.GEMINI_API_KEY || '';
-                if (apiKey) {
-                  try {
-                    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: `你是台灣大型電商物流中心（80倉）的資深倉儲動線與儲位規劃顧問。請用純文字（不要使用 ### 或 ** 等 Markdown 符號）分三段給出診斷建議：\n- 各樓層現況（區分才數健康度 vs 儲格佔用率）：${JSON.stringify(floorSummary)}\n- 大區×材積前10大：${JSON.stringify(bigZoneAnalysis.filter(x => x.totalCf > 0).slice(0, 10))}\n- 小區×材積跨層錯位前8大：${JSON.stringify(topMismatchSmall)}\n- 關閉區殘留：${closedZoneCount} 筆；爆品誤放純庫區：${hotInStorageCount} 筆（依實務不需全移，只需補移保留量：A級 ${t1Keep.mode === 'DAYS' ? t1Keep.val + '天銷量' : t1Keep.val + 'PCS'}、B級 ${t2Keep.mode === 'DAYS' ? t2Keep.val + '天銷量' : t2Keep.val + 'PCS'} 下來撿貨區，其餘留庫區當備貨）。` }] }], generationConfig: { temperature: 0.3, maxOutputTokens: 1024 } }) });
-                    const data = await resp.json(), candidateText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-                    if (candidateText) { aiReportText = candidateText; engineUsed = 'Gemini 3.5 Flash-Lite 雲端智慧引擎'; }
-                  } catch (aiErr) { console.warn('Gemini AI 儲位診斷呼叫失敗:', aiErr.message); }
-                }
-                if (!aiReportText) {
-                  const lines = [`1. 各樓層容量與瓶頸預警（區分才數健康度與儲格佔用率）`];
-                  if (crowdedFloors.length > 0) crowdedFloors.forEach(cf => lines.push(`- ${cf.floor} 警戒：儲格佔用率 ${cf.gridUsagePct}%（${cf.usedBins}/${cf.planGrids} 格），才數使用率 ${cf.cfUsagePct}%。`));
-                  else lines.push(`- 目前各樓層儲格佔用率皆在安全水位內，7F 承載全庫主力庫存。`);
-                  lines.push(`\n2. 「小區 × 材積」複合條件跨層錯位診斷`);
-                  if (topMismatchSmall.length > 0) { lines.push(`- 全庫共有 ${Number(mislocatedCfTotal.toFixed(1)).toLocaleString()} 才 跨層錯位，優先建議調撥：`); topMismatchSmall.slice(0, 5).forEach((sz, i) => lines.push(`  ${i + 1}. ${sz.zoneId}（${sz.zoneName}）×【${sz.volType}】：應放 ${sz.definedFloors}，目前 ${sz.mismatchedCf.toLocaleString()} 才 在 ${sz.mainActualFloor}。`)); }
-                  else lines.push(`- 各「小區 × 材積」組合擺放樓層與類別定義高度吻合。`);
-                  lines.push(
-                    `\n3. 立即執行行動建議`,
-                    `- 關閉區清理：目前有 ${closedZoneCount} 筆 位於「關閉中」區段。`,
-                    `- 爆品補移（純庫區）：有 ${hotInStorageCount} 筆 A/B 級熱銷品誤放純庫區。不需將全部庫存移入撿貨區，只需依參數補移（A級 ${t1Keep.mode === 'DAYS' ? t1Keep.val + '天銷量' : t1Keep.val + 'PCS'}、B級 ${t2Keep.mode === 'DAYS' ? t2Keep.val + '天銷量' : t2Keep.val + 'PCS'}）至撿貨區即可。`
-                  );
-                  aiReportText = lines.join('\n');
-                }
-                res.json({ success: true, hasData: true, engineUsed, generatedAt: new Date().toLocaleString('zh-TW', { hour12: false }), kpis: { totalUsedCf: Number(floorSummary.reduce((s, f) => s + f.usedCf, 0).toFixed(1)), mislocatedCfTotal: Number(mislocatedCfTotal.toFixed(1)), closedZoneCount, hotInStorageCount }, floorSummary, bigZoneAnalysis, smallZoneAnalysis, aiReportText });
+                const lines = [`1. 各樓層容量與瓶頸預警（區分才數健康度與儲格佔用率）`];
+                if (crowdedFloors.length > 0) crowdedFloors.forEach(cf => lines.push(`- ${cf.floor} 警戒：儲格佔用率 ${cf.gridUsagePct}%（${cf.usedBins}/${cf.planGrids} 格），才數使用率 ${cf.cfUsagePct}%。`));
+                else lines.push(`- 目前各樓層儲格佔用率皆在安全水位內，7F 承載全庫主力庫存。`);
+                lines.push(`\n2. 「小區 × 材積」複合條件跨層錯位診斷`);
+                if (topMismatchSmall.length > 0) { lines.push(`- 全庫共有 ${Number(mislocatedCfTotal.toFixed(1)).toLocaleString()} 才 跨層錯位，優先建議調撥：`); topMismatchSmall.slice(0, 5).forEach((sz, i) => lines.push(`  ${i + 1}. ${sz.zoneId}（${sz.zoneName}）×【${sz.volType}】：應放 ${sz.definedFloors}，目前 ${sz.mismatchedCf.toLocaleString()} 才 在 ${sz.mainActualFloor}。`)); }
+                else lines.push(`- 各「小區 × 材積」組合擺放樓層與類別定義高度吻合。`);
+                lines.push(`\n3. 立即執行行動建議`, `- 關閉區清理：目前有 ${closedZoneCount} 筆 位於「關閉中」區段。`, `- 爆品補移（純庫區）：有 ${hotInStorageCount} 筆 A/B 級熱銷品誤放純庫區。不需將全部庫存移入撿貨區，只需依參數補移（A級 ${t1Keep.mode === 'DAYS' ? t1Keep.val + '天銷量' : t1Keep.val + 'PCS'}、B級 ${t2Keep.mode === 'DAYS' ? t2Keep.val + '天銷量' : t2Keep.val + 'PCS'}）至撿貨區即可。`);
+                res.json({ success: true, hasData: true, engineUsed: '地端智慧診斷引擎', generatedAt: new Date().toLocaleString('zh-TW', { hour12: false }), kpis: { totalUsedCf: Number(floorSummary.reduce((s, f) => s + f.usedCf, 0).toFixed(1)), mislocatedCfTotal: Number(mislocatedCfTotal.toFixed(1)), closedZoneCount, hotInStorageCount }, floorSummary, bigZoneAnalysis, smallZoneAnalysis, aiReportText: lines.join('\n') });
               });
             });
           });
