@@ -1,4 +1,29 @@
 // functions/[[path]].js - Cloudflare Pages Worker (完整 48 欄位代理轉發與 D1 備用庫)
+let cachedTunnelUrl = '';
+let cachedAt = 0;
+const TUNNEL_CACHE_MS = 120000; // 120 秒
+
+async function fetchTunnelUrl(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && cachedTunnelUrl && (now - cachedAt) < TUNNEL_CACHE_MS) {
+    return cachedTunnelUrl;
+  }
+  try {
+    const binRes = await fetch('https://api.jsonbin.io/v3/b/6b06da24ac6210605aa35103/latest', {
+      headers: { 'X-Master-Key': '$2a$10$0nr9sKdkJWcR9BBU1l7dLO8DN1ET8JzYNWyAGYEH4VAI6e1Ov23Tm' }
+    });
+    const binJson = await binRes.json();
+    if (binJson.record && binJson.record.url) {
+      cachedTunnelUrl = binJson.record.url.trim();
+      cachedAt = Date.now();
+      return cachedTunnelUrl;
+    }
+  } catch (e) {
+    console.error('從 JSONBin 讀取網址失敗:', e);
+  }
+  return '';
+}
+
 const COLUMN_MAP = {
   '商品ID': 'item_id',
   '商品名稱': 'item_name',
@@ -70,45 +95,43 @@ export async function onRequest(context) {
     return env.ASSETS ? env.ASSETS.fetch(request) : fetch(request);
   }
 
-  // 2. 🌟 自動代理轉發至桌機：從 JSONBin 抓取最新 Tunnel 網址並轉發
+  // 2. 🌟 自動代理轉發至桌機：從 JSONBin 抓取最新 Tunnel 網址並轉發（含 120 秒快取與失敗重試）
   const isDeployOrLocal = url.pathname.startsWith('/deploy-backend') || request.headers.get("X-Target-Local") === "true";
   const isDesktopApi = url.pathname.startsWith('/api/');
 
   if (isDeployOrLocal || isDesktopApi) {
-    let targetHost = '';
-    
-    try {
-      const binRes = await fetch('https://api.jsonbin.io/v3/b/6b06da24ac6210605aa35103/latest', {
-        headers: { 'X-Master-Key': '$2a$10$0nr9sKdkJWcR9BBU1l7dLO8DN1ET8JzYNWyAGYEH4VAI6e1Ov23Tm' }
-      });
-      const binJson = await binRes.json();
-      if (binJson.record && binJson.record.url) {
-        targetHost = binJson.record.url.trim();
-      }
-    } catch (e) {
-      console.error('從 JSONBin 讀取網址失敗:', e);
-    }
+    let targetHost = await fetchTunnelUrl(false);
 
     if (!targetHost) {
       return new Response(JSON.stringify({ status: 'error', detail: 'Desktop Tunnel URL not synchronized yet.' }), { status: 503, headers: corsHeaders });
     }
-
-    const targetUrl = `${targetHost}${url.pathname}${url.search}`;
 
     let bodyData = null;
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       bodyData = await request.arrayBuffer();
     }
 
-    const modifiedRequest = new Request(targetUrl, {
-      method: request.method,
-      headers: request.headers,
-      body: bodyData,
-      redirect: "follow",
-    });
+    const forwardToDesktop = async (host) => {
+      const targetUrl = `${host}${url.pathname}${url.search}`;
+      const modifiedRequest = new Request(targetUrl, {
+        method: request.method,
+        headers: request.headers,
+        body: bodyData,
+        redirect: "follow",
+      });
+      return await fetch(modifiedRequest);
+    };
 
     try {
-      const resp = await fetch(modifiedRequest);
+      let resp = await forwardToDesktop(targetHost);
+      if (resp.status === 502 || resp.status === 503 || resp.status === 504) {
+        cachedTunnelUrl = '';
+        cachedAt = 0;
+        const freshHost = await fetchTunnelUrl(true);
+        if (freshHost) {
+          resp = await forwardToDesktop(freshHost);
+        }
+      }
       const respHeaders = new Headers(resp.headers);
       Object.keys(corsHeaders).forEach(k => respHeaders.set(k, corsHeaders[k]));
       return new Response(resp.body, {
@@ -116,6 +139,22 @@ export async function onRequest(context) {
         headers: respHeaders
       });
     } catch (err) {
+      try {
+        cachedTunnelUrl = '';
+        cachedAt = 0;
+        const freshHost = await fetchTunnelUrl(true);
+        if (freshHost) {
+          const retryResp = await forwardToDesktop(freshHost);
+          const respHeaders = new Headers(retryResp.headers);
+          Object.keys(corsHeaders).forEach(k => respHeaders.set(k, corsHeaders[k]));
+          return new Response(retryResp.body, {
+            status: retryResp.status,
+            headers: respHeaders
+          });
+        }
+      } catch (retryErr) {
+        return new Response(JSON.stringify({ status: 'error', detail: '連線至地端失敗: ' + retryErr.message }), { status: 502, headers: corsHeaders });
+      }
       return new Response(JSON.stringify({ status: 'error', detail: '連線至地端失敗: ' + err.message }), { status: 502, headers: corsHeaders });
     }
   }
